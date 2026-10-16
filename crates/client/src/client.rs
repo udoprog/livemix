@@ -135,7 +135,7 @@ impl Client {
         new_id: LocalId,
         props: &Properties,
     ) -> Result<()> {
-        let mut pod = pod::array();
+        let mut pod = pod::dynamic();
 
         pod.as_mut().write_struct(|st| {
             st.field().write_unsized(factory_name)?;
@@ -281,7 +281,7 @@ impl Client {
 
     /// Update client properties.
     pub fn client_update_properties(&mut self, props: &Properties) -> Result<()> {
-        let mut pod = pod::array();
+        let mut pod = pod::dynamic();
 
         pod.as_mut().write_struct(|st| {
             st.field().write_struct(|st| {

@@ -25,8 +25,9 @@ pub(super) const CONTROL_BUFFER_BYTES: u32 = 20480;
 
 const _: () = assert!(CONTROL_BUFFER_BYTES as usize >= crate::mixer::EVENT_BYTES + 1024);
 
-/// The processing latency livemix adds, in quanta.
-pub(super) const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
+/// The processing latency livemix adds, in quanta: none, since the output side
+/// delivers the cycle's own mix. See `schedule`.
+pub(super) const PROCESS_LATENCY_QUANTUM: f32 = 0.0;
 
 /// The property that says a node in the graph is one of livemix's, and which
 /// port it stands for.
@@ -142,6 +143,25 @@ pub(super) fn audio_format(f: &object::AudioFormat) -> Option<Format> {
     }
 
     Some(Format::Audio { rate: f.rate })
+}
+
+/// What one of livemix's ports has negotiated, as the mixer counts it: `None`
+/// before anything has, or for a format livemix would not have accepted.
+pub(super) fn negotiated(port: &Port) -> Option<Format> {
+    let [param] = port.params.get(id::Param::FORMAT) else {
+        return None;
+    };
+
+    let format = param.value.as_ref().read::<object::Format>().ok()?;
+
+    match format.media_type {
+        id::MediaType::AUDIO => {
+            let negotiated = param.value.as_ref().read::<object::AudioFormat>().ok()?;
+            audio_format(&negotiated)
+        }
+        id::MediaType::APPLICATION => control_format(),
+        _ => None,
+    }
 }
 
 /// What livemix tells the graph a MIDI port carries.

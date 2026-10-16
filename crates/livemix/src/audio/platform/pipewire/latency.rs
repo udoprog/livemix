@@ -7,10 +7,10 @@
 //! as the delay to the device, and holds its picture back by it.
 //!
 //! Every livemix port states the latency in its own direction and echoes what
-//! the graph told it about the other. An input port of the mixer states the
-//! latency of the outputs its signal reaches where those hand it back, which
-//! is where the desk's latency compensation and each output's override are
-//! decided. A device node passes along what its mix ports were told.
+//! the graph told it about the other. Every port carrying an input strip, on a
+//! capture stream or a virtual sink, states the latency of the outputs its
+//! signal reaches where those hand it back, which is where the desk's latency
+//! compensation and each output's override are decided.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -267,8 +267,6 @@ pub(super) struct InputFacts {
 pub(super) struct Plan {
     /// What each input of the mixer states.
     pub(super) stated: HashMap<ApiPortId, Span>,
-    /// The strips some latency is handed back through.
-    taking_part: HashSet<ApiPortId>,
     /// Every strip's latency, for the desk to show.
     pub(super) shown: Vec<api::PortLatency>,
 }
@@ -277,7 +275,6 @@ impl Plan {
     pub(super) fn new(outputs: &[OutputFacts], inputs: &[InputFacts], highest: bool) -> Self {
         let mut handed_back = HashMap::new();
         let mut stated = HashMap::new();
-        let mut taking_part = HashSet::new();
         let mut shown = Vec::new();
 
         for output in outputs {
@@ -286,7 +283,6 @@ impl Plan {
                     output.slot,
                     span.delayed(output.automatic_ms).highest(highest),
                 );
-                taking_part.insert(output.port);
             }
 
             shown.push(api::PortLatency {
@@ -309,10 +305,6 @@ impl Plan {
 
             let span = input_span(reached.iter().copied().map(Some)).highest(highest);
 
-            if !reached.is_empty() {
-                taking_part.insert(input.port);
-            }
-
             stated.insert(input.port, span);
 
             shown.push(api::PortLatency {
@@ -328,19 +320,7 @@ impl Plan {
 
         shown.sort_by_key(|latency| latency.port_id.get());
 
-        Self {
-            stated,
-            taking_part,
-            shown,
-        }
-    }
-
-    /// What one sink of a strip's device node states, given what the mix port
-    /// beside it was told: that, where the strip takes part, and otherwise
-    /// what it always stated.
-    pub(super) fn device(&self, strip: ApiPortId, told: Option<Span>) -> Span {
-        told.filter(|_| self.taking_part.contains(&strip))
-            .unwrap_or(Span::PROCESS)
+        Self { stated, shown }
     }
 }
 
@@ -365,9 +345,9 @@ impl Bridge {
         main: Option<ClientNodeId>,
         stream: &mut Stream,
     ) -> Result<()> {
-        let Some(main) = main else {
+        if main.is_none() {
             return Ok(());
-        };
+        }
 
         if !std::mem::take(&mut self.latency_dirty) {
             return Ok(());
@@ -398,14 +378,12 @@ impl Bridge {
                     let mut peer_nodes = HashSet::new();
                     let mut devices = BTreeMap::<String, (String, Vec<Span>)>::new();
                     for channel in 0..audio {
-                        let super::graph::Endpoint::At(_, own) =
-                            self.strip_endpoint(port, channel, main, stream)
-                        else {
-                            continue;
-                        };
+                        let owns = self
+                            .channel_globals(port, channel, stream)
+                            .collect::<Vec<_>>();
                         let peers = stream
                             .graph_connections()
-                            .filter(|link| link.output_port == own)
+                            .filter(|link| owns.contains(&link.output_port))
                             .map(|link| (link.input_port, link.asynchronous))
                             .collect::<Vec<_>>();
                         for (peer, asynchronous) in peers {
@@ -428,8 +406,7 @@ impl Bridge {
                                 .or_insert_with(|| (description, Vec::new()));
                             let span = peer.latency.as_ref().map(Span::from_param);
                             entry.1.extend(span);
-                            let quantum =
-                                f32::from(asynchronous) + f32::from(mapping.device.is_some());
+                            let quantum = f32::from(asynchronous);
                             let link_delay = Span {
                                 min_quantum: quantum,
                                 max_quantum: quantum,
@@ -527,31 +504,18 @@ impl Bridge {
                 continue;
             };
 
-            for &local in &mapping.channels {
-                wanted.insert((main, local), span);
+            for channel in 0..mapping.channels.len() {
+                let Some(index) = mapping.index(channel) else {
+                    continue;
+                };
+
+                for &endpoint in self.endpoints.of(mapping.direction, index) {
+                    wanted.insert(endpoint, span);
+                }
             }
         }
 
-        for device in self.devices.iter().flatten() {
-            let Some(node) = device.node else {
-                continue;
-            };
-
-            let (sinks, sources) = match device.direction {
-                Direction::Input => (&device.channels, &device.aux),
-                Direction::Output => (&device.aux, &device.channels),
-            };
-
-            for (&sink, &source) in sinks.iter().zip(sources) {
-                let told = held(stream, node, Direction::Output, source).told;
-                wanted.insert((node, sink), plan.device(device.port, told));
-            }
-        }
-
-        let nodes = Some(main)
-            .into_iter()
-            .chain(self.devices.iter().flatten().filter_map(|d| d.node))
-            .collect::<Vec<_>>();
+        let nodes = self.own_nodes().collect::<Vec<_>>();
 
         for node in nodes {
             restate(stream, node, &wanted)?;
@@ -810,20 +774,9 @@ mod tests {
         )
     }
 
-    /// What a device node's mix port is told of a speaker behind the desk:
-    /// the speaker, the desk and the link between them.
-    fn behind() -> Span {
-        ms(230).after(Span {
-            min_quantum: 2.0,
-            max_quantum: 2.0,
-            ..Span::default()
-        })
-    }
-
     /// **Switched off, the desk states what it stated before it passed any
-    /// latency along**: its own quantum on every input and on every sink of a
-    /// device node, whatever the graph tells its outputs and whatever those
-    /// device nodes' mix ports are told.
+    /// latency along**: its own processing on every input, whatever the graph
+    /// tells its outputs.
     #[test]
     fn compensation_off_states_what_the_desk_always_stated() {
         let plan = desk(false);
@@ -831,19 +784,13 @@ mod tests {
         for input in [3, 4] {
             assert_eq!(plan.stated[&ApiPortId::new(input)], Span::PROCESS);
         }
-
-        for strip in [1, 2, 3, 4] {
-            let strip = ApiPortId::new(strip);
-            assert_eq!(plan.device(strip, Some(behind())), Span::PROCESS);
-            assert_eq!(plan.device(strip, None), Span::PROCESS);
-        }
     }
 
-    /// Switched on, an input heard at the speaker states it and its device
-    /// node passes on what its mix port is told; an input heard nowhere is
-    /// left as it was.
+    /// Switched on, an input heard at the speaker states it, on every port
+    /// that carries it, its virtual device's included; an input heard nowhere
+    /// is left as it was.
     #[test]
-    fn compensation_on_hands_the_speaker_back_through_a_device_node() {
+    fn compensation_on_hands_the_speaker_back() {
         let plan = desk(true);
 
         assert_eq!(
@@ -851,12 +798,13 @@ mod tests {
             ms(230).after(Span::PROCESS)
         );
         assert_eq!(plan.stated[&ApiPortId::new(4)], Span::PROCESS);
+    }
 
-        assert_eq!(plan.device(ApiPortId::new(3), Some(behind())), behind());
-        assert_eq!(
-            plan.device(ApiPortId::new(4), Some(behind())),
-            Span::PROCESS
-        );
+    /// **livemix adds no quantum of its own**: its output side delivers the
+    /// cycle's own mix, so a path through it is as long as its devices.
+    #[test]
+    fn the_desk_adds_no_quantum() {
+        assert_eq!(Span::PROCESS, Span::default());
     }
 
     /// Reaching two devices, an input states the range between them, which is

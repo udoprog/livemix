@@ -216,6 +216,19 @@ impl Stream {
         true
     }
 
+    /// Trigger one of this client's own `node.trigger` nodes, the way
+    /// `pw_impl_node_trigger` does for a node in-process. When that makes it
+    /// runnable, its process is queued here as though its eventfd had fired,
+    /// and [`Stream::run`] hands it out.
+    pub fn trigger(&mut self, node: ClientNodeId) -> Result<bool> {
+        if !self.client_nodes.get(node)?.trigger()? {
+            return Ok(false);
+        }
+
+        self.process_set.set(node.into_u32());
+        Ok(true)
+    }
+
     pub fn node_updated(&mut self, node: ClientNodeId) {
         self.ops.push_back(Op::NodeUpdate {
             node_id: node,

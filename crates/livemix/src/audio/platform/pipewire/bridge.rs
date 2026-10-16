@@ -6,18 +6,19 @@ use std::sync::Arc;
 use anyhow::Result;
 use api::{ChainHost, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, PortId, Stats, Stream};
-use protocol::prop;
 
 use crate::SharedClient;
 use crate::audio::control;
 use crate::mixer::{PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
+use super::Common;
 use super::device::Device;
-use super::format::{
-    WANTED_DEFAULT_RATE, add_port_params, channel_props, enforce_quantum, format_dsp,
-};
+use super::endpoints::Endpoints;
+use super::format::{WANTED_DEFAULT_RATE, enforce_quantum};
 use super::graph::{DesiredLink, GraphLinkReconciler};
+use super::schedule::{Schedule, Side};
+use super::streams::{StreamKey, StreamNode};
 
 /// The PipeWire-side state of the backend.
 pub(super) struct Bridge {
@@ -33,7 +34,17 @@ pub(super) struct Bridge {
     pub(super) to_device: HashMap<ApiPortId, usize>,
     pub(super) input_slots: Slots,
     pub(super) output_slots: Slots,
-    pub(super) icon: Option<String>,
+    /// The strip channel ids of each direction, which are what the mixer knows
+    /// a channel as. See `endpoints`.
+    pub(super) input_ids: Slots,
+    pub(super) output_ids: Slots,
+    /// What each strip is called, which its streams' ports are named after.
+    pub(super) labels: HashMap<ApiPortId, Label>,
+    pub(super) streams: std::collections::BTreeMap<StreamKey, StreamNode>,
+    pub(super) endpoints: Endpoints,
+    pub(super) endpoints_dirty: bool,
+    pub(super) schedule: Schedule,
+    pub(super) common: Common,
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
     pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
     /// The virtual instrument's strike queue, and the port a rule currently
@@ -56,7 +67,14 @@ fn carried(id: api::GlobalId) -> bool {
     crate::network::is_remote(id) || api::is_synthetic(id)
 }
 
-/// The local PipeWire ports backing one livemix port.
+/// What a strip is called, as its ports are named.
+pub(super) struct Label {
+    pub(super) name: String,
+    pub(super) channel: api::Channel,
+    pub(super) kind: api::Kind,
+}
+
+/// The strip channels of one livemix port.
 #[derive(Clone)]
 pub(super) struct PortMapping {
     pub(super) direction: Direction,
@@ -68,7 +86,8 @@ pub(super) struct PortMapping {
 
 impl PortMapping {
     /// The transport index of one of this port's channels: what
-    /// [`Transport`] hands the mixer and what [`ChannelIndex`] resolves.
+    /// [`Transport`] hands the mixer and what [`ChannelIndex`] resolves. It is
+    /// the channel's id, which no port of any node carries; see `endpoints`.
     #[inline]
     pub(super) fn index(&self, channel: usize) -> Option<PortIndex> {
         Some(PortIndex::new(self.channels.get(channel)?.index() as u32))
@@ -100,7 +119,7 @@ impl Slots {
 }
 
 impl Bridge {
-    /// An empty bridge, holding nothing but the icon a device will name itself
+    /// An empty bridge, holding nothing but the icon a node will name itself
     /// by.
     pub(super) fn new(engine: Arc<crate::network::Engine>, icon: Option<String>) -> Self {
         Self {
@@ -128,7 +147,14 @@ impl Bridge {
             to_device: HashMap::new(),
             input_slots: Slots::default(),
             output_slots: Slots::default(),
-            icon,
+            input_ids: Slots::default(),
+            output_ids: Slots::default(),
+            labels: HashMap::new(),
+            streams: std::collections::BTreeMap::new(),
+            endpoints: Endpoints::default(),
+            endpoints_dirty: true,
+            schedule: Schedule::default(),
+            common: Common::new(icon),
         }
     }
 
@@ -156,11 +182,10 @@ impl Bridge {
             }
         }
 
-        let Some(node_id) = current_node else {
+        if current_node.is_none() {
             return Ok(());
-        };
+        }
 
-        let mut node_changed = false;
         self.latency_dirty = true;
 
         let mut pass = control::Reconcile::begin(mixer, client);
@@ -209,6 +234,15 @@ impl Bridge {
                         continue;
                     };
 
+                    self.labels.insert(
+                        id,
+                        Label {
+                            name: p.name.clone(),
+                            channel: p.channel,
+                            kind: p.kind,
+                        },
+                    );
+
                     let rate = if mixer.graph_rate != 0 {
                         mixer.graph_rate
                     } else {
@@ -243,9 +277,6 @@ impl Bridge {
                         }
                     }
 
-                    let mut host_changed = false;
-                    let node = stream.node_mut(node_id)?;
-
                     let keep = if mapping.audio_channels != audio_channels {
                         mapping.audio_channels.min(audio_channels)
                     } else {
@@ -261,9 +292,7 @@ impl Bridge {
                             break;
                         };
 
-                        if node.ports.remove(direction, local) {
-                            host_changed = true;
-                        }
+                        self.release_channel(direction, local, stream)?;
 
                         if let Some(index) = index {
                             if direction == Direction::Input
@@ -282,46 +311,11 @@ impl Bridge {
                     }
 
                     while mapping.channels.len() < wanted {
-                        host_changed = true;
-
-                        let signal = if mapping.channels.len() < audio_channels {
-                            api::Signal::Audio
-                        } else {
-                            api::Signal::Midi
-                        };
-                        let port = node.ports.insert(direction)?;
-                        port.props.insert(prop::FORMAT_DSP, format_dsp(signal));
-                        add_port_params(port, rate, signal)?;
-
-                        mapping.channels.push(port.id);
+                        let local = PortId::new(self.channel_ids(direction).alloc() as u32);
+                        mapping.channels.push(local);
+                        self.endpoints_dirty = true;
                     }
 
-                    for (channel, &local) in mapping.channels.iter().enumerate() {
-                        let signal = if channel < audio_channels {
-                            api::Signal::Audio
-                        } else {
-                            api::Signal::Midi
-                        };
-                        let (name, audio_channel) =
-                            channel_props(&p.name, p.channel, p.kind, signal, channel);
-                        let port = node.ports.get_mut(direction, local)?;
-
-                        if port.props.insert(prop::PORT_NAME, &name) {
-                            host_changed = true;
-                        }
-
-                        if port.props.insert(prop::PORT_ALIAS, &name) {
-                            host_changed = true;
-                        }
-
-                        if let Some(audio_channel) = audio_channel
-                            && port.props.insert(prop::AUDIO_CHANNEL, audio_channel)
-                        {
-                            host_changed = true;
-                        }
-                    }
-
-                    node_changed |= host_changed;
                     mapping.audio_channels = audio_channels;
                     self.feeds_dirty = true;
 
@@ -371,12 +365,14 @@ impl Bridge {
 
                     let direction = mapping.direction;
 
+                    self.labels.remove(&port_id);
+                    self.endpoints_dirty = true;
+
                     if direction == Direction::Output
                         && self.begin_output_retirement(
                             mixer,
                             port_id,
                             &mapping,
-                            node_id,
                             stream,
                             std::time::Instant::now(),
                         )?
@@ -404,14 +400,8 @@ impl Bridge {
                         }
                     }
 
-                    {
-                        let node = stream.node_mut(node_id)?;
-
-                        for &local in &mapping.channels {
-                            if node.ports.remove(direction, local) {
-                                node_changed = true;
-                            }
-                        }
+                    for &local in &mapping.channels {
+                        self.release_channel(direction, local, stream)?;
                     }
 
                     if let Some(device) = mapping.device {
@@ -533,25 +523,65 @@ impl Bridge {
 
         self.reconcile_ears(client, mixer);
 
-        if node_changed {
-            stream.node_updated(node_id);
-        }
-
-        self.reconcile_graph(client, node_id, stream)?;
+        self.reconcile_graph(client, mixer, stream)?;
 
         self.reconcile_feeds(client, mixer);
-        self.refresh_connections(mixer, node_id, stream);
+        self.refresh_connections(mixer, stream);
+        self.sync_formats(mixer, stream);
 
         Ok(())
     }
 
-    /// What the mixer knows one of our own PipeWire ports as.
-    pub(super) fn transport_index(&self, node: ClientNodeId, local: PortId) -> Option<PortIndex> {
-        if self.device_for_node(node).is_some() {
-            return None;
-        }
+    /// Hand a strip channel's id back, taking down every stream port that
+    /// carried it.
+    pub(super) fn release_channel(
+        &mut self,
+        direction: Direction,
+        id: PortId,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        self.drop_channel_ports(direction, id, stream)?;
+        self.channel_ids(direction).release(id.index());
+        self.endpoints_dirty = true;
+        Ok(())
+    }
 
-        Some(PortIndex::new(local.index() as u32))
+    /// The strip channel ids for one side of the graph.
+    #[inline]
+    pub(super) fn channel_ids(&mut self, direction: Direction) -> &mut Slots {
+        match direction {
+            Direction::Input => &mut self.input_ids,
+            Direction::Output => &mut self.output_ids,
+        }
+    }
+
+    /// Every node of livemix's but the anchor: its virtual devices and its
+    /// streams.
+    pub(super) fn own_nodes(&self) -> impl Iterator<Item = ClientNodeId> + '_ {
+        self.devices
+            .iter()
+            .flatten()
+            .filter_map(|device| device.node)
+            .chain(self.streams.values().map(|stream| stream.node))
+    }
+
+    /// Which side of the mix one of livemix's nodes stands on, other than the
+    /// anchor.
+    pub(super) fn side(&self, node: ClientNodeId) -> Option<Side> {
+        let direction = self
+            .devices
+            .iter()
+            .flatten()
+            .find(|device| device.node == Some(node))
+            .map(|device| device.direction)
+            .or_else(|| {
+                self.streams
+                    .iter()
+                    .find(|(_, stream)| stream.node == node)
+                    .map(|(key, _)| key.direction)
+            })?;
+
+        Some(side(direction))
     }
 
     /// Make the mixer's ears match the desk's control ports, and its watched
@@ -571,6 +601,42 @@ impl Bridge {
             Direction::Output => &mut self.output_slots,
         }
     }
+}
+
+/// Which side of the mix a node carrying ports of `direction` stands on.
+fn side(direction: Direction) -> Side {
+    match direction {
+        Direction::Input => Side::Input,
+        Direction::Output => Side::Output,
+    }
+}
+
+/// Every node of one side of the mix, the anchor among the input side's.
+/// Borrowed field by field, so a caller can hold the schedule or the stream
+/// mutably beside it.
+pub(super) fn nodes_of_side<'a>(
+    which: Side,
+    anchor: ClientNodeId,
+    devices: &'a [Option<Device>],
+    streams: &'a std::collections::BTreeMap<StreamKey, StreamNode>,
+) -> impl Iterator<Item = ClientNodeId> + 'a {
+    let anchor = (which == Side::Input).then_some(anchor);
+
+    anchor
+        .into_iter()
+        .chain(
+            devices
+                .iter()
+                .flatten()
+                .filter(move |device| side(device.direction) == which)
+                .filter_map(|device| device.node),
+        )
+        .chain(
+            streams
+                .iter()
+                .filter(move |(key, _)| side(key.direction) == which)
+                .map(|(_, stream)| stream.node),
+        )
 }
 
 #[cfg(test)]

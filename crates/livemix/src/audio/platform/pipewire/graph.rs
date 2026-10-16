@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
-use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
+use client::{Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
 
 use crate::SharedClient;
+use crate::mixer::{PortIndex, Processor};
 
 use super::Bridge;
+use super::format::WANTED_DEFAULT_RATE;
 
 /// Desired persistent graph link, mirrored from client events.
 #[derive(Clone)]
@@ -92,26 +94,6 @@ impl Bridge {
             }
 
             self.graph.dirty = true;
-            return;
-        }
-
-        for device in self.devices.iter_mut().flatten() {
-            let found = device.links.iter().position(|&link| link == Some(object));
-
-            let Some(slot) = found.and_then(|channel| device.links.get_mut(channel)) else {
-                continue;
-            };
-
-            *slot = None;
-            self.graph.dirty = true;
-
-            tracing::debug!(
-                port = ?device.port,
-                ?object,
-                "A device's link was removed from under it; relinking"
-            );
-
-            return;
         }
     }
 
@@ -150,34 +132,45 @@ impl Bridge {
         }
     }
 
-    /// Reconcile desired graph links and the external-port mirror against the
-    /// live graph. Coalesced: only runs when the graph or desired set changed.
+    /// Reconcile desired graph links, the streams they land on and the
+    /// external-port mirror against the live graph. Coalesced: only runs when
+    /// the graph or desired set changed.
     pub(super) fn reconcile_graph(
         &mut self,
         client: &SharedClient,
-        node_id: ClientNodeId,
+        mixer: &mut Processor,
         stream: &mut Stream,
     ) -> Result<()> {
         if !self.graph.dirty {
+            if self.rebuild_endpoints() {
+                self.sync_formats(mixer, stream);
+            }
+
             return Ok(());
         }
 
         self.graph.dirty = false;
 
-        let Some(our_node_global) = stream.node_global(node_id) else {
-            self.graph.dirty = true;
-            return Ok(());
-        };
-
-        self.publish_graph(client, our_node_global, stream);
+        self.publish_graph(client, stream);
 
         if !self.graph.unlinked {
-            self.reconcile_graph_links(node_id, stream)?;
+            let rate = match mixer.graph_rate {
+                0 => WANTED_DEFAULT_RATE,
+                rate => rate,
+            };
+
+            self.reconcile_streams(rate, stream)?;
         }
 
-        self.reconcile_device_links(node_id, stream)?;
+        if self.rebuild_endpoints() {
+            self.sync_formats(mixer, stream);
+        }
 
-        self.publish_foreign_links(client, node_id, stream);
+        if !self.graph.unlinked {
+            self.reconcile_graph_links(stream)?;
+        }
+
+        self.publish_foreign_links(client, stream);
         Ok(())
     }
 
@@ -226,20 +219,13 @@ impl Bridge {
         out
     }
 
-    /// Every strip channel that has a port out in the graph, by the global id of
-    /// that port.
-    fn strip_endpoints(
-        &self,
-        node_id: ClientNodeId,
-        stream: &Stream,
-    ) -> HashMap<GlobalId, (ApiPortId, u32)> {
+    /// Every port of livemix's carrying a strip channel, by its global id.
+    fn strip_endpoints(&self, stream: &Stream) -> HashMap<GlobalId, (ApiPortId, u32)> {
         let mut by_global = HashMap::new();
 
         for (&port, mapping) in &self.to_port {
-            let channels = mapping.channels.len();
-
-            for channel in 0..channels {
-                if let Endpoint::At(_, own) = self.strip_endpoint(port, channel, node_id, stream) {
+            for channel in 0..mapping.channels.len() {
+                for own in self.channel_globals(port, channel, stream) {
                     by_global.insert(own, (port, channel as u32));
                 }
             }
@@ -248,12 +234,85 @@ impl Bridge {
         by_global
     }
 
-    pub(super) fn refresh_connections(
+    /// The global ids of every port carrying one channel of a strip.
+    pub(super) fn channel_globals<'a>(
+        &'a self,
+        port: ApiPortId,
+        channel: usize,
+        stream: &'a Stream,
+    ) -> impl Iterator<Item = GlobalId> + 'a {
+        self.to_port
+            .get(&port)
+            .and_then(|mapping| {
+                let id = mapping.channels.get(channel)?;
+
+                Some(self.endpoints.globals(
+                    mapping.direction,
+                    PortIndex::new(id.index() as u32),
+                    stream,
+                ))
+            })
+            .into_iter()
+            .flatten()
+    }
+
+    /// Where a rule's wire from one channel of a strip to the external node
+    /// `ext` attaches on livemix's side: the strip's virtual device for its
+    /// audio, and otherwise the stream for that node.
+    pub(super) fn wire_endpoint(
         &self,
-        mixer: &mut crate::mixer::Processor,
-        node_id: ClientNodeId,
+        port: ApiPortId,
+        channel: usize,
+        ext: GlobalId,
         stream: &Stream,
-    ) {
+    ) -> Endpoint {
+        let Some(mapping) = self.to_port.get(&port) else {
+            return Endpoint::Pending;
+        };
+
+        let Some(&id) = mapping.channels.get(channel) else {
+            return Endpoint::Absent;
+        };
+
+        let (node, local) = match self.stream_key(port, channel, ext) {
+            None => {
+                let Some(device) = mapping.device.and_then(|index| self.device(index)) else {
+                    return Endpoint::Pending;
+                };
+
+                let Some(node) = device.node else {
+                    return Endpoint::Pending;
+                };
+
+                match device.channels.get(channel) {
+                    Some(&local) => (node, local),
+                    None => return Endpoint::Absent,
+                }
+            }
+            Some(key) => {
+                let Some(node) = self.streams.get(&key) else {
+                    return Endpoint::Pending;
+                };
+
+                match node.ports.get(&id) {
+                    Some(&local) => (node.node, local),
+                    None => return Endpoint::Pending,
+                }
+            }
+        };
+
+        let resolved =
+            stream
+                .node_global(node)
+                .zip(stream.own_port_global(node, mapping.direction, local));
+
+        match resolved {
+            Some((node, port)) => Endpoint::At(node, port),
+            None => Endpoint::Pending,
+        }
+    }
+
+    pub(super) fn refresh_connections(&self, mixer: &mut Processor, stream: &Stream) {
         for (&port, mapping) in &self.to_port {
             if mapping.direction != Direction::Input {
                 continue;
@@ -273,12 +332,11 @@ impl Bridge {
                     continue;
                 };
 
-                let linked = match self.strip_endpoint(port, channel, node_id, stream) {
-                    Endpoint::At(_, own) => stream
+                let linked = self.channel_globals(port, channel, stream).any(|own| {
+                    stream
                         .graph_connections()
-                        .any(|link| link.input_port == own),
-                    _ => false,
-                };
+                        .any(|link| link.input_port == own)
+                });
                 let fed = self.feeds.iter().any(|(at, _)| *at == index)
                     || self.instrument_ports.contains(&index);
 
@@ -294,13 +352,8 @@ impl Bridge {
     }
 
     /// Tell shared state which links onto livemix's ports are somebody else's.
-    pub(super) fn publish_foreign_links(
-        &mut self,
-        client: &SharedClient,
-        node_id: ClientNodeId,
-        stream: &Stream,
-    ) {
-        let endpoints = self.strip_endpoints(node_id, stream);
+    pub(super) fn publish_foreign_links(&mut self, client: &SharedClient, stream: &Stream) {
+        let endpoints = self.strip_endpoints(stream);
         let mut links = Vec::new();
 
         for connection in stream.graph_connections() {
@@ -351,11 +404,7 @@ impl Bridge {
     }
 
     /// Create/destroy PipeWire links so the graph matches the desired set.
-    pub(super) fn reconcile_graph_links(
-        &mut self,
-        node_id: ClientNodeId,
-        stream: &mut Stream,
-    ) -> Result<()> {
+    pub(super) fn reconcile_graph_links(&mut self, stream: &mut Stream) -> Result<()> {
         let mut wanted = self.wanted_wires();
         let wants = self
             .graph
@@ -370,7 +419,7 @@ impl Bridge {
             let mut targets = Vec::new();
 
             for wire in wanted.remove(&glid).unwrap_or_default() {
-                match self.strip_endpoint(port, wire.channel as usize, node_id, stream) {
+                match self.wire_endpoint(port, wire.channel as usize, wire.node, stream) {
                     Endpoint::At(node, own) => targets.push((wire, node, own)),
                     Endpoint::Absent => {}
                     Endpoint::Pending => {
@@ -457,12 +506,7 @@ impl Bridge {
     /// Push what livemix can see of the graph into shared state, so that every
     /// browser has the same model of it. Diffs against the last snapshot so a
     /// graph that has not moved produces nothing.
-    pub(super) fn publish_graph(
-        &mut self,
-        client: &SharedClient,
-        our_node_global: GlobalId,
-        stream: &Stream,
-    ) {
+    pub(super) fn publish_graph(&mut self, client: &SharedClient, stream: &Stream) {
         let mut seen: HashMap<GlobalId, &client::GraphNode> = HashMap::new();
 
         for node in stream.graph_nodes() {
@@ -473,11 +517,8 @@ impl Bridge {
         let mut ports: BTreeMap<api::GlobalId, api::GraphPort> = BTreeMap::new();
 
         let ours = self
-            .devices
-            .iter()
-            .flatten()
-            .filter_map(|d| stream.node_global(d.node?))
-            .chain([our_node_global])
+            .own_nodes()
+            .filter_map(|node| stream.node_global(node))
             .collect::<HashSet<_>>();
 
         for port in stream.graph_ports() {
@@ -565,7 +606,6 @@ pub(super) fn client_direction(direction: Direction) -> api::Direction {
 
 #[cfg(test)]
 mod tests {
-    use super::super::device::Device;
     use super::*;
 
     /// A bridge with nothing in it, for the passes that only read their own
@@ -782,42 +822,6 @@ mod tests {
         );
 
         assert!(bridge.graph.dirty, "and the pass that asks is scheduled");
-    }
-
-    /// The same rule, for the wiring that joins a device node to the strip it
-    /// stands for. Nothing outside livemix has any business removing this one,
-    /// which is exactly why the strip falls silent when something does.
-    #[test]
-    fn a_devices_own_link_is_made_again_too() {
-        let mut bridge = bridge();
-
-        let left = GraphLinkObjectId::new(1);
-        let right = GraphLinkObjectId::new(2);
-
-        bridge.devices.push(Some(Device {
-            port: ApiPortId::new(4),
-            direction: Direction::Input,
-            node: None,
-            channels: Vec::new(),
-            aux: Vec::new(),
-            links: vec![Some(left), Some(right)],
-            peers: false,
-            control: None,
-            published: None,
-            format: None,
-        }));
-
-        bridge.note_graph_link_removed(right);
-
-        let links = &bridge.devices[0].as_ref().expect("the device").links;
-
-        assert_eq!(
-            links,
-            &[Some(left), None],
-            "only the channel whose link went is relinked"
-        );
-
-        assert!(bridge.graph.dirty);
     }
 
     /// **A link the daemon refused is a link that never was**, and nothing else

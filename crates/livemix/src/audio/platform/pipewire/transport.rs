@@ -1,11 +1,17 @@
-//! The mixer's [`Transport`], as one cycle of a PipeWire client node.
+//! The mixer's [`Transport`], as one cycle of livemix's PipeWire nodes.
+//!
+//! The mix runs once every input-side node of the cycle has run (see
+//! `schedule`), and reads and writes their ports here: an input strip channel
+//! is the sum of every port carrying it, and an output's block goes to every
+//! port carrying it. See `endpoints`.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
+use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use client::memory::Region;
-use client::{ClientNode, Direction, Mixes, PortId, PortInputBuffer, PortOutputBuffer, Stats};
+use client::{ClientNode, Direction, Mixes, PortInputBuffer, PortOutputBuffer, Stream};
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
 
@@ -14,32 +20,40 @@ use crate::mixer::{
     PortIndex, Published, Transport,
 };
 
-/// [`Transport`] over a PipeWire client node, for the span of one cycle.
+use super::endpoints::{Endpoint, Endpoints};
+
+/// [`Transport`] over livemix's PipeWire nodes, for the span of one cycle.
 pub(super) struct PipeWire<'a, 'arena> {
-    pub(super) node: &'a ClientNode,
-    pub(super) stats: &'a mut Stats,
-    pub(super) acquired: bumpalo::collections::Vec<'arena, Option<Taken<'a>>>,
+    pub(super) stream: &'a Stream,
+    /// The node whose clock is the cycle's.
+    pub(super) anchor: &'a ClientNode,
+    pub(super) endpoints: &'a Endpoints,
+    pub(super) acquired: bumpalo::collections::Vec<'arena, Option<Taken<'a, 'arena>>>,
     pub(super) sequence_scratch: &'a mut SequenceScratch,
     pub(super) sequence_events: &'a mut SequenceEvents,
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
     pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
     pub(super) inject: &'a mut Option<Injection>,
     retiring: &'a [super::retirement::Retirement],
+    alloc: &'arena bumpalo::Bump,
+    started: Option<Instant>,
 }
 
 /// The buffer a published sequence is assembled in.
 pub(super) type SequenceScratch = pod::ArrayBuf<{ super::format::CONTROL_BUFFER_BYTES as usize }>;
 
-/// Somewhere one finished output channel is going: a buffer on the livemix
-/// node, still owned by the transport.
-pub(super) enum Taken<'a> {
-    Node(PortOutputBuffer<'a>, PortIndex),
+/// Somewhere one finished output channel is going: a buffer on every port
+/// carrying it, still owned by the transport.
+pub(super) struct Taken<'a, 'arena> {
+    buffers: bumpalo::collections::Vec<'arena, PortOutputBuffer<'a>>,
+    port: PortIndex,
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
     pub(super) fn new(
-        node: &'a ClientNode,
-        stats: &'a mut Stats,
+        stream: &'a Stream,
+        anchor: &'a ClientNode,
+        endpoints: &'a Endpoints,
         sequence_scratch: &'a mut SequenceScratch,
         sequence_events: &'a mut SequenceEvents,
         feeds: &'a mut [(PortIndex, crate::network::Feed)],
@@ -49,22 +63,45 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
-            node,
-            stats,
+            stream,
+            anchor,
+            endpoints,
             sequence_scratch,
             sequence_events,
             feeds,
             taps,
             inject,
             retiring,
+            alloc,
+            started: None,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
+
+    /// One of livemix's output ports, by where it is.
+    fn output(&self, (node, port): Endpoint) -> Option<&'a client::Port> {
+        self.stream
+            .node(node)
+            .ok()?
+            .ports
+            .get(Direction::Output, port)
+            .ok()
+    }
+}
+
+/// The samples of one output buffer, as a region to write into.
+fn samples(ob: &PortOutputBuffer<'_>) -> Option<Region<[MaybeUninit<f32>]>> {
+    ob.buffer()
+        .datas
+        .first()?
+        .uninit_region()
+        .cast_array::<MaybeUninit<f32>>()
+        .ok()
 }
 
 impl Transport for PipeWire<'_, '_> {
     fn clock(&self) -> Option<Clock> {
-        let clock = self.node.clock()?;
+        let clock = self.anchor.clock()?;
 
         Some(Clock {
             rate: clock.rate.denom,
@@ -74,24 +111,21 @@ impl Transport for PipeWire<'_, '_> {
         })
     }
 
+    /// Every input-side node has started and finished already by now; what is
+    /// timed is the mix.
     fn start_cycle(&mut self) -> Result<bool> {
-        let started = self.node.start_process(self.stats)?;
-
-        #[cfg(feature = "timings")]
-        if started
-            && let Some(a) = &self.node.activation
-            && let Some(at) = self.node.processing_started().map(|t| t.get())
-        {
-            let signal_time = unsafe { client::ptr::volatile!(a, signal_time).read() };
-            let diff = at.wrapping_sub(signal_time);
-            tracing::info!(target: "timings", ?diff, ?signal_time, started = ?at);
-        }
-
-        Ok(started)
+        self.started = Some(Instant::now());
+        Ok(true)
     }
 
     fn end_cycle(&mut self) -> Result<Option<u64>> {
-        self.node.end_process(self.stats)
+        let Some(started) = self.started.take() else {
+            return Ok(None);
+        };
+
+        Ok(Some(
+            u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+        ))
     }
 
     fn inputs(
@@ -99,9 +133,11 @@ impl Transport for PipeWire<'_, '_> {
         cycle: u32,
         visit: &mut dyn FnMut(PortIndex, &mut dyn Deliveries),
     ) -> Result<()> {
-        for port in self.node.ports.input_ports() {
+        for (index, ports) in &self.endpoints.inputs {
             let mut deliveries = PipeWireDeliveries {
-                mixes: port.mixes(),
+                stream: self.stream,
+                ports: ports.iter(),
+                mixes: None,
                 cycle,
                 current: None,
                 current_events: None,
@@ -110,7 +146,7 @@ impl Transport for PipeWire<'_, '_> {
                 error: None,
             };
 
-            visit(PortIndex::new(port.id.index() as u32), &mut deliveries);
+            visit(*index, &mut deliveries);
 
             deliveries.release();
 
@@ -136,114 +172,131 @@ impl Transport for PipeWire<'_, '_> {
     }
 
     fn output_ports(&self, visit: &mut dyn FnMut(PortIndex)) {
-        for port in self.node.ports.output_ports() {
-            visit(PortIndex::new(port.id.index() as u32));
+        for (index, _) in &self.endpoints.outputs {
+            visit(*index);
         }
     }
 
     fn has_peers(&self, port: PortIndex) -> bool {
-        let Ok(port) = self
-            .node
-            .ports
-            .get(Direction::Output, PortId::new(port.index() as u32))
-        else {
-            return false;
-        };
-
-        port.mixes().next().is_some()
+        self.endpoints
+            .of(Direction::Output, port)
+            .iter()
+            .filter_map(|&at| self.output(at))
+            .any(|port| port.mixes().next().is_some())
     }
 
     fn acquire(&mut self, index: PortIndex, cycle: u32) -> Result<(Acquired, usize), Acquire> {
-        let local = PortId::new(index.index() as u32);
-
-        let Ok(port) = self.node.ports.get(Direction::Output, local) else {
-            return Err(Acquire::Unnegotiated);
-        };
-
-        if self
+        let retirement = self
             .retiring
             .iter()
-            .find(|retirement| retirement.owns(index))
-            .is_some_and(|retirement| !retirement.can_publish(index, port))
-        {
-            return Err(Acquire::Busy);
+            .find(|retirement| retirement.owns(index));
+
+        let mut buffers = bumpalo::collections::Vec::new_in(self.alloc);
+        let mut capacity = usize::MAX;
+        let mut busy = false;
+
+        for &at in self.endpoints.of(Direction::Output, index) {
+            let Some(port) = self.output(at) else {
+                continue;
+            };
+
+            if retirement.is_some_and(|retirement| !retirement.can_publish(at.0, port)) {
+                return Err(Acquire::Busy);
+            }
+
+            let ob = match port.next_output(cycle) {
+                Ok(ob) => ob,
+                Err(e) if e.no_free_buffer() => {
+                    busy = true;
+                    continue;
+                }
+                Err(_) => continue,
+            };
+
+            let Some(region) = samples(&ob) else {
+                continue;
+            };
+
+            capacity = capacity.min(region.len());
+            buffers.push(ob);
         }
 
-        let ob = match port.next_output(cycle) {
-            Ok(ob) => ob,
-            Err(e) if e.no_free_buffer() => return Err(Acquire::Busy),
-            Err(_) => return Err(Acquire::Unnegotiated),
-        };
+        if buffers.is_empty() {
+            return Err(if busy {
+                Acquire::Busy
+            } else {
+                Acquire::Unnegotiated
+            });
+        }
 
-        let Some(data) = ob.buffer().datas.first() else {
-            return Err(Acquire::Unnegotiated);
-        };
-
-        let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
-            return Err(Acquire::Unnegotiated);
-        };
-
-        let capacity = region.len();
         let handle = Acquired::new(self.acquired.len() as u32);
-        self.acquired.push(Some(Taken::Node(ob, index)));
+        self.acquired.push(Some(Taken {
+            buffers,
+            port: index,
+        }));
         Ok((handle, capacity))
     }
 
     fn publish(&mut self, acquired: Acquired, samples: &[f32]) -> u32 {
-        let Some(slot) = self.acquired.get_mut(acquired.index()) else {
+        let Some(Some(taken)) = self.acquired.get_mut(acquired.index()).map(Option::take) else {
             return 0;
         };
 
-        let (ob, port) = match slot.take() {
-            Some(Taken::Node(ob, port)) => (ob, port),
-            None => return 0,
-        };
+        let mut stalled = 0;
+        let mut len = 0;
 
-        let Some(data) = ob.buffer().datas.first() else {
-            return 0;
-        };
+        for ob in taken.buffers {
+            let Some(data) = ob.buffer().datas.first() else {
+                continue;
+            };
 
-        let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
-            return 0;
-        };
+            let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
+                continue;
+            };
 
-        let len = region.len().min(samples.len());
+            len = region.len().min(samples.len());
 
-        unsafe {
-            ptr::copy_nonoverlapping(samples.as_ptr(), region.as_mut_ptr().cast::<f32>(), len);
+            unsafe {
+                ptr::copy_nonoverlapping(samples.as_ptr(), region.as_mut_ptr().cast::<f32>(), len);
+            }
+
+            data.write_chunk(ffi::Chunk {
+                size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
+                offset: 0,
+                stride: mem::size_of::<f32>() as i32,
+                flags: ChunkFlags::NONE,
+            });
+
+            stalled += ob.have_data().stalled;
         }
 
-        data.write_chunk(ffi::Chunk {
-            size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
-            offset: 0,
-            stride: mem::size_of::<f32>() as i32,
-            flags: ChunkFlags::NONE,
-        });
-
         for (tapped, tap) in self.taps.iter_mut() {
-            if *tapped == port && tap.is_audio() {
+            if *tapped == taken.port && tap.is_audio() {
                 tap.send_block(&samples[..len]);
             }
         }
 
-        ob.have_data().stalled
+        stalled
     }
 
     fn publish_events(&mut self, acquired: Acquired, events: &Events) -> Published {
-        let Some(slot) = self.acquired.get_mut(acquired.index()) else {
+        let Some(Some(taken)) = self.acquired.get_mut(acquired.index()).map(Option::take) else {
             return Published::default();
         };
 
-        let (ob, port) = match slot.take() {
-            Some(Taken::Node(ob, port)) => (ob, port),
-            None => return Published::default(),
-        };
+        let port = taken.port;
 
-        let Some(data) = ob.buffer().datas.first() else {
-            return Published::default();
-        };
+        let room = taken
+            .buffers
+            .iter()
+            .filter_map(|ob| {
+                let data = ob.buffer().datas.first()?;
+                let region = data.uninit_region().cast_array::<MaybeUninit<u8>>().ok()?;
+                Some(region.len())
+            })
+            .min();
 
-        let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<u8>>() else {
+        let Some(room) = room else {
             return Published::default();
         };
 
@@ -281,7 +334,7 @@ impl Transport for PipeWire<'_, '_> {
                 return Published::default();
             }
 
-            if scratch.as_bytes().len() <= region.len() {
+            if scratch.as_bytes().len() <= room {
                 break;
             }
 
@@ -305,21 +358,34 @@ impl Transport for PipeWire<'_, '_> {
         }
 
         let bytes = scratch.as_bytes();
+        let mut stalled = 0;
 
-        unsafe {
-            ptr::copy_nonoverlapping(
-                bytes.as_ptr(),
-                region.as_mut_ptr().cast::<u8>(),
-                bytes.len(),
-            );
+        for ob in taken.buffers {
+            let Some(data) = ob.buffer().datas.first() else {
+                continue;
+            };
+
+            let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<u8>>() else {
+                continue;
+            };
+
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    region.as_mut_ptr().cast::<u8>(),
+                    bytes.len(),
+                );
+            }
+
+            data.write_chunk(ffi::Chunk {
+                size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+                offset: 0,
+                stride: 1,
+                flags: ChunkFlags::NONE,
+            });
+
+            stalled += ob.have_data().stalled;
         }
-
-        data.write_chunk(ffi::Chunk {
-            size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-            offset: 0,
-            stride: 1,
-            flags: ChunkFlags::NONE,
-        });
 
         for (tapped, tap) in self.taps.iter_mut() {
             if *tapped != port {
@@ -353,31 +419,30 @@ impl Transport for PipeWire<'_, '_> {
 
         Published {
             sent: published,
-            stalled: ob.have_data().stalled,
+            stalled,
             unsendable: false,
         }
     }
 
     fn release(&mut self, acquired: Acquired) {
-        let Some(slot) = self.acquired.get_mut(acquired.index()) else {
-            return;
-        };
-
-        if let Some(Taken::Node(ob, _)) = slot.take() {
-            drop(ob);
+        if let Some(slot) = self.acquired.get_mut(acquired.index()) {
+            drop(slot.take());
         }
     }
 }
 
-/// The sources feeding one PipeWire input port.
+/// The sources feeding one input strip channel: every peer of every port
+/// carrying it.
 pub(super) struct PipeWireDeliveries<'a> {
-    pub(super) mixes: Mixes<'a>,
-    pub(super) cycle: u32,
-    pub(super) current: Option<(PortInputBuffer<'a>, Region<[f32]>)>,
-    pub(super) current_events: Option<(PortInputBuffer<'a>, Region<[u8]>)>,
-    pub(super) events: bool,
-    pub(super) sequence: &'a mut SequenceEvents,
-    pub(super) error: Option<anyhow::Error>,
+    stream: &'a Stream,
+    ports: std::slice::Iter<'a, Endpoint>,
+    mixes: Option<Mixes<'a>>,
+    cycle: u32,
+    current: Option<(PortInputBuffer<'a>, Region<[f32]>)>,
+    current_events: Option<(PortInputBuffer<'a>, Region<[u8]>)>,
+    events: bool,
+    sequence: &'a mut SequenceEvents,
+    error: Option<anyhow::Error>,
 }
 
 /// One source's messages, taken out of the `SPA_TYPE_Sequence` its producer
@@ -426,7 +491,7 @@ impl EventSource for SequenceEvents {
 
 impl PipeWireDeliveries<'_> {
     /// Hand back the buffer currently lent out, if any.
-    pub(super) fn release(&mut self) {
+    fn release(&mut self) {
         if let Some((ib, _)) = self.current.take() {
             unsafe {
                 ib.need_data();
@@ -453,7 +518,20 @@ impl Deliveries for PipeWireDeliveries<'_> {
             return None;
         }
 
-        let mix = self.mixes.next()?;
+        let mix = loop {
+            if let Some(mix) = self.mixes.as_mut().and_then(Iterator::next) {
+                break mix;
+            }
+
+            let &(node, port) = self.ports.next()?;
+
+            self.mixes = self
+                .stream
+                .node(node)
+                .ok()
+                .and_then(|node| node.ports.get(Direction::Input, port).ok())
+                .map(client::Port::mixes);
+        };
 
         if !mix.is_negotiated() {
             return Some(Delivery::Inactive);

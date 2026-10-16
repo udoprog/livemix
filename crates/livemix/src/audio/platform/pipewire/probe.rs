@@ -77,17 +77,28 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// How often to re-send while waiting.
 const RESEND: Duration = Duration::from_millis(250);
 
+/// **The anchor is no device and no stream**: it has no media class, so no
+/// policy applies to it, and asks to be scheduled with nothing linked, in the
+/// desk's groups. It neither drives nor runs asynchronously.
 #[test]
-fn the_mixer_requests_a_driver_even_without_native_links() {
+fn the_anchor_requests_a_driver_even_without_native_links() {
     for icon in [None, Some("livemix")] {
-        let properties = super::mixer_properties(icon);
+        let common = super::Common::new(icon.map(str::to_owned));
+        let properties = super::anchor_properties(&common);
+        assert_eq!(properties.get("node.name"), Some("livemix"));
         assert_eq!(properties.get("media.class"), None);
+        assert_eq!(properties.get("media.category"), None);
+        assert_eq!(properties.get("media.role"), None);
+        assert_eq!(properties.get("node.async"), None);
         assert_eq!(properties.get("node.always-process"), Some("true"));
         assert_eq!(properties.get("node.driver"), None);
-        assert_eq!(properties.get("device.icon-name"), icon);
         assert_eq!(properties.get("application.name"), Some("livemix"));
         assert_eq!(properties.get("application.id"), Some("livemix"));
         assert_eq!(properties.get("application.icon-name"), icon);
+
+        let group = format!("livemix-{}", std::process::id());
+        assert_eq!(properties.get("node.group"), Some(group.as_str()));
+        assert_eq!(properties.get("node.link-group"), Some(group.as_str()));
     }
 }
 
@@ -803,4 +814,552 @@ fn wait_until_long(mut ready: impl FnMut() -> bool) -> bool {
         thread::sleep(Duration::from_millis(50));
     }
     false
+}
+
+/// The two null sinks the layout probe plays to and records from.
+const LAYOUT_PLAYBACK: &str = "livemix-layout-probe-a";
+const LAYOUT_MONITORED: &str = "livemix-layout-probe-b";
+
+/// Where the layout probe's player and recorder are found.
+const LAYOUT_PLAYER: &str = "livemix-layout-probe-player";
+const LAYOUT_RECORDER: &str = "livemix-layout-probe-recorder";
+
+/// How far apart the layout probe's clicks are, in frames.
+const CLICK_EVERY: usize = 4800;
+
+/// **The desk stands in the graph as the node layout says**: a portless
+/// anchor, a virtual device per separate-device strip, and a capture or
+/// playback stream per external node a rule wires to, every one of them under
+/// one driver and none linked to another. **And it adds no latency**: a click
+/// played through a virtual sink and out to a device arrives in the same
+/// frame as the same click played to a device directly.
+///
+/// Needs only the daemon, so it runs without a session manager; on one
+/// without, the null sinks it makes are given their ports here. Set
+/// `LIVEMIX_PROBE_HOLD` to a number of seconds to keep the desk up afterwards
+/// for `pw-dump`. Best run against a private daemon, since it plays into the
+/// graph:
+///
+/// ```text
+/// PIPEWIRE_RUNTIME_DIR=<dir> pipewire -c <a config with only the core modules>
+/// PIPEWIRE_RUNTIME_DIR=<dir> cargo test -p livemix -- --ignored the_desk_stands_as_its_node_layout
+/// ```
+#[test]
+#[ignore = "needs a PipeWire daemon, pw-cli, pw-dump, pw-link, pw-cat and pw-record"]
+fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
+    let _a = ProbeNode::null_sink(LAYOUT_PLAYBACK)?;
+    let _b = ProbeNode::null_sink(LAYOUT_MONITORED)?;
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let named = |port, name: &str, device: bool| {
+        state.set_port_config(
+            port,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from(name)),
+        );
+        state.set_port_config(
+            port,
+            api::ConfigField::Device.key(),
+            api::Value::from(device),
+        );
+    };
+
+    let desk = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+    named(desk, "probe desk", true);
+    let to_a = state.add_port(api::Direction::Output, api::Kind::Mono, false);
+    named(to_a, "probe to a", false);
+    state.set_port_output_channels(desk, to_a, api::ChannelMap::AUTO);
+    state.add_graph_link(
+        to_a,
+        0,
+        api::Rule::parse(&format!(
+            "node.name = \"{LAYOUT_PLAYBACK}\" and port.name = \"playback_MONO\""
+        ))?,
+    );
+
+    let monitor = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+    named(monitor, "probe monitor", false);
+    let app = state.add_port(api::Direction::Output, api::Kind::Mono, false);
+    named(app, "probe app", true);
+    state.set_port_output_channels(monitor, app, api::ChannelMap::AUTO);
+    state.add_graph_link(
+        monitor,
+        0,
+        api::Rule::parse(&format!(
+            "node.name = \"{LAYOUT_MONITORED}\" and port.name = \"monitor_MONO\""
+        ))?,
+    );
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-layout-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    crate::audio::Identity::default(),
+                    false,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    let result = (|| -> Result<()> {
+        let capture = format!("livemix.in.{LAYOUT_MONITORED}");
+        let playback = format!("livemix.out.{LAYOUT_PLAYBACK}");
+
+        let mut dump = Dump::default();
+
+        let ready = wait_until_long(|| {
+            dump = Dump::read();
+            dump.linked(&playback, LAYOUT_PLAYBACK) && dump.linked(LAYOUT_MONITORED, &capture)
+        });
+
+        anyhow::ensure!(ready, "the streams were never linked:\n{dump:#?}");
+
+        let ours = dump.nodes_of_client(&dump.node("livemix").map(|n| n.client()))?;
+        let mut names = ours
+            .iter()
+            .filter_map(|node| node.prop("node.name"))
+            .collect::<Vec<_>>();
+        names.sort();
+
+        anyhow::ensure!(
+            names
+                == [
+                    "livemix",
+                    "livemix.in.livemix-layout-probe-b",
+                    "livemix.out.livemix-layout-probe-a",
+                    "livemix.probe-app",
+                    "livemix.probe-desk",
+                ],
+            "{names:?}"
+        );
+
+        let expect = |name: &str, key: &str, value: Option<&str>| -> Result<()> {
+            let node = dump
+                .node(name)
+                .ok_or_else(|| anyhow::anyhow!("no {name}"))?;
+            anyhow::ensure!(
+                node.prop(key).as_deref() == value,
+                "{name} has {key} = {:?}, not {value:?}",
+                node.prop(key)
+            );
+            Ok(())
+        };
+
+        let group = format!("livemix-{}", std::process::id());
+
+        for name in &names {
+            expect(name, "node.group", Some(&group))?;
+            expect(name, "node.link-group", Some(&group))?;
+            expect(name, "application.name", Some("livemix"))?;
+            expect(name, "node.async", None)?;
+        }
+
+        expect("livemix", "media.class", None)?;
+        expect("livemix", "node.always-process", Some("true"))?;
+        expect(&capture, "media.class", Some("Stream/Input/Audio"))?;
+        expect(&capture, "stream.monitor", Some("true"))?;
+        expect(&capture, "node.autoconnect", Some("false"))?;
+        expect(&capture, "node.dont-move", Some("true"))?;
+        expect(&playback, "media.class", Some("Stream/Output/Audio"))?;
+        expect(&playback, "node.trigger", Some("true"))?;
+        expect("livemix.probe-desk", "media.class", Some("Audio/Sink"))?;
+        expect("livemix.probe-desk", "node.always-process", Some("true"))?;
+        expect("livemix.probe-app", "media.class", Some("Audio/Source"))?;
+        expect("livemix.probe-app", "node.trigger", Some("true"))?;
+
+        let ids = ours.iter().map(|node| node.id).collect::<Vec<_>>();
+
+        for link in dump.links() {
+            anyhow::ensure!(
+                !(ids.contains(&link.output_node) && ids.contains(&link.input_node)),
+                "a link joins two of livemix's nodes: {link:?}"
+            );
+        }
+
+        let mut drivers = Vec::new();
+
+        let one_driver = wait_until_long(|| {
+            let dump = Dump::read();
+            drivers = names
+                .iter()
+                .map(|name| dump.node(name).and_then(|node| node.prop("node.driver-id")))
+                .collect::<Vec<_>>();
+            drivers.iter().all(Option::is_some) && drivers.windows(2).all(|w| w[0] == w[1])
+        });
+
+        anyhow::ensure!(one_driver, "not all under one driver: {drivers:?}");
+
+        let offset = click_offset(&dump)?;
+        anyhow::ensure!(
+            offset == 0,
+            "a click through the desk arrived {offset} frames after the same click played \
+             directly"
+        );
+
+        if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
+            .ok()
+            .and_then(|hold| hold.parse::<u64>().ok())
+        {
+            thread::sleep(Duration::from_secs(hold));
+        }
+
+        Ok(())
+    })();
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+    result
+}
+
+/// Play a click train both through the desk and directly, record both, and
+/// answer how many frames later the desk's copy arrived.
+fn click_offset(dump: &Dump) -> Result<i64> {
+    let dir = tempfile::tempdir()?;
+    let clicks = dir.path().join("clicks.raw");
+    let recorded = dir.path().join("recorded.raw");
+
+    let mut samples = vec![0.0f32; CLICK_EVERY * 40];
+
+    for at in (CLICK_EVERY / 2..samples.len()).step_by(CLICK_EVERY) {
+        samples[at] = 1.0;
+    }
+
+    std::fs::write(
+        &clicks,
+        samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )?;
+
+    let _recorder = ProbeChild(
+        Command::new("pw-record")
+            .args([
+                "--raw",
+                "--format",
+                "f32",
+                "--rate",
+                "48000",
+                "--channels",
+                "2",
+            ])
+            .arg("--properties")
+            .arg(format!(
+                "node.name={LAYOUT_RECORDER} node.autoconnect=false"
+            ))
+            .arg(&recorded)
+            .spawn()?,
+    );
+
+    let _player = ProbeChild(
+        Command::new("pw-cat")
+            .args([
+                "--playback",
+                "--raw",
+                "--format",
+                "f32",
+                "--rate",
+                "48000",
+                "--channels",
+                "1",
+            ])
+            .arg("--properties")
+            .arg(format!("node.name={LAYOUT_PLAYER} node.autoconnect=false"))
+            .arg(&clicks)
+            .spawn()?,
+    );
+
+    for (name, config) in [
+        (
+            LAYOUT_PLAYER,
+            "{ direction: Output, mode: dsp, format: { mediaType: audio, mediaSubtype: raw, \
+             format: F32P, rate: 48000, channels: 1, position: [ MONO ] } }",
+        ),
+        (
+            LAYOUT_RECORDER,
+            "{ direction: Input, mode: dsp, format: { mediaType: audio, mediaSubtype: raw, \
+             format: F32P, rate: 48000, channels: 2, position: [ FL FR ] } }",
+        ),
+    ] {
+        anyhow::ensure!(
+            wait_until_long(|| probe_node_id(name).is_some()),
+            "{name} never came up"
+        );
+
+        // A session manager configures a stream's ports; without one, this
+        // does. With one, it is the same configuration again.
+        let id = probe_node_id(name).unwrap_or_default();
+        Command::new("pw-cli")
+            .args(["set-param", &id, "PortConfig", config])
+            .output()?;
+    }
+
+    let mut now = dump.clone();
+
+    anyhow::ensure!(
+        wait_until_long(|| {
+            now = Dump::read();
+            now.port(LAYOUT_PLAYER, "out", 0).is_some()
+                && now.port(LAYOUT_RECORDER, "in", 1).is_some()
+        }),
+        "the player and recorder never came up"
+    );
+
+    let link = |from: (&str, &str, usize), to: (&str, &str, usize)| -> Result<()> {
+        let (Some(from), Some(to)) = (now.port(from.0, from.1, from.2), now.port(to.0, to.1, to.2))
+        else {
+            anyhow::bail!("no ports to link {from:?} to {to:?}");
+        };
+
+        let out = Command::new("pw-link")
+            .args([from.to_string(), to.to_string()])
+            .output()?;
+        anyhow::ensure!(out.status.success(), "pw-link {from} {to} failed");
+        Ok(())
+    };
+
+    link((LAYOUT_PLAYBACK, "out", 0), (LAYOUT_RECORDER, "in", 0))?;
+    link((LAYOUT_MONITORED, "out", 0), (LAYOUT_RECORDER, "in", 1))?;
+    link((LAYOUT_PLAYER, "out", 0), ("livemix.probe-desk", "in", 0))?;
+    link((LAYOUT_PLAYER, "out", 0), (LAYOUT_MONITORED, "in", 0))?;
+
+    thread::sleep(Duration::from_secs(3));
+    drop(_player);
+    drop(_recorder);
+
+    let bytes = std::fs::read(&recorded)?;
+    let frames = bytes
+        .chunks_exact(8)
+        .map(|frame| {
+            let left = f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
+            let right = f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]);
+            (left, right)
+        })
+        .collect::<Vec<_>>();
+
+    let edges = |channel: fn(&(f32, f32)) -> f32| {
+        frames
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| channel(&pair[0]) <= 0.25 && channel(&pair[1]) > 0.25)
+            .map(|(at, _)| at as i64 + 1)
+            .collect::<Vec<_>>()
+    };
+
+    let through = edges(|frame| frame.0);
+    let direct = edges(|frame| frame.1);
+
+    anyhow::ensure!(
+        through.len() >= 5 && direct.len() >= 5,
+        "too few clicks arrived: {} through the desk, {} directly",
+        through.len(),
+        direct.len()
+    );
+
+    let mut offsets = through
+        .iter()
+        .filter_map(|&at| {
+            direct
+                .iter()
+                .map(|&direct| at - direct)
+                .filter(|offset| offset.abs() < CLICK_EVERY as i64 / 2)
+                .min_by_key(|offset| offset.abs())
+        })
+        .collect::<Vec<_>>();
+
+    offsets.sort();
+    anyhow::ensure!(!offsets.is_empty(), "no click was heard both ways");
+    Ok(offsets[offsets.len() / 2])
+}
+
+/// A node the probe made with `pw-cli`, destroyed again when it is dropped.
+struct ProbeNode(String);
+
+impl ProbeNode {
+    /// A mono null sink with a monitor, its ports given to it here in case no
+    /// session manager is running to do it.
+    fn null_sink(name: &str) -> Result<Self> {
+        let made = Command::new("pw-cli")
+            .args([
+                "create-node",
+                "adapter",
+                &format!(
+                    "{{ factory.name=support.null-audio-sink node.name={name} \
+                     media.class=Audio/Sink audio.position=[MONO] object.linger=true \
+                     monitor.passthrough=true }}"
+                ),
+            ])
+            .output()?;
+        anyhow::ensure!(made.status.success(), "could not make {name}");
+        anyhow::ensure!(
+            wait_until_long(|| probe_node_id(name).is_some()),
+            "{name} never came up"
+        );
+        let id = probe_node_id(name).unwrap_or_default();
+
+        let _ = Command::new("pw-cli")
+            .args([
+                "set-param",
+                &id,
+                "PortConfig",
+                "{ direction: Input, mode: dsp, monitor: true, format: { mediaType: audio, \
+                 mediaSubtype: raw, format: F32P, rate: 48000, channels: 1, position: [ MONO ] } }",
+            ])
+            .output()?;
+
+        Ok(Self(id))
+    }
+}
+
+impl Drop for ProbeNode {
+    fn drop(&mut self) {
+        let _ = Command::new("pw-cli").args(["destroy", &self.0]).output();
+    }
+}
+
+/// What `pw-dump` says, kept to what the layout probe reads.
+#[derive(Debug, Default, Clone)]
+struct Dump(Vec<Object>);
+
+#[derive(Debug, Clone, musli::Decode)]
+#[musli(global)]
+struct Object {
+    id: u32,
+    #[musli(Text, name = "type")]
+    kind: String,
+    #[musli(default)]
+    info: Option<ObjectInfo>,
+}
+
+#[derive(Debug, Clone, musli::Decode)]
+#[musli(global)]
+struct ObjectInfo {
+    #[musli(default)]
+    props: std::collections::BTreeMap<String, api::Value>,
+    #[musli(Text, name = "output-node-id")]
+    #[musli(default)]
+    output_node: Option<u32>,
+    #[musli(Text, name = "input-node-id")]
+    #[musli(default)]
+    input_node: Option<u32>,
+    #[musli(Text, name = "output-port-id")]
+    #[musli(default)]
+    output_port: Option<u32>,
+    #[musli(Text, name = "input-port-id")]
+    #[musli(default)]
+    input_port: Option<u32>,
+}
+
+#[derive(Debug)]
+#[allow(dead_code, reason = "read through Debug when a probe fails")]
+struct Link {
+    output_node: u32,
+    output_port: u32,
+    input_node: u32,
+    input_port: u32,
+}
+
+impl Object {
+    /// A property as text, whatever JSON type `pw-dump` wrote it as.
+    fn prop(&self, key: &str) -> Option<String> {
+        use api::ValueExt;
+
+        let value = self.info.as_ref()?.props.get(key)?;
+        value
+            .as_string()
+            .or_else(|| value.as_bool().map(|b| b.to_string()))
+            .or_else(|| value.as_i64().map(|n| n.to_string()))
+    }
+
+    fn client(&self) -> Option<String> {
+        self.prop("client.id")
+    }
+}
+
+impl Dump {
+    fn read() -> Self {
+        let Ok(dump) = Command::new("pw-dump").output() else {
+            return Self::default();
+        };
+
+        Self(musli::json::from_slice(&dump.stdout).unwrap_or_default())
+    }
+
+    fn node(&self, name: &str) -> Option<&Object> {
+        self.0.iter().find(|object| {
+            object.kind.ends_with(":Node") && object.prop("node.name").as_deref() == Some(name)
+        })
+    }
+
+    fn nodes_of_client(&self, client: &Option<Option<String>>) -> Result<Vec<&Object>> {
+        let Some(Some(client)) = client else {
+            anyhow::bail!("livemix has no client");
+        };
+
+        Ok(self
+            .0
+            .iter()
+            .filter(|object| {
+                object.kind.ends_with(":Node") && object.client().as_ref() == Some(client)
+            })
+            .collect())
+    }
+
+    /// The `index`th port of one direction of a named node, by its id.
+    fn port(&self, node: &str, direction: &str, index: usize) -> Option<u32> {
+        let node = self.node(node)?.id.to_string();
+        let mut ports = self
+            .0
+            .iter()
+            .filter(|object| {
+                object.kind.ends_with(":Port")
+                    && object.prop("node.id").as_deref() == Some(node.as_str())
+                    && object.prop("port.direction").as_deref() == Some(direction)
+            })
+            .map(|object| object.id)
+            .collect::<Vec<_>>();
+        ports.sort();
+        ports.get(index).copied()
+    }
+
+    fn links(&self) -> Vec<Link> {
+        self.0
+            .iter()
+            .filter(|object| object.kind.ends_with(":Link"))
+            .filter_map(|object| {
+                let info = object.info.as_ref()?;
+                Some(Link {
+                    output_node: info.output_node?,
+                    output_port: info.output_port?,
+                    input_node: info.input_node?,
+                    input_port: info.input_port?,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether a link runs from the named node to the other.
+    fn linked(&self, from: &str, to: &str) -> bool {
+        let (Some(from), Some(to)) = (self.node(from), self.node(to)) else {
+            return false;
+        };
+
+        self.links()
+            .iter()
+            .any(|link| link.output_node == from.id && link.input_node == to.id)
+    }
 }

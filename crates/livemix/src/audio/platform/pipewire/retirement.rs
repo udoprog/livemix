@@ -16,11 +16,42 @@ const MIDI_RETIREMENT_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) struct Retirement {
     pub(super) id: ApiPortId,
     pub(super) mapping: PortMapping,
-    local: PortId,
-    revision: u64,
-    mixes: Vec<MixId>,
+    receivers: Vec<Receiver>,
     links: Vec<GraphLinkId>,
     until: Instant,
+}
+
+/// One port that carried a retiring output, and who was reading it then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Receiver {
+    node: ClientNodeId,
+    port: PortId,
+    revision: u64,
+    mixes: Vec<MixId>,
+}
+
+impl Receiver {
+    fn of(node: ClientNodeId, port: &Port) -> Self {
+        Self {
+            node,
+            port: port.id,
+            revision: port.receiver_revision(),
+            mixes: port.mixes().map(|mix| mix.id()).collect(),
+        }
+    }
+
+    fn matches(&self, revision: u64, mixes: impl Iterator<Item = MixId>) -> bool {
+        self.revision == revision && self.mixes.iter().copied().eq(mixes)
+    }
+
+    fn port<'a>(&self, stream: &'a Stream) -> Option<&'a Port> {
+        stream
+            .node(self.node)
+            .ok()?
+            .ports
+            .get(Direction::Output, self.port)
+            .ok()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,17 +70,26 @@ impl Retirement {
             .any(|port| port.index() == index.index())
     }
 
-    fn unchanged(&self, port: &Port) -> bool {
-        self.matches_receivers(port.receiver_revision(), port.mixes().map(|mix| mix.id()))
+    /// Whether every port it was carried on still has the receivers it had.
+    fn unchanged(&self, stream: &Stream) -> bool {
+        self.receivers.iter().all(|receiver| {
+            receiver.port(stream).is_some_and(|port| {
+                receiver.matches(port.receiver_revision(), port.mixes().map(|mix| mix.id()))
+            })
+        })
     }
 
-    fn matches_receivers(&self, revision: u64, mixes: impl Iterator<Item = MixId>) -> bool {
-        self.revision == revision && self.mixes.iter().copied().eq(mixes)
+    /// Whether any receiver still holds a buffer it was handed.
+    fn outstanding(&self, stream: &Stream) -> bool {
+        self.receivers
+            .iter()
+            .any(|receiver| receiver.port(stream).is_some_and(outstanding))
     }
 
-    pub(super) fn can_publish(&self, index: PortIndex, port: &Port) -> bool {
+    /// Whether the release batch may go out through one port of the output.
+    pub(super) fn can_publish(&self, node: ClientNodeId, port: &Port) -> bool {
         self.publishable(
-            index,
+            (node, port.id),
             port.receiver_revision(),
             port.mixes().map(|mix| mix.id()),
             outstanding(port),
@@ -58,12 +98,17 @@ impl Retirement {
 
     fn publishable(
         &self,
-        index: PortIndex,
+        at: (ClientNodeId, PortId),
         revision: u64,
         mixes: impl Iterator<Item = MixId>,
         pending: bool,
     ) -> bool {
-        index.index() == self.local.index() && self.matches_receivers(revision, mixes) && !pending
+        !pending
+            && self
+                .receivers
+                .iter()
+                .find(|receiver| (receiver.node, receiver.port) == at)
+                .is_some_and(|receiver| receiver.matches(revision, mixes))
     }
 
     fn progress(
@@ -112,23 +157,33 @@ impl Bridge {
         mixer: &mut Processor,
         id: ApiPortId,
         mapping: &PortMapping,
-        node: ClientNodeId,
         stream: &mut Stream,
         now: Instant,
     ) -> Result<bool> {
         let Some(local) = mapping.channels.get(mapping.audio_channels).copied() else {
             return Ok(false);
         };
-        let Some(port) = stream
-            .node(node)
-            .ok()
-            .and_then(|node| node.ports.get(Direction::Output, local).ok())
-        else {
-            return Ok(false);
-        };
-        if port.mixes().next().is_none() {
+
+        let receivers = self
+            .endpoints
+            .of(Direction::Output, PortIndex::new(local.index() as u32))
+            .iter()
+            .filter_map(|&(node, port)| {
+                let port = stream
+                    .node(node)
+                    .ok()?
+                    .ports
+                    .get(Direction::Output, port)
+                    .ok()?;
+                Some(Receiver::of(node, port))
+            })
+            .filter(|receiver| !receiver.mixes.is_empty())
+            .collect::<Vec<_>>();
+
+        if receivers.is_empty() {
             return Ok(false);
         }
+
         let retirement = Retirement {
             id,
             mapping: PortMapping {
@@ -137,9 +192,7 @@ impl Bridge {
                 device: None,
                 ..mapping.clone()
             },
-            local,
-            revision: port.receiver_revision(),
-            mixes: port.mixes().map(|mix| mix.id()).collect(),
+            receivers,
             links: self
                 .graph
                 .desired
@@ -153,12 +206,8 @@ impl Bridge {
         };
         detach_audio(mixer, mapping);
         for local in mapping.channels.iter().take(mapping.audio_channels) {
-            stream
-                .node_mut(node)?
-                .ports
-                .remove(Direction::Output, *local);
+            self.release_channel(Direction::Output, *local, stream)?;
         }
-        stream.node_updated(node);
         if let Some(device) = mapping.device {
             self.drop_device(device, stream)?;
         }
@@ -208,21 +257,16 @@ impl Bridge {
     pub(super) fn advance_retirements(
         &mut self,
         mixer: &mut Processor,
-        node: ClientNodeId,
         stream: &mut Stream,
         now: Instant,
     ) -> Result<()> {
         let mut index = 0;
         while let Some(retirement) = self.retiring.get(index) {
-            let port = stream
-                .node(node)
-                .ok()
-                .and_then(|node| node.ports.get(Direction::Output, retirement.local).ok());
             let progress = retirement.progress(
                 now,
                 mixer.output_release_pending(retirement.mapping.slot, retirement.id),
-                port.is_some_and(|port| retirement.unchanged(port)),
-                port.is_some_and(outstanding),
+                retirement.unchanged(stream),
+                retirement.outstanding(stream),
             );
             if progress == Progress::Waiting {
                 index += 1;
@@ -241,7 +285,8 @@ impl Bridge {
                     }
                 }
             }
-            self.finish_output_retirement(mixer, retirement.id, retirement.mapping, node, stream)?;
+            self.endpoints_dirty = true;
+            self.finish_output_retirement(mixer, retirement.id, retirement.mapping, stream)?;
         }
         Ok(())
     }
@@ -251,15 +296,11 @@ impl Bridge {
         mixer: &mut Processor,
         id: ApiPortId,
         mapping: PortMapping,
-        node: ClientNodeId,
         stream: &mut Stream,
     ) -> Result<()> {
-        if let Ok(node) = stream.node_mut(node) {
-            for local in &mapping.channels {
-                node.ports.remove(Direction::Output, *local);
-            }
+        for local in &mapping.channels {
+            self.drop_channel_ports(Direction::Output, *local, stream)?;
         }
-        stream.node_updated(node);
         if let Some(device) = mapping.device {
             self.drop_device(device, stream)?;
         }
@@ -274,6 +315,9 @@ impl Bridge {
         mapping: &PortMapping,
     ) {
         mixer.midi_pending.retain(|(_, port, _)| *port != id);
+        for local in &mapping.channels {
+            self.output_ids.release(local.index());
+        }
         if !mixer
             .outputs
             .get(mapping.slot)
@@ -304,6 +348,18 @@ mod tests {
 
     use super::*;
     use crate::mixer::testing::{Availability, Rig};
+
+    const NODE: ClientNodeId = ClientNodeId::new(3);
+
+    /// The one port a test's output was carried on, read by one receiver.
+    fn receiver(port: u32) -> Receiver {
+        Receiver {
+            node: NODE,
+            port: PortId::new(port),
+            revision: 1,
+            mixes: vec![MixId::new(1)],
+        }
+    }
 
     fn begin(bridge: &mut Bridge, rig: &mut Rig, now: Instant) {
         let id = rig.mixer.outputs[0].id;
@@ -346,9 +402,7 @@ mod tests {
             Retirement {
                 id,
                 mapping,
-                local: PortId::new(0),
-                revision: 1,
-                mixes: vec![MixId::new(1)],
+                receivers: vec![receiver(0)],
                 links: vec![link],
                 until: now + MIDI_RETIREMENT_TIMEOUT,
             },
@@ -512,21 +566,30 @@ mod tests {
         );
 
         let retirement = &bridge.retiring[0];
-        let index = PortIndex::new(0);
-        assert!(retirement.publishable(index, 1, [MixId::new(1)].into_iter(), false));
-        assert!(!retirement.publishable(index, 1, [MixId::new(1)].into_iter(), true));
+        let at = (NODE, PortId::new(0));
+        assert!(retirement.publishable(at, 1, [MixId::new(1)].into_iter(), false));
+        assert!(!retirement.publishable(at, 1, [MixId::new(1)].into_iter(), true));
         assert!(
-            !retirement.publishable(index, 2, [MixId::new(1)].into_iter(), false),
+            !retirement.publishable(at, 2, [MixId::new(1)].into_iter(), false),
             "same mix id with a new IO region is a different receiver"
         );
-        assert!(!retirement.publishable(index, 1, [MixId::new(2)].into_iter(), false));
+        assert!(!retirement.publishable(at, 1, [MixId::new(2)].into_iter(), false));
+        assert!(!retirement.publishable(at, 1, [MixId::new(1), MixId::new(2)].into_iter(), false));
         assert!(!retirement.publishable(
-            index,
+            (NODE, PortId::new(1)),
             1,
-            [MixId::new(1), MixId::new(2)].into_iter(),
+            [MixId::new(1)].into_iter(),
             false
         ));
-        assert!(!retirement.publishable(PortIndex::new(1), 1, [MixId::new(1)].into_iter(), false));
+        assert!(
+            !retirement.publishable(
+                (ClientNodeId::new(4), PortId::new(0)),
+                1,
+                [MixId::new(1)].into_iter(),
+                false
+            ),
+            "a port of another stream is not one it was carried on"
+        );
 
         bridge.retiring.clear();
         assert!(
@@ -628,9 +691,7 @@ mod tests {
                     audio_channels: 0,
                     ..mapping
                 },
-                local: PortId::new(2),
-                revision: 1,
-                mixes: vec![MixId::new(1)],
+                receivers: vec![receiver(2)],
                 links: Vec::new(),
                 until: now + MIDI_RETIREMENT_TIMEOUT,
             },

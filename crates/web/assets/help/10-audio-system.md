@@ -11,22 +11,39 @@ Select the audio backend in **Settings > Audio**.
 PipeWire's **graph** contains devices, application streams and their
 connections. Each device or stream is a **node** with one or more **ports**.
 
-livemix publishes its own input and output ports in this graph. Connect
-applications and hardware to them in **Routing**: sources are rows and
-destinations are columns. Click an intersection to connect it.
+Connect applications and hardware to livemix in **Routing**: sources are
+rows and destinations are columns. Click an intersection to connect it.
 
 These connections are saved as matching rules, so they can return when a
 device is reconnected or an application restarts.
 See [Port matching](port-matching) to inspect or edit them.
 
+For each device or application livemix records from, it shows up in the
+system as recording one stream, named after that device. For each one it
+plays to, it shows up as playing one stream. Your desktop's sound settings
+list these streams under livemix. They cannot be moved to another device
+there; change where they go in **Routing** instead.
+
 ## Make a channel selectable by applications
 
 In an input or output strip's settings, enable **Separate device** to publish
-it as its own PipeWire node. Applications can then select it by name in their
-device lists, and the system can use it as a default device.
+it as a device of its own. Applications can then select it by name in their
+device lists, and the system can use it as a default device. Where an
+application sends its sound, or records from, is up to the application and
+your desktop's sound settings, as with any other device.
 
-Without this setting, the port remains available for routing on the main
-livemix node. A separate device adds one graph hop of latency.
+A separate device adds no latency.
+
+## Playback pausing when a device is turned off
+
+PipeWire's session manager, WirePlumber, can pause media players when the
+device they play to goes away. Since livemix counts as one device to it,
+turning off any device livemix plays to, such as a pair of headphones, can
+pause every player sending sound to livemix. livemix already handles a
+device going away in its own mix, so turn this off by running this once in a
+terminal:
+
+    wpctl settings --save linking.pause-playback false
 
 ## Buffer size and sample rate
 

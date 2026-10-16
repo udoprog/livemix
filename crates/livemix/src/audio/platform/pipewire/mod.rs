@@ -1,7 +1,14 @@
-//! The mixer as a PipeWire client node.
+//! The mixer as a set of PipeWire client nodes.
+//!
+//! A portless anchor named `livemix` keeps the desk scheduled with nothing
+//! linked; each virtual device is a node of its own; and each external node a
+//! rule records from or plays to gets a capture or playback stream of its own
+//! (see `streams`). No link joins two of them. They share one `node.group`, so
+//! they run under one driver, and `schedule` orders the mix within the cycle.
 
 mod bridge;
 mod device;
+mod endpoints;
 mod feeds;
 mod format;
 mod graph;
@@ -10,6 +17,8 @@ mod latency;
 #[cfg(test)]
 mod probe;
 mod retirement;
+mod schedule;
+mod streams;
 mod transport;
 
 use std::os::fd::AsRawFd;
@@ -20,22 +29,18 @@ use anyhow::{Context, Result, bail};
 use client::events::{
     ObjectKind, RemovePortParamEvent, SetNodeParamEvent, SetPortParamEvent, StreamEvent,
 };
-use client::{ClientNodeId, Direction, Stream};
+use client::{ClientNodeId, Stream};
 use protocol::Connection;
 use protocol::{Properties, id, object, prop};
 use system::{Interest, Poll, PollEvent, RecvBuf, Token};
 
 use crate::audio::{Identity, control};
 use crate::mixer::{PROCESS_ARENA_BYTES, Processor};
-use crate::shared::Health;
 use crate::{SharedClient, Wake};
 
-use self::bridge::Bridge;
-use self::device::cross_channel;
-use self::format::{
-    audio_format, control_format, enforce_quantum, format_name, publish_graph_clock,
-};
-use self::graph::client_direction;
+use self::bridge::{Bridge, nodes_of_side};
+use self::format::{enforce_quantum, format_name, publish_graph_clock};
+use self::schedule::Side;
 use self::transport::PipeWire;
 
 /// How many descriptors one wakeup takes at a time.
@@ -92,32 +97,63 @@ pub(super) fn application_properties(icon: Option<&str>) -> Vec<(&'static str, S
     properties
 }
 
-/// Properties for the aggregate graph node, which intentionally is not a Pulse device.
-///
-/// Pulse treats a device class as a promise of device formats; strip nodes own
-/// those classes and publish their formats instead.
-fn mixer_properties(icon: Option<&str>) -> Properties {
+/// What every node livemix creates says about who owns it and which desk it
+/// belongs to.
+pub(super) struct Common {
+    group: String,
+    icon: Option<String>,
+}
+
+impl Common {
+    /// The ownership of this process's nodes. The group is named after the
+    /// process, so two desks running side by side never merge into one.
+    pub(super) fn new(icon: Option<String>) -> Self {
+        Self {
+            group: format!("livemix-{}", std::process::id()),
+            icon,
+        }
+    }
+
+    /// The icon theme name nodes name, where livemix has installed one.
+    pub(super) fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
+    /// The properties every node carries: one scheduling group, so all of
+    /// them run under one driver and in one cycle, one policy group, so
+    /// WirePlumber treats the desk as one filter and never links two of its
+    /// nodes to each other, and who owns them.
+    pub(super) fn properties(&self) -> Vec<(&'static str, String)> {
+        let mut properties = vec![
+            (prop::NODE_GROUP.as_str(), self.group.clone()),
+            (prop::NODE_LINK_GROUP.as_str(), self.group.clone()),
+        ];
+
+        properties.extend(application_properties(self.icon()));
+        properties
+    }
+}
+
+/// Properties for the anchor: the portless node that keeps the desk scheduled
+/// with nothing linked, for internal playback and MIDI, and whose cycle the mix
+/// runs in. It is no device and no stream, so no policy applies to it.
+fn anchor_properties(common: &Common) -> Properties {
     let mut properties = Properties::new();
     properties.insert(prop::NODE_NAME, "livemix");
     properties.insert(prop::NODE_DESCRIPTION, "Livemix");
     properties.insert(prop::MEDIA_TYPE, "Audio");
-    properties.insert(prop::MEDIA_CATEGORY, "Duplex");
-    properties.insert(prop::MEDIA_ROLE, "DSP");
-    properties.insert(prop::NODE_ASYNC, "true");
-    // Internal MIDI and playback need a graph clock without native links.
-    // Keep it after disconnect too: releases, tails and meters still advance.
-    // PipeWire supplies the driver; this node does not drive its own clock.
-    properties.insert("node.always-process", "true");
-    for (key, value) in application_properties(icon) {
+    // Releases, tails and meters still advance with nothing linked. PipeWire
+    // supplies the driver; this node does not drive its own clock.
+    properties.insert(prop::NODE_ALWAYS_PROCESS, "true");
+
+    for (key, value) in common.properties() {
         properties.insert(key, value);
     }
-    if let Some(icon) = icon {
-        properties.insert(prop::DEVICE_ICON_NAME, icon);
-    }
+
     properties
 }
 
-/// The mixer as a PipeWire client node.
+/// The mixer as a set of PipeWire client nodes.
 pub struct AudioBackend<'a> {
     inner: Processor,
     bridge: Bridge,
@@ -126,6 +162,9 @@ pub struct AudioBackend<'a> {
     shutdown: &'a Wake,
     notify: &'a Wake,
     client: &'a SharedClient,
+    /// The anchor, once asked for.
+    anchor: Option<ClientNodeId>,
+    /// The anchor, once the daemon has made it.
     current_node: Option<ClientNodeId>,
     events: [PollEvent; POLL_EVENTS],
     recv: RecvBuf,
@@ -176,6 +215,7 @@ impl<'a> AudioBackend<'a> {
             shutdown,
             notify,
             client,
+            anchor: None,
             current_node: None,
             events,
             recv,
@@ -205,10 +245,9 @@ impl<'a> AudioBackend<'a> {
 
             self.run_stream(&mut alloc)?;
 
-            if let Some(node) = self.current_node {
+            if self.current_node.is_some() {
                 self.bridge.advance_retirements(
                     &mut self.inner,
-                    node,
                     &mut self.stream,
                     Instant::now(),
                 )?;
@@ -291,15 +330,100 @@ impl<'a> AudioBackend<'a> {
         }
     }
 
+    /// One node's cycle. An output-side node only hands on what the mix
+    /// wrote it; an input-side node counts towards the cycle's mix, and the
+    /// last of them runs it.
+    fn process(&mut self, node_id: ClientNodeId, alloc: &mut bumpalo::Bump) -> Result<()> {
+        let Ok(node) = self.stream.node(node_id) else {
+            tracing::trace!(?node_id, "Cycle for a node that has gone");
+            return Ok(());
+        };
+
+        if !node.start_process(&mut self.bridge.stats)? {
+            return Ok(());
+        }
+
+        let cycle = node.driver_id().zip(node.clock().map(|clock| clock.cycle));
+        node.end_process(&mut self.bridge.stats)?;
+
+        let Some(anchor) = self.current_node else {
+            return Ok(());
+        };
+
+        let side = if node_id == anchor {
+            Some(Side::Input)
+        } else {
+            self.bridge.side(node_id)
+        };
+
+        if side != Some(Side::Input) {
+            return Ok(());
+        }
+
+        let Some(cycle) = cycle else {
+            return Ok(());
+        };
+
+        // Only the anchor's driver is counted: a node another driver has
+        // reached for a moment, while the group is joined up, does not start a
+        // second mix in somebody else's cycle.
+        if self.stream.node(anchor)?.driver_id() != Some(cycle.0) {
+            return Ok(());
+        }
+
+        let participants = nodes_of_side(
+            Side::Input,
+            anchor,
+            &self.bridge.devices,
+            &self.bridge.streams,
+        );
+
+        if !self.bridge.schedule.arrive(node_id, cycle, participants) {
+            return Ok(());
+        }
+
+        self.process_main(anchor, alloc)?;
+
+        let outputs = nodes_of_side(
+            Side::Output,
+            anchor,
+            &self.bridge.devices,
+            &self.bridge.streams,
+        );
+
+        for output in outputs {
+            if let Err(error) = self.stream.trigger(output) {
+                tracing::debug!(?output, %error, "Could not trigger an output");
+            }
+        }
+
+        Ok(())
+    }
+
     /// One cycle of the mixer itself: the whole of `read_inputs` through
-    /// `write_outputs`, and what it reports about how long that took.
-    fn process_main(&mut self, node: ClientNodeId, alloc: &mut bumpalo::Bump) -> Result<()> {
-        let node = self.stream.node(node)?;
+    /// `write_outputs`, and what it reports about how long that took. Every
+    /// output buffer it writes is handed on when its node is triggered.
+    fn process_main(&mut self, anchor: ClientNodeId, alloc: &mut bumpalo::Bump) -> Result<()> {
+        let outputs = nodes_of_side(
+            Side::Output,
+            anchor,
+            &self.bridge.devices,
+            &self.bridge.streams,
+        );
+
+        for output in outputs {
+            if let Ok(node) = self.stream.node(output) {
+                node.recycle_buffers();
+            }
+        }
+
+        let node = self.stream.node(anchor)?;
         alloc.reset();
 
         let mut transport = PipeWire::new(
+            &self.stream,
             node,
-            &mut self.bridge.stats,
+            &self.bridge.endpoints,
             &mut self.bridge.sequence_scratch,
             &mut self.bridge.sequence_events,
             &mut self.bridge.feeds,
@@ -325,70 +449,25 @@ impl<'a> AudioBackend<'a> {
         Ok(())
     }
 
-    /// One cycle of a port standing as a node of its own.
-    fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
-        let Ok(node) = self.stream.node(node_id) else {
-            tracing::trace!(?node_id, "Cycle for a node that has gone");
-            return Ok(());
-        };
-
-        if !node.start_process(&mut self.bridge.stats)? {
-            return Ok(());
-        }
-
-        let Some(index) = self.bridge.device_for_node(node_id) else {
-            node.end_process(&mut self.bridge.stats)?;
-            return Ok(());
-        };
-
-        let cycle = node.clock().map_or(0, |clock| clock.cycle);
-        let duration = node.clock().map_or(0, |clock| clock.duration as usize);
-
-        let mut health = Health::default();
-        let mut peers = false;
-        let mut device_port = None;
-
-        if let Some(device) = self.bridge.devices[index].as_ref() {
-            let (sources, sinks) = match device.direction {
-                Direction::Input => (&device.channels, &device.aux),
-                Direction::Output => (&device.aux, &device.channels),
-            };
-
-            device_port = Some(device.port);
-
-            for (&source, &sink) in sources.iter().zip(sinks) {
-                peers |= cross_channel(node, source, sink, cycle, duration, &mut health);
-            }
-        }
-
-        if let Some(device) = self.bridge.devices[index].as_mut() {
-            device.peers = peers;
-        }
-
-        node.end_process(&mut self.bridge.stats)?;
-
-        if !health.is_clean() {
-            tracing::debug!(port = ?device_port, ?health, "Device cycle faulted");
-        }
-
-        self.inner.window.merge(&health);
-        Ok(())
-    }
-
     fn run_stream(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
         while let Some(ev) = self.stream.run(&self.poll, &mut self.recv)? {
             tracing::trace!(?ev, "Processing stream event");
 
             match ev {
                 StreamEvent::Started => {
-                    let properties = mixer_properties(self.bridge.icon.as_deref());
-                    self.stream.create_object("client-node", &properties)?;
+                    let properties = anchor_properties(&self.bridge.common);
+
+                    if let ObjectKind::Node(node) =
+                        self.stream.create_object("client-node", &properties)?
+                    {
+                        self.anchor = Some(node);
+                    }
                 }
                 StreamEvent::ObjectCreated(kind) => match kind {
                     ObjectKind::Node(node_id) => {
                         self.stream.client_node_set_active(node_id, true)?;
 
-                        if self.bridge.device_for_node(node_id).is_some() {
+                        if self.anchor != Some(node_id) || self.current_node.is_some() {
                             continue;
                         }
 
@@ -405,11 +484,8 @@ impl<'a> AudioBackend<'a> {
                         bail!("Unsupported object kind {kind:?}");
                     }
                 },
-                StreamEvent::Process(node) if Some(node) != self.current_node => {
-                    self.process_device(node)?;
-                }
                 StreamEvent::Process(node) => {
-                    self.process_main(node, alloc)?;
+                    self.process(node, alloc)?;
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
                     node_id,
@@ -425,38 +501,21 @@ impl<'a> AudioBackend<'a> {
                     if let [param] = port.params.get(id::Param::FORMAT) {
                         let format = param.value.as_ref().read::<object::Format>()?;
 
-                        match format.media_type {
-                            id::MediaType::AUDIO => {
-                                let negotiated =
-                                    param.value.as_ref().read::<object::AudioFormat>()?;
+                        if format.media_type == id::MediaType::AUDIO {
+                            let negotiated = param.value.as_ref().read::<object::AudioFormat>()?;
+                            let name = format_name(negotiated.format);
 
-                                let name = format_name(negotiated.format);
-
-                                self.client
-                                    .shared()
-                                    .update_graph_clock(|clock| clock.format = name);
-
-                                if let Some(index) = self.bridge.transport_index(node_id, port_id) {
-                                    self.inner.set_format(
-                                        client_direction(direction),
-                                        index,
-                                        audio_format(&negotiated),
-                                    );
-                                }
-                            }
-                            id::MediaType::APPLICATION => {
-                                if let Some(index) = self.bridge.transport_index(node_id, port_id) {
-                                    self.inner.set_format(
-                                        client_direction(direction),
-                                        index,
-                                        control_format(),
-                                    );
-                                }
-                            }
-                            other => {
-                                tracing::error!(?other, "Unsupported media type on port");
-                            }
+                            self.client
+                                .shared()
+                                .update_graph_clock(|clock| clock.format = name);
+                        } else if format.media_type != id::MediaType::APPLICATION {
+                            tracing::error!(other = ?format.media_type, "Unsupported media type on port");
                         }
+                    }
+
+                    if let Some(index) = self.bridge.endpoints.index(node_id, direction, port_id) {
+                        self.bridge
+                            .sync_format(&mut self.inner, direction, index, &self.stream);
                     }
                 }
                 StreamEvent::RemovePortParam(RemovePortParamEvent {
@@ -469,9 +528,9 @@ impl<'a> AudioBackend<'a> {
                     self.bridge.latency_dirty = true;
                     tracing::trace!("Removed format parameter from port {direction}/{port_id}");
 
-                    if let Some(index) = self.bridge.transport_index(node_id, port_id) {
-                        self.inner
-                            .set_format(client_direction(direction), index, None);
+                    if let Some(index) = self.bridge.endpoints.index(node_id, direction, port_id) {
+                        self.bridge
+                            .sync_format(&mut self.inner, direction, index, &self.stream);
                     }
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
@@ -538,11 +597,11 @@ impl<'a> AudioBackend<'a> {
             }
         }
 
-        if let Some(node_id) = self.current_node {
+        if self.current_node.is_some() {
             self.bridge
-                .reconcile_graph(self.client, node_id, &mut self.stream)?;
+                .reconcile_graph(self.client, &mut self.inner, &mut self.stream)?;
             self.bridge
-                .refresh_connections(&mut self.inner, node_id, &self.stream);
+                .refresh_connections(&mut self.inner, &self.stream);
         }
 
         Ok(())

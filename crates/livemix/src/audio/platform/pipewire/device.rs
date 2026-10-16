@@ -1,31 +1,23 @@
-//! A livemix port standing in the graph as a node of its own.
+//! A livemix port standing in the graph as a node of its own: a virtual sink
+//! apps play into, or a virtual source they record from. The mix reads and
+//! writes its ports directly; nothing links it to another livemix node.
 
-use std::mem::{self, MaybeUninit};
-use std::ptr;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use api::{Kind, PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
-use client::{ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId, Stream};
+use client::{ClientNodeId, Direction, PortId, Stream};
 use pod::{ChoiceType, Type};
-use protocol::ffi;
-use protocol::flags::ChunkFlags;
 use protocol::{Properties, id, prop};
 
-use crate::shared::{AtomicState, Health, SharedState, State};
+use crate::shared::{AtomicState, SharedState, State};
 
-use super::Bridge;
 use super::format::{
     LIVEMIX_PORT, WANTED_DEFAULT_RATE, add_port_params, channel_props, format_dsp,
     write_audio_format,
 };
-use super::graph::Endpoint;
-
-#[inline]
-fn input_chunk_is_mismatch(samples: usize, duration: usize) -> bool {
-    samples != duration
-}
+use super::{Bridge, Common};
 
 /// One livemix port standing in the graph as a node of its own.
 pub(super) struct Device {
@@ -33,32 +25,17 @@ pub(super) struct Device {
     pub(super) direction: Direction,
     pub(super) node: Option<ClientNodeId>,
     pub(super) channels: Vec<PortId>,
-    pub(super) aux: Vec<PortId>,
-    pub(super) links: Vec<Option<GraphLinkObjectId>>,
-    pub(super) peers: bool,
     pub(super) control: Option<Arc<AtomicState>>,
     pub(super) published: Option<State>,
     pub(super) format: Option<(u32, usize)>,
 }
 
-impl Device {
-    /// Which way this node's *auxiliary* ports face, which is the opposite of
-    /// the livemix port it stands for: a sink hands on what it was given, and a
-    /// source is handed what it passes out.
-    #[inline]
-    pub(super) fn aux_direction(&self) -> Direction {
-        match self.direction {
-            Direction::Input => Direction::Output,
-            Direction::Output => Direction::Input,
-        }
-    }
-}
+/// Fold a name to what a node name is spelled with: lower case, with every run
+/// of anything else as one dash. Empty where nothing is left.
+pub(super) fn slug(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
 
-/// The identifier a device is known by in the graph: `livemix.<port name>`.
-pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
-    let mut slug = String::with_capacity(port_name.len());
-
-    for c in port_name.chars() {
+    for c in name.chars() {
         if c.is_ascii_alphanumeric() {
             slug.extend(c.to_lowercase());
         } else if !slug.ends_with('-') {
@@ -66,7 +43,12 @@ pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
         }
     }
 
-    let slug = slug.trim_matches('-');
+    slug.trim_matches('-').to_owned()
+}
+
+/// The identifier a device is known by in the graph: `livemix.<port name>`.
+pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
+    let slug = slug(port_name);
 
     if slug.is_empty() {
         return format!("livemix.{port}");
@@ -76,12 +58,16 @@ pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
 }
 
 /// Everything a device's node says about itself.
+///
+/// A sink is where data enters livemix, so it runs every cycle whether or not
+/// anything plays into it, and the mix waits for it. A source is where data
+/// leaves, so it waits for the mix to trigger it.
 pub(super) fn device_props(
     port: ApiPortId,
     direction: Direction,
     port_name: &str,
     kind: Kind,
-    icon: Option<&str>,
+    common: &Common,
 ) -> Vec<(&'static str, String)> {
     let description = if port_name.is_empty() {
         format!("{port}")
@@ -92,6 +78,7 @@ pub(super) fn device_props(
     let mut props = vec![
         (prop::NODE_NAME.as_str(), device_node_name(port, port_name)),
         (prop::NODE_DESCRIPTION.as_str(), description.clone()),
+        (prop::NODE_NICK.as_str(), description.clone()),
         (prop::DEVICE_NICK.as_str(), description),
         (
             prop::MEDIA_CLASS.as_str(),
@@ -115,9 +102,14 @@ pub(super) fn device_props(
         (LIVEMIX_PORT, port.to_string()),
     ];
 
-    props.extend(super::application_properties(icon));
+    props.push(match direction {
+        Direction::Input => (prop::NODE_ALWAYS_PROCESS.as_str(), "true".to_owned()),
+        Direction::Output => (prop::NODE_TRIGGER.as_str(), "true".to_owned()),
+    });
 
-    if let Some(icon) = icon {
+    props.extend(common.properties());
+
+    if let Some(icon) = common.icon() {
         props.push((prop::DEVICE_ICON_NAME.as_str(), icon.to_owned()));
     }
 
@@ -125,8 +117,7 @@ pub(super) fn device_props(
 }
 
 impl Bridge {
-    /// The transport index of a local port on the livemix node, refusing one
-    /// that has run into the range the devices use.
+    /// One device, by its place in the slab.
     #[inline]
     pub(super) fn device(&self, index: usize) -> Option<&Device> {
         self.devices.get(index)?.as_ref()
@@ -169,7 +160,7 @@ impl Bridge {
 
         let mut properties = Properties::new();
 
-        for (key, value) in device_props(port, direction, &p.name, p.kind, self.icon.as_deref()) {
+        for (key, value) in device_props(port, direction, &p.name, p.kind, &self.common) {
             properties.insert(key, &value);
         }
 
@@ -184,9 +175,6 @@ impl Bridge {
             direction,
             node: Some(node),
             channels: Vec::new(),
-            aux: Vec::new(),
-            links: Vec::new(),
-            peers: false,
             control: Some(p.control.clone()),
             published: None,
             format: None,
@@ -235,78 +223,34 @@ impl Bridge {
         );
 
         device.format = Some((rate, channels));
-
-        let direction = device.direction;
-        let node = stream.node_mut(node_id)?;
-        let mut pod = pod::array();
-
-        node.params.set(
-            id::Param::ENUM_FORMAT,
-            [pod.clear_mut().embed_object(
-                id::ObjectType::FORMAT,
-                id::Param::ENUM_FORMAT,
-                |obj| write_audio_format(obj, id::AudioFormat::F32, rate, channels),
-            )?],
-        )?;
-
-        node.params.set(
-            id::Param::ENUM_PORT_CONFIG,
-            [pod.clear_mut().embed_object(
-                id::ObjectType::PARAM_PORT_CONFIG,
-                id::Param::ENUM_PORT_CONFIG,
-                |obj| {
-                    obj.property(id::ParamPortConfig::DIRECTION)
-                        .write(match direction {
-                            Direction::Input => id::Direction::INPUT,
-                            Direction::Output => id::Direction::OUTPUT,
-                        })?;
-                    obj.property(id::ParamPortConfig::MODE).write_choice(
-                        ChoiceType::ENUM,
-                        Type::ID,
-                        |choice| choice.write((id::PortConfigMode::DSP, id::PortConfigMode::DSP)),
-                    )?;
-                    obj.property(id::ParamPortConfig::MONITOR).write(false)?;
-                    obj.property(id::ParamPortConfig::CONTROL).write(false)?;
-                    Ok(())
-                },
-            )?],
-        )?;
-
-        node.params.set(
-            id::Param::PORT_CONFIG,
-            [pod.clear_mut().embed_object(
-                id::ObjectType::PARAM_PORT_CONFIG,
-                id::Param::PORT_CONFIG,
-                |obj| {
-                    obj.property(id::ParamPortConfig::DIRECTION)
-                        .write(match direction {
-                            Direction::Input => id::Direction::INPUT,
-                            Direction::Output => id::Direction::OUTPUT,
-                        })?;
-                    obj.property(id::ParamPortConfig::MODE)
-                        .write(id::PortConfigMode::DSP)?;
-                    obj.property(id::ParamPortConfig::MONITOR).write(false)?;
-                    obj.property(id::ParamPortConfig::CONTROL).write(false)?;
-                    obj.property(id::ParamPortConfig::FORMAT).write_object(
-                        id::ObjectType::FORMAT,
-                        id::Param::FORMAT,
-                        |obj| write_audio_format(obj, id::AudioFormat::F32P, rate, channels),
-                    )?;
-                    Ok(())
-                },
-            )?],
-        )?;
-
-        stream.node_updated(node_id);
-        Ok(())
+        publish_node_format(stream, node_id, device.direction, rate, channels)
     }
 
-    /// Answer a session manager that has just configured this device.
+    /// Answer a session manager that has just configured one of livemix's
+    /// nodes: a device, or one of its audio streams.
     pub(super) fn apply_device_config(
         &mut self,
         node_id: ClientNodeId,
         stream: &mut Stream,
     ) -> Result<()> {
+        if let Some((key, node)) = self.streams.iter_mut().find(|(_, s)| s.node == node_id) {
+            if key.midi || node.ports.is_empty() {
+                return Ok(());
+            }
+
+            let rate = node.format.map_or(WANTED_DEFAULT_RATE, |(rate, _)| rate);
+            let locals = node.ports.values().copied().collect::<Vec<_>>();
+            let rebuilt = rebuild_ports(stream, node_id, key.direction, &locals, rate)?;
+
+            for (local, rebuilt) in node.ports.values_mut().zip(rebuilt) {
+                *local = rebuilt;
+            }
+
+            self.endpoints_dirty = true;
+            self.graph.dirty = true;
+            return Ok(());
+        }
+
         let Some(index) = self.device_for_node(node_id) else {
             return Ok(());
         };
@@ -329,41 +273,13 @@ impl Bridge {
             "Re-emitting a device's ports for a session manager that configured it"
         );
 
-        let node = stream.node_mut(node_id)?;
-        let mut rebuilt = Vec::with_capacity(channels.len());
-
-        for &local in &channels {
-            let carried: Vec<(String, String)> = {
-                let mut carried = Vec::new();
-
-                if let Ok(port) = node.ports.get(direction, local) {
-                    for (key, value) in port.props.iter() {
-                        carried.push((key.as_str().to_owned(), value.to_owned()));
-                    }
-                }
-
-                carried
-            };
-
-            let port = node.ports.insert(direction)?;
-
-            for (key, value) in carried {
-                port.props.insert(key, &value);
-            }
-
-            add_port_params(port, rate, Signal::Audio)?;
-            rebuilt.push(port.id);
-        }
-
-        for &local in &channels {
-            node.ports.remove(direction, local);
-        }
+        let rebuilt = rebuild_ports(stream, node_id, direction, &channels, rate)?;
 
         if let Some(device) = self.devices.get_mut(index).and_then(Option::as_mut) {
             device.channels = rebuilt;
         }
 
-        stream.node_updated(node_id);
+        self.endpoints_dirty = true;
         Ok(())
     }
 
@@ -526,12 +442,10 @@ impl Bridge {
         };
 
         self.to_device.remove(&device.port);
-
-        for link in device.links.into_iter().flatten() {
-            stream.destroy_graph_link(link)?;
-        }
+        self.endpoints_dirty = true;
 
         if let Some(node) = device.node {
+            self.schedule.forget(node);
             stream.destroy_node(node)?;
         }
 
@@ -539,8 +453,8 @@ impl Bridge {
         Ok(())
     }
 
-    /// Build a device node's two sets of ports to the strip's width, and restate
-    /// what the node says about itself.
+    /// Build a device node's ports to the strip's width, and restate what the
+    /// node says about itself.
     pub(super) fn sync_device_ports(
         &mut self,
         index: usize,
@@ -559,31 +473,17 @@ impl Bridge {
 
         let id = device.port;
         let direction = device.direction;
-        let aux_direction = device.aux_direction();
         let mut changed = false;
 
-        while self
-            .device(index)
-            .is_some_and(|device| device.channels.len() > wanted)
+        while let Some(device) = self.device_mut(index)
+            && device.channels.len() > wanted
         {
-            let Some(device) = self.device_mut(index) else {
+            let Some(local) = device.channels.pop() else {
                 break;
             };
 
-            if let Some(Some(link)) = device.links.pop() {
-                stream.destroy_graph_link(link)?;
-            }
-
-            let ports = (device.channels.pop(), device.aux.pop());
-            let node = stream.node_mut(node_id)?;
-
-            if let Some(local) = ports.0 {
-                changed |= node.ports.remove(direction, local);
-            }
-
-            if let Some(local) = ports.1 {
-                changed |= node.ports.remove(aux_direction, local);
-            }
+            changed |= stream.node_mut(node_id)?.ports.remove(direction, local);
+            self.endpoints_dirty = true;
         }
 
         while self
@@ -598,29 +498,22 @@ impl Bridge {
             add_port_params(port, rate, Signal::Audio)?;
             let local = port.id;
 
-            let aux = node.ports.insert(aux_direction)?;
-            aux.props
-                .insert(prop::FORMAT_DSP, format_dsp(Signal::Audio));
-            add_port_params(aux, rate, Signal::Audio)?;
-            let aux_local = aux.id;
-
             let Some(device) = self.device_mut(index) else {
                 break;
             };
 
             device.channels.push(local);
-            device.aux.push(aux_local);
-            device.links.push(None);
             changed = true;
 
-            tracing::debug!(?id, ?local, ?aux_local, "Built a device channel");
+            tracing::debug!(?id, ?local, "Built a device channel");
 
+            self.endpoints_dirty = true;
             self.graph.dirty = true;
         }
 
         let node = stream.node_mut(node_id)?;
 
-        for (key, value) in device_props(id, direction, &p.name, p.kind, self.icon.as_deref()) {
+        for (key, value) in device_props(id, direction, &p.name, p.kind, &self.common) {
             changed |= node.set_prop(key, &value);
         }
 
@@ -629,7 +522,6 @@ impl Bridge {
         };
 
         let channels = device.channels.clone();
-        let aux = device.aux.clone();
         let node = stream.node_mut(node_id)?;
 
         for (channel, &local) in channels.iter().enumerate() {
@@ -644,288 +536,126 @@ impl Bridge {
             }
         }
 
-        for (channel, &local) in aux.iter().enumerate() {
-            let name = format!("{}_mix_{channel}", p.name);
-            let port = node.ports.get_mut(aux_direction, local)?;
-            changed |= port.props.insert(prop::PORT_NAME, &name);
-            changed |= port.props.insert(prop::PORT_ALIAS, &name);
-        }
-
         if changed {
             stream.node_updated(node_id);
         }
 
         Ok(())
     }
-
-    /// Where the rest of the graph should reach one channel of a strip: its
-    /// device node when it has one, and the livemix node otherwise.
-    pub(super) fn strip_endpoint(
-        &self,
-        port: ApiPortId,
-        channel: usize,
-        node_id: ClientNodeId,
-        stream: &Stream,
-    ) -> Endpoint {
-        let Some(mapping) = self.to_port.get(&port) else {
-            return Endpoint::Pending;
-        };
-
-        let (node, local) = match mapping
-            .device
-            .filter(|_| channel < mapping.audio_channels)
-            .and_then(|index| self.device(index))
-        {
-            Some(device) => {
-                let Some(node) = device.node else {
-                    return Endpoint::Pending;
-                };
-
-                match device.channels.get(channel) {
-                    Some(&local) => (node, local),
-                    None => return Endpoint::Absent,
-                }
-            }
-            None => match mapping.channels.get(channel) {
-                Some(&local) => (node_id, local),
-                None => return Endpoint::Absent,
-            },
-        };
-
-        let resolved =
-            stream
-                .node_global(node)
-                .zip(stream.own_port_global(node, mapping.direction, local));
-
-        match resolved {
-            Some((node, port)) => Endpoint::At(node, port),
-            None => Endpoint::Pending,
-        }
-    }
-
-    /// Make the link each of a device's auxiliary ports wants to the livemix
-    /// port it stands beside, for every one that does not have it yet.
-    pub(super) fn reconcile_device_links(
-        &mut self,
-        node_id: ClientNodeId,
-        stream: &mut Stream,
-    ) -> Result<()> {
-        let Some(main_node) = stream.node_global(node_id) else {
-            return Ok(());
-        };
-
-        for index in 0..self.devices.len() {
-            let Some(device) = self.devices.get(index).and_then(Option::as_ref) else {
-                continue;
-            };
-
-            let Some(device_node_id) = device.node else {
-                continue;
-            };
-
-            let Some(device_node) = stream.node_global(device_node_id) else {
-                continue;
-            };
-
-            let direction = device.direction;
-            let aux_direction = device.aux_direction();
-            let port = device.port;
-
-            let mut wanted = [(0usize, GlobalId::new(0), GlobalId::new(0)); api::MAX_CHANNELS];
-            let mut len = 0;
-
-            for channel in 0..device.aux.len() {
-                if device.links.get(channel).copied().flatten().is_some() {
-                    continue;
-                }
-
-                let Some(&aux) = device.aux.get(channel) else {
-                    continue;
-                };
-
-                let Some(&main) = self
-                    .to_port
-                    .get(&port)
-                    .and_then(|mapping| mapping.channels.get(channel))
-                else {
-                    continue;
-                };
-
-                let (Some(aux_global), Some(main_global)) = (
-                    stream.own_port_global(device_node_id, aux_direction, aux),
-                    stream.own_port_global(node_id, direction, main),
-                ) else {
-                    continue;
-                };
-
-                let Some(slot) = wanted.get_mut(len) else {
-                    break;
-                };
-
-                *slot = (channel, aux_global, main_global);
-                len += 1;
-            }
-
-            for &(channel, aux_global, main_global) in &wanted[..len] {
-                let link = match direction {
-                    Direction::Input => {
-                        stream.create_graph_link(device_node, aux_global, main_node, main_global)?
-                    }
-                    Direction::Output => {
-                        stream.create_graph_link(main_node, main_global, device_node, aux_global)?
-                    }
-                };
-
-                tracing::debug!(?port, channel, ?link, "Linked a device to its strip");
-
-                if let Some(device) = self.device_mut(index)
-                    && let Some(slot) = device.links.get_mut(channel)
-                {
-                    *slot = Some(link);
-                }
-            }
-        }
-
-        Ok(())
-    }
 }
 
-/// Carry one channel of a device across, from the input port it arrives on to
-/// the output port it leaves by, answering whether anything is linked to the
-/// input side.
-pub(super) fn cross_channel(
-    node: &ClientNode,
-    source: PortId,
-    sink: PortId,
-    cycle: u32,
-    duration: usize,
-    health: &mut Health,
-) -> bool {
-    let mut taken = None;
+/// Say what a node's audio is, in the three params a session manager reads
+/// before it configures the node: the format it offers, and the DSP port
+/// layout it has and may be asked for.
+pub(super) fn publish_node_format(
+    stream: &mut Stream,
+    node_id: ClientNodeId,
+    direction: Direction,
+    rate: u32,
+    channels: usize,
+) -> Result<()> {
+    let node = stream.node_mut(node_id)?;
+    let mut pod = pod::array();
 
-    if let Ok(out) = node.ports.get(Direction::Output, sink) {
-        let listening = out.mixes().next().is_some();
+    node.params.set(
+        id::Param::ENUM_FORMAT,
+        [pod.clear_mut()
+            .embed_object(id::ObjectType::FORMAT, id::Param::ENUM_FORMAT, |obj| {
+                write_audio_format(obj, id::AudioFormat::F32, rate, channels)
+            })?],
+    )?;
 
-        match out.next_output(cycle) {
-            Ok(ob) => match ob.buffer().datas.first() {
-                Some(data) => match data.uninit_region().cast_array::<MaybeUninit<f32>>() {
-                    Ok(region) => {
-                        if region.len() < duration {
-                            health.output_size_mismatch += 1;
-                        }
-
-                        let len = region.len().min(duration);
-
-                        let block = unsafe {
-                            ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
-                            std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len)
-                        };
-
-                        taken = Some((ob, block, len));
-                    }
-                    Err(_) if listening => health.output_inactive += 1,
-                    Err(_) => {}
-                },
-                None if listening => health.output_inactive += 1,
-                None => {}
+    node.params.set(
+        id::Param::ENUM_PORT_CONFIG,
+        [pod.clear_mut().embed_object(
+            id::ObjectType::PARAM_PORT_CONFIG,
+            id::Param::ENUM_PORT_CONFIG,
+            |obj| {
+                obj.property(id::ParamPortConfig::DIRECTION)
+                    .write(match direction {
+                        Direction::Input => id::Direction::INPUT,
+                        Direction::Output => id::Direction::OUTPUT,
+                    })?;
+                obj.property(id::ParamPortConfig::MODE).write_choice(
+                    ChoiceType::ENUM,
+                    Type::ID,
+                    |choice| choice.write((id::PortConfigMode::DSP, id::PortConfigMode::DSP)),
+                )?;
+                obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                obj.property(id::ParamPortConfig::CONTROL).write(false)?;
+                Ok(())
             },
-            Err(e) if e.no_free_buffer() => {
-                if listening {
-                    health.output_xruns += 1;
-                }
-            }
-            Err(_) => {
-                if listening {
-                    health.output_inactive += 1;
-                }
-            }
-        }
-    }
+        )?],
+    )?;
 
-    let mut peers = false;
+    node.params.set(
+        id::Param::PORT_CONFIG,
+        [pod.clear_mut().embed_object(
+            id::ObjectType::PARAM_PORT_CONFIG,
+            id::Param::PORT_CONFIG,
+            |obj| {
+                obj.property(id::ParamPortConfig::DIRECTION)
+                    .write(match direction {
+                        Direction::Input => id::Direction::INPUT,
+                        Direction::Output => id::Direction::OUTPUT,
+                    })?;
+                obj.property(id::ParamPortConfig::MODE)
+                    .write(id::PortConfigMode::DSP)?;
+                obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                obj.property(id::ParamPortConfig::CONTROL).write(false)?;
+                obj.property(id::ParamPortConfig::FORMAT).write_object(
+                    id::ObjectType::FORMAT,
+                    id::Param::FORMAT,
+                    |obj| write_audio_format(obj, id::AudioFormat::F32P, rate, channels),
+                )?;
+                Ok(())
+            },
+        )?],
+    )?;
 
-    if let Ok(input) = node.ports.get(Direction::Input, source) {
-        for mix in input.mixes() {
-            peers = true;
-
-            if !mix.is_negotiated() {
-                health.input_inactive += 1;
-                continue;
-            }
-
-            if !mix.have_data(cycle) {
-                if mix.has_delivered() {
-                    health.input_xruns += 1;
-                } else {
-                    health.input_inactive += 1;
-                }
-
-                continue;
-            }
-
-            let Ok(ib) = mix.next_input(cycle) else {
-                health.input_xruns += 1;
-                continue;
-            };
-
-            if let Some((_, block, len)) = taken.as_mut()
-                && let Some(data) = ib.buffer().datas.first()
-                && let Some(region) = (unsafe { data.valid_region() })
-                && let Ok(region) = region.cast_array::<f32>()
-            {
-                // SAFETY: ib holds the input buffer through this mix, preventing
-                // recycling while its initialized samples are read.
-                let samples = unsafe { region.as_slice() };
-                let n = (*len).min(samples.len());
-
-                if samples.is_empty() {
-                    health.input_inactive += 1;
-                } else if input_chunk_is_mismatch(samples.len(), duration) {
-                    health.input_size_mismatch += 1;
-                }
-
-                for (out, &s) in block[..n].iter_mut().zip(&samples[..n]) {
-                    *out += s;
-                }
-            }
-
-            unsafe {
-                ib.need_data();
-            }
-        }
-    }
-
-    if let Some((ob, _, len)) = taken {
-        if let Some(data) = ob.buffer().datas.first() {
-            data.write_chunk(ffi::Chunk {
-                size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
-                offset: 0,
-                stride: mem::size_of::<f32>() as i32,
-                flags: ChunkFlags::NONE,
-            });
-        }
-
-        ob.have_data();
-    }
-
-    peers
+    stream.node_updated(node_id);
+    Ok(())
 }
 
-#[cfg(test)]
-mod size_tests {
-    /// The input side is negotiated against the graph quantum, not against
-    /// the output buffer capacity. A device buffer may be shorter while the
-    /// input still delivered exactly one graph cycle; that is an output-size
-    /// fault, not a second input-size fault.
-    #[test]
-    fn input_size_is_compared_with_graph_duration() {
-        let duration = 64;
-        let output_capacity = 32;
-        let input_samples = 64;
+/// Emit a node's audio ports afresh, with what they said about themselves,
+/// for a session manager that has configured the node and waits to see its
+/// ports again. Answers the new ports, in the same order.
+fn rebuild_ports(
+    stream: &mut Stream,
+    node_id: ClientNodeId,
+    direction: Direction,
+    locals: &[PortId],
+    rate: u32,
+) -> Result<Vec<PortId>> {
+    let node = stream.node_mut(node_id)?;
+    let mut rebuilt = Vec::with_capacity(locals.len());
 
-        assert!(!super::input_chunk_is_mismatch(input_samples, duration));
-        assert!(super::input_chunk_is_mismatch(output_capacity, duration));
+    for &local in locals {
+        let carried = match node.ports.get(direction, local) {
+            Ok(port) => port
+                .props
+                .iter()
+                .map(|(key, value)| (key.as_str().to_owned(), value.to_owned()))
+                .collect::<Vec<_>>(),
+            Err(_) => Vec::new(),
+        };
+
+        let port = node.ports.insert(direction)?;
+
+        for (key, value) in carried {
+            port.props.insert(key, &value);
+        }
+
+        add_port_params(port, rate, Signal::Audio)?;
+        rebuilt.push(port.id);
     }
+
+    for &local in locals {
+        node.ports.remove(direction, local);
+    }
+
+    stream.node_updated(node_id);
+    Ok(rebuilt)
 }
 
 #[cfg(test)]
@@ -940,10 +670,16 @@ mod tests {
     #[test]
     fn a_device_publishes_the_class_its_direction_implies() {
         let class = |direction| {
-            device_props(ApiPortId::new(1), direction, "mic", Kind::Mono, None)
-                .into_iter()
-                .find(|(key, _)| *key == prop::MEDIA_CLASS.as_str())
-                .map(|(_, value)| value)
+            device_props(
+                ApiPortId::new(1),
+                direction,
+                "mic",
+                Kind::Mono,
+                &Common::new(None),
+            )
+            .into_iter()
+            .find(|(key, _)| *key == prop::MEDIA_CLASS.as_str())
+            .map(|(_, value)| value)
         };
 
         assert_eq!(class(Direction::Input).as_deref(), Some("Audio/Sink"));
@@ -960,7 +696,7 @@ mod tests {
                 Direction::Output,
                 name,
                 Kind::Stereo,
-                None,
+                &Common::new(None),
             );
 
             props
@@ -985,7 +721,7 @@ mod tests {
             Direction::Output,
             "x",
             Kind::Stereo,
-            None,
+            &Common::new(None),
         );
 
         assert!(props.contains(&(prop::AUDIO_CHANNELS.as_str(), "2".to_owned())));
@@ -998,8 +734,15 @@ mod tests {
     /// that is offered and cannot be picked.
     #[test]
     fn a_device_carries_a_nick_a_card_would_have_given_it() {
-        let props =
-            |name| device_props(ApiPortId::new(9), Direction::Output, name, Kind::Mono, None);
+        let props = |name| {
+            device_props(
+                ApiPortId::new(9),
+                Direction::Output,
+                name,
+                Kind::Mono,
+                &Common::new(None),
+            )
+        };
 
         let value = |props: &[(&'static str, String)], key: &str| {
             props
@@ -1031,7 +774,7 @@ mod tests {
                 Direction::Output,
                 given,
                 Kind::Mono,
-                None,
+                &Common::new(None),
             )
             .into_iter()
             .find(|(key, _)| *key == prop::NODE_NAME.as_str())
@@ -1051,13 +794,13 @@ mod tests {
     /// See `install::installed_icon`, which is what decides.
     #[test]
     fn a_device_names_an_icon_only_when_there_is_one() {
-        let icon = |installed| {
+        let icon = |installed: Option<&str>| {
             device_props(
                 ApiPortId::new(1),
                 Direction::Output,
                 "mic",
                 Kind::Mono,
-                installed,
+                &Common::new(installed.map(str::to_owned)),
             )
             .into_iter()
             .filter(|(key, _)| {
@@ -1080,7 +823,7 @@ mod tests {
             Direction::Input,
             "desktop",
             Kind::Stereo,
-            None,
+            &Common::new(None),
         );
 
         let get = |name: &str| {
@@ -1094,39 +837,67 @@ mod tests {
         assert_eq!(get("application.id"), Some("livemix"));
     }
 
-    /// **A device says nothing about who schedules it.**
+    /// **Every livemix node shares one scheduling and one policy group**, so
+    /// they run under one driver and WirePlumber sees one filter.
     #[test]
-    fn a_device_asks_for_no_scheduling_group() {
+    fn a_device_joins_the_desks_groups() {
+        let common = Common::new(None);
         let props = device_props(
             ApiPortId::new(3),
             Direction::Input,
             "call",
             Kind::Mono,
-            None,
+            &common,
         );
 
-        assert!(
-            !props
+        let get = |name: &str| {
+            props
                 .iter()
-                .any(|(key, _)| *key == prop::NODE_GROUP.as_str())
-        );
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.as_str())
+        };
+
+        let group = format!("livemix-{}", std::process::id());
+        assert_eq!(get("node.group"), Some(group.as_str()));
+        assert_eq!(get("node.link-group"), Some(group.as_str()));
+        assert_eq!(get("filter.smart"), None);
+        assert_eq!(get("media.role"), None);
+        assert_eq!(get("node.driver"), None);
     }
 
-    /// **A device is held to the cycle, where the mixer is excused from it.**
+    /// **A sink is waited for and a source waits.** Data enters livemix at a
+    /// sink, so it runs every cycle and the mix starts once it has; it leaves
+    /// at a source, which runs once the mix has triggered it. Neither is async.
     #[test]
-    fn a_device_is_held_to_the_cycle() {
-        let props = device_props(
-            ApiPortId::new(3),
-            Direction::Output,
-            "monitors",
-            Kind::Stereo,
-            None,
-        );
+    fn a_device_takes_its_side_of_the_mix() {
+        let props = |direction| {
+            device_props(
+                ApiPortId::new(3),
+                direction,
+                "monitors",
+                Kind::Stereo,
+                &Common::new(None),
+            )
+        };
 
-        assert!(
-            !props
-                .iter()
-                .any(|(key, _)| *key == prop::NODE_ASYNC.as_str())
-        );
+        let has = |props: &[(&'static str, String)], key: &str| {
+            props.iter().any(|(k, v)| *k == key && v == "true")
+        };
+
+        let sink = props(Direction::Input);
+        assert!(has(&sink, prop::NODE_ALWAYS_PROCESS.as_str()));
+        assert!(!has(&sink, prop::NODE_TRIGGER.as_str()));
+
+        let source = props(Direction::Output);
+        assert!(has(&source, prop::NODE_TRIGGER.as_str()));
+        assert!(!has(&source, prop::NODE_ALWAYS_PROCESS.as_str()));
+
+        for props in [sink, source] {
+            assert!(
+                !props
+                    .iter()
+                    .any(|(key, _)| *key == prop::NODE_ASYNC.as_str())
+            );
+        }
     }
 }

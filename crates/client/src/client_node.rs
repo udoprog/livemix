@@ -112,7 +112,7 @@ pub struct ClientNodeId(u32);
 impl ClientNodeId {
     /// Create a new `ClientNodeId` from a `u32`.
     #[inline]
-    pub fn new(id: u32) -> Self {
+    pub const fn new(id: u32) -> Self {
         Self(id)
     }
 
@@ -266,6 +266,55 @@ impl ClientNode {
         for port in self.ports.output_ports() {
             port.recycle_output_buffers();
         }
+    }
+
+    /// The driver that started the cycle this node was last scheduled in, or
+    /// `None` before any has.
+    pub fn driver_id(&self) -> Option<u32> {
+        let na = self.activation.as_ref()?;
+
+        // SAFETY: The activation record is valid for as long as it is held.
+        let id = unsafe { volatile!(na, driver_id).read() };
+
+        (id != 0 && id != u32::MAX).then_some(id)
+    }
+
+    /// Count down the one extra dependency `node.trigger` gives this node,
+    /// answering whether that made it runnable. The client-side half of
+    /// `pw_impl_node_trigger`: the same decrement and status change as a peer's
+    /// link would make, except that the wakeup it owes is this client's own,
+    /// so it is handed back to the caller rather than written to an eventfd.
+    ///
+    /// When the driver's own count is still outstanding this only takes one off
+    /// `pending`, and the driver's wakeup arrives through the eventfd as usual.
+    pub fn trigger(&self) -> Result<bool> {
+        // Not scheduled yet, so there is nothing to count down.
+        let Some(na) = &self.activation else {
+            return Ok(false);
+        };
+
+        let now = utils::get_monotonic_nsec()?;
+
+        // SAFETY: The activation record is valid for as long as it is held, and
+        // this is the protocol `trigger_target_v0`/`_v1` follow on the same
+        // fields.
+        unsafe {
+            if atomic!(na, state[0].pending).fetch_sub(1) != 1 {
+                return Ok(false);
+            }
+
+            if volatile!(na, server_version).read() < 1 {
+                atomic!(na, status).store(Activation::TRIGGERED);
+            } else if !atomic!(na, status)
+                .compare_exchange(Activation::NOT_TRIGGERED, Activation::TRIGGERED)
+            {
+                return Ok(false);
+            }
+
+            volatile!(na, signal_time).write(now);
+        }
+
+        Ok(true)
     }
 
     /// Whether the graph schedules this node asynchronously.

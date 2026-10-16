@@ -39,6 +39,7 @@ properties! {
     FORMAT_DSP = "format.dsp";
     MEDIA_CATEGORY = "media.category";
     MEDIA_CLASS = "media.class";
+    MEDIA_NAME = "media.name";
     MEDIA_ROLE = "media.role";
     MEDIA_TYPE = "media.type";
     METADATA_NAME = "metadata.name";
@@ -46,18 +47,29 @@ properties! {
     LINK_INPUT_PORT = "link.input.port";
     LINK_OUTPUT_NODE = "link.output.node";
     LINK_OUTPUT_PORT = "link.output.port";
+    NODE_ALWAYS_PROCESS = "node.always-process";
     NODE_ASYNC = "node.async";
+    NODE_AUTOCONNECT = "node.autoconnect";
     NODE_DESCRIPTION = "node.description";
+    NODE_DONT_MOVE = "node.dont-move";
     NODE_GROUP = "node.group";
     NODE_ID = "node.id";
+    NODE_LINK_GROUP = "node.link-group";
     NODE_NAME = "node.name";
+    NODE_NICK = "node.nick";
+    NODE_PASSIVE = "node.passive";
+    NODE_TRIGGER = "node.trigger";
     NODE_VIRTUAL = "node.virtual";
     OBJECT_LINGER = "object.linger";
     OBJECT_PATH = "object.path";
     PORT_ALIAS = "port.alias";
     PORT_DIRECTION = "port.direction";
     PORT_ID = "port.id";
+    PORT_MONITOR = "port.monitor";
     PORT_NAME = "port.name";
+    STATE_RESTORE_PROPS = "state.restore-props";
+    STATE_RESTORE_TARGET = "state.restore-target";
+    STREAM_MONITOR = "stream.monitor";
 }
 
 /// The key of a property.
