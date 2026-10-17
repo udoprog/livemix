@@ -10,6 +10,17 @@ input {
     &[type=checkbox] {
         @include ring($border-color);
     }
+
+    &[type=number] {
+        appearance: textfield;
+        -moz-appearance: textfield;
+
+        &::-webkit-inner-spin-button,
+        &::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    }
 }
 
 $range-track: 4px;
@@ -174,8 +185,29 @@ input[type='range']::-moz-range-thumb {
     gap: $padding-sm;
     min-width: 0;
 
-    > .input-text {
+    > .number-stepper {
         flex: 1 1 0;
+    }
+}
+
+.number-stepper {
+    flex: 1 1 auto;
+    min-width: 0;
+
+    > .input-text {
+        flex: 1 1 auto;
+        min-width: $stepper-field-min;
+        text-align: center;
+    }
+}
+
+.number-pair {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $padding-xs;
+
+    > * {
+        flex: 1 1 $stepper-pair-basis;
         min-width: 0;
     }
 }

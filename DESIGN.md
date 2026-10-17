@@ -265,6 +265,14 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   presses follow it. Children never set their own corners; configuration rows,
   strip layout rows and raw setting presses take the same mixin without the
   fixed height.
+- **Typed numbers** are a stepper: `NumberField` draws a minus press before
+  the field and a plus press after it (`.number-stepper`, the `joined` mixin
+  without the fixed height), icon-only press squares beside a centred number,
+  and the browser's own spinner is hidden. A press steps by the field's step
+  and is disabled where that step would leave the range, never clamping onto
+  the bound; the arrow keys step the same way. Two steppers sharing a line
+  stand in a `number-pair`, which wraps them onto two lines where the column
+  is too narrow. Every number input is a `NumberField`.
 - **Forms** own their grid and where their direct children stand, nothing
   else: no `.form …` rule styles what a field is. A field wears its look
   itself: `TextInput`, `NumberField` and `Select` write `.soft-field`, with

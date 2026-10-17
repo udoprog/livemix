@@ -1485,6 +1485,10 @@ input-reset = Restore the default
 # The field beside the offered numbers in a `NumberSelect`, for the one that is
 # not on the list.
 number-custom = Custom value
+# The presses either side of a typed number (`components::NumberField`), which
+# move it one step down or up.
+number-step-down = Less
+number-step-up = More
 # What a typed number is read in, said beside the field it is typed into so that
 # a number is never entered into a field that does not say what it means. A
 # symbol reads the same in every language; a word does not, which is why these

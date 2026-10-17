@@ -11,6 +11,10 @@
     }
 }
 
+.number-stepper {
+    @include joined($height: false);
+}
+
 .entity-row.joined-row,
 .layout-row {
     @include joined($height: false);

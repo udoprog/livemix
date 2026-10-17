@@ -25,9 +25,9 @@ use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
     Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
-    LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts,
-    StripLayout, StripName, StripTarget, StripTemplate, Switch, TapSelect, TemplateView, TextInput,
-    Toggle, form, include_current,
+    LayoutEditor, Note, Number, NumberField, PageMenu, RelatedItem, RelatedToolbar, Select,
+    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, Switch, TapSelect, TemplateView,
+    TextInput, Toggle, form, include_current,
 };
 
 use crate::l10n::{Phrases, args};
@@ -1819,25 +1819,14 @@ impl Settings {
                 .or(self.datagram_port)
                 .unwrap_or(DATAGRAM_PORT);
 
-            let onport = link.callback(move |e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                let port = input.value().trim().parse::<u16>().unwrap_or(showing);
-                Msg::SetDatagramPort(port)
-            });
-
             self.field(
                 "peers-udp-port",
                 "peers-udp-port-hint",
                 html! {
-                    <input
-                        class="input-text soft-field"
-                        type="number"
-                        min="1"
-                        max="65535"
-                        data-test="peers-udp-port"
+                    <NumberField<u16>
+                        number={Number::new(Some(showing), 1, u16::MAX).test("peers-udp-port")}
                         disabled={!udp_on}
-                        value={showing.to_string()}
-                        onchange={onport}
+                        on_commit={link.callback(Msg::SetDatagramPort)}
                     />
                 },
             )
@@ -2229,22 +2218,15 @@ impl Settings {
 
         let fixed = if auto { SUGGESTED_PORT } else { bind.port };
 
-        let onport = link.callback(move |e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            let port = input.value().trim().parse::<u16>().unwrap_or(fixed);
-            Msg::SetPort(Some(port))
-        });
-
         let port_field = html! {
-            <input
-                class="input-text soft-field server-port-field"
-                type="number"
-                min="1"
-                max="65535"
-                data-test="server-port-value"
-                aria-label={self.l10n.text("server-port-fixed")}
-                value={fixed.to_string()}
-                onchange={onport}
+            <NumberField<u16>
+                class="server-port-field"
+                number={
+                    Number::new(Some(fixed), 1, u16::MAX)
+                        .label(self.l10n.text("server-port-fixed"))
+                        .test("server-port-value")
+                }
+                on_commit={link.callback(|port: u16| Msg::SetPort(Some(port)))}
             />
         };
 

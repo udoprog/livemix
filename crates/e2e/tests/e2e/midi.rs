@@ -1490,7 +1490,8 @@ const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
 /// controller, and the one line channel and number share.
 const TRIGGER_MODE: &str = "[data-test='midi-trigger-mode']";
 const CHANNEL_AND_NUMBER: &str = "[data-test='setting-midi-config-channel-number'] \
-     [data-test='midi-trigger-channel'] + [data-test='midi-trigger-number']";
+     .number-stepper:has(> [data-test='midi-trigger-channel']) + \
+     .number-stepper > [data-test='midi-trigger-number']";
 
 /// **A control with nothing bound to it offers to learn and nothing else.**
 #[tracing::instrument(skip_all)]

@@ -12,17 +12,13 @@
 
 .joined-cell.latency-delay {
     flex: none;
-    width: 5.5rem;
+    width: 9.5rem;
     padding: 0 $padding-xs;
 }
 
 @container latency-list (max-width: 28rem) {
     .joined-cell.latency-delay {
-        width: 4.5rem;
-
-        .input-text {
-            appearance: textfield;
-        }
+        width: 8rem;
     }
 
     .latency-device,

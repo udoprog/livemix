@@ -192,13 +192,18 @@
     }
 }
 
+.server-port > .number-stepper {
+    flex: 0 0 auto;
+
+    > * {
+        height: $soft-control-height - 2 * $padding-xs;
+        min-height: 0;
+    }
+}
+
 .input-text.server-port-field {
-    flex: 0 0 5.5rem;
-    width: 5.5rem;
-    min-width: 0;
-    height: $soft-control-height - 2 * $padding-xs;
-    min-height: 0;
+    flex: 0 0 3.75rem;
+    width: 3.75rem;
     box-sizing: border-box;
-    text-align: center;
     font-size: $font-size-menu;
 }

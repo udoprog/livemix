@@ -188,6 +188,58 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     Ok(())
 }
 
+/// **A time signature is stepped within its range.** The beats to the bar
+/// stop at the widest bar the tempo takes, and the tempo's presses step it
+/// from what it shows.
+#[tracing::instrument(skip_all)]
+pub async fn a_tempo_is_stepped_within_its_range(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TEMPO: &str = "[data-test='grid-tempo']";
+    const BPM: &str = "[data-test='grid-bpm']";
+    const BPM_INC: &str = "[data-test='grid-bpm-inc']";
+    const BEATS: &str = "[data-test='grid-beats']";
+    const BEATS_INC: &str = "[data-test='grid-beats-inc']";
+    const BEATS_DEC: &str = "[data-test='grid-beats-dec']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    driver.find_one_by(GRID_BUTTON).await?.click().await?;
+    driver.press_nth(TEMPO, 0).await?;
+    driver.wait_count(&format!("{TEMPO}.active"), 1).await?;
+
+    driver.press_nth(BPM_INC, 0).await?;
+    driver
+        .wait_until("the tempo to step up", async || {
+            Ok(driver.find_one_by(BPM).await?.value().await? == "121")
+        })
+        .await?;
+
+    driver
+        .find_one_by(BEATS)
+        .await?
+        .send_keys(&retype("32\u{e007}"))
+        .await?;
+    driver
+        .wait_count(&format!("{BEATS_INC}:disabled"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{BEATS_DEC}:disabled"), 0)
+        .await?;
+
+    driver.snapshot("grid-tempo").await?;
+
+    driver.press_nth(BEATS_DEC, 0).await?;
+    driver
+        .wait_count(&format!("{BEATS_INC}:disabled"), 0)
+        .await?;
+    ensure!(driver.find_one_by(BEATS).await?.value().await? == "31");
+
+    Ok(())
+}
+
 /// The settings page's own way to bring in a file, and the take it lands. The
 /// press stands in the window's File menu rather than in the body, so the menu
 /// is opened before it is there to find: see `press_track_import`.

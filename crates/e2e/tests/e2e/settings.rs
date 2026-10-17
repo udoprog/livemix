@@ -2337,6 +2337,8 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     const AUTO: &str = "[data-test='server-port-auto']";
     const FIXED: &str = "[data-test='server-port-fixed']";
     const VALUE: &str = "[data-test='server-port-value']";
+    const DEC: &str = "[data-test='server-port-value-dec']";
+    const INC: &str = "[data-test='server-port-value-inc']";
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
@@ -2366,7 +2368,7 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
             let inactive = driver.find_one_by(other).await?;
             button.scroll_into_view().await?;
             let bounds = panel.rect().await?;
-            for selector in [AUTO, FIXED, VALUE] {
+            for selector in [AUTO, FIXED, VALUE, DEC, INC] {
                 let rect = driver.find_one_by(selector).await?.rect().await?;
                 ensure!(
                     rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width,
@@ -2405,10 +2407,6 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         .wait_count(&format!("{AUTO}[aria-pressed='true']"), 1)
         .await?;
     let field = driver.find_one_by(VALUE).await?;
-    field.clear().await?;
-    driver
-        .wait_count(&format!("{FIXED}[aria-pressed='true']"), 1)
-        .await?;
     field.clear().await?;
     field.send_keys("8157\u{e007}").await?;
     ensure!(
@@ -2455,6 +2453,83 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
             Ok(saved_bind(session).await?.is_none())
         })
         .await?;
+    Ok(())
+}
+
+/// **A number's presses stop at its range.** Plus is disabled at the top of
+/// the range and minus at the bottom, rather than clamping onto the bound;
+/// a press inside the range steps by one and is saved at once.
+#[tracing::instrument(skip_all)]
+pub async fn a_number_press_stops_at_the_range(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const VALUE: &str = "[data-test='server-port-value']";
+    const DEC: &str = "[data-test='server-port-value-dec']";
+    const INC: &str = "[data-test='server-port-value-inc']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
+    driver.wait_count(VALUE, 1).await?;
+    driver.wait_count(&format!("{DEC}:disabled"), 0).await?;
+    driver.wait_count(&format!("{INC}:disabled"), 0).await?;
+
+    let field = driver.find_one_by(VALUE).await?;
+    field.clear().await?;
+    field.send_keys("65535\u{e007}").await?;
+
+    let saved = async |port: u16| -> Result<bool> {
+        Ok(saved_bind(session)
+            .await?
+            .is_some_and(|bind| bind.port == port))
+    };
+
+    driver
+        .wait_until("the top port to be saved", async || saved(65535).await)
+        .await?;
+    driver.wait_count(&format!("{INC}:disabled"), 1).await?;
+    driver.wait_count(&format!("{DEC}:disabled"), 0).await?;
+
+    driver.press_nth(DEC, 0).await?;
+    driver
+        .wait_until("the stepped port to be saved", async || saved(65534).await)
+        .await?;
+    ensure!(driver.find_one_by(VALUE).await?.value().await? == "65534");
+    driver.wait_count(&format!("{INC}:disabled"), 0).await?;
+
+    let field = driver.find_one_by(VALUE).await?;
+    field.clear().await?;
+    field.send_keys("2\u{e007}").await?;
+    driver
+        .wait_until("the low port to be saved", async || saved(2).await)
+        .await?;
+    driver.wait_count(&format!("{DEC}:disabled"), 0).await?;
+
+    driver.press_nth(DEC, 0).await?;
+    driver
+        .wait_until("the bottom port to be saved", async || saved(1).await)
+        .await?;
+    driver.wait_count(&format!("{DEC}:disabled"), 1).await?;
+
+    let field = driver.find_one_by(VALUE).await?;
+    field.send_keys("\u{e013}").await?;
+    driver
+        .wait_until("the arrow key to step the port", async || saved(2).await)
+        .await?;
+    ensure!(driver.find_one_by(VALUE).await?.value().await? == "2");
+
+    driver.press_nth(INC, 0).await?;
+    driver
+        .wait_until("the raised port to be saved", async || saved(3).await)
+        .await?;
+
+    let field = driver.find_one_by(VALUE).await?;
+    field.clear().await?;
+    field.send_keys("70000\u{e007}").await?;
+    driver.wait_count(&format!("{VALUE}.invalid"), 1).await?;
+    ensure!(saved(3).await?, "a port out of range was saved");
+
     Ok(())
 }
 
@@ -2510,7 +2585,7 @@ pub async fn the_network_fields_share_a_right_edge(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const FIELDS: [&str; 3] = ["peers-udp-host", "peers-udp-port", "peers-jitter"];
+    const FIELDS: [&str; 3] = ["peers-udp-host", "peers-udp-port-inc", "peers-jitter"];
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;

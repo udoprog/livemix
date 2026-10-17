@@ -709,7 +709,7 @@ impl MidiMappingConfig {
                     <Help text={self.l10n.text("midi-trigger-note-number-hint")} />
                 }),
                 html! {
-                    <span class="joined">
+                    <span class="number-pair">
                         <NumberField<u8>
                             number={
                                 Number::new(Some(trigger.channel + 1), 1, 16)

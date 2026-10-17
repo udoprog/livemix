@@ -5,7 +5,7 @@ use api::TracksConfig;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Number, Select};
+use crate::components::{Choice, Number, NumberField, Select};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
@@ -122,15 +122,34 @@ impl Component for GridMenu {
         let musical = config.tempo.is_some();
 
         let set = |change: fn(&mut api::Tempo, f64)| {
-            link.batch_callback(move |e: InputEvent| {
-                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-                let value = input.value().parse::<f64>().ok()?;
-
+            link.callback(move |value: f64| {
                 let mut next = tempo;
                 change(&mut next, value);
-                Some(Msg::SetTempo(Some(next)))
+                Msg::SetTempo(Some(next))
             })
         };
+
+        let set_count = |change: fn(&mut api::Tempo, u32)| {
+            link.callback(move |value: u32| {
+                let mut next = tempo;
+                change(&mut next, value);
+                Msg::SetTempo(Some(next))
+            })
+        };
+
+        let bpm = Number::new(Some(tempo.bpm), api::Tempo::MIN_BPM, api::Tempo::MAX_BPM)
+            .label(self.l10n.text("tracks-tempo-bpm"))
+            .test("grid-bpm");
+
+        let meter = self.l10n.text("tracks-tempo-meter");
+
+        let beats = Number::new(Some(tempo.beats), 1, api::Tempo::MAX_BEATS)
+            .label(meter.clone())
+            .test("grid-beats");
+
+        let unit = Number::new(Some(tempo.unit), 1, api::Tempo::MAX_UNIT)
+            .label(meter)
+            .test("grid-unit");
 
         html! {
             <ContextMenu
@@ -169,44 +188,35 @@ impl Component for GridMenu {
                 </menu-group>
 
                 <menu-item class="menu-form">
-                    <label class="menu-field">
+                    <div class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
-                        <input
-                            type="number"
-                            class="input-text input-short"
-                            data-test="grid-bpm"
-                            min={api::Tempo::MIN_BPM.to_string()}
-                            max={api::Tempo::MAX_BPM.to_string()}
-                            value={format!("{:.0}", tempo.bpm)}
-                            oninput={set(|t, v| t.bpm = v)}
+                        <NumberField<f64>
+                            soft=false
+                            class="input-short"
+                            number={bpm}
+                            on_commit={set(|t, v| t.bpm = v)}
                         />
-                    </label>
+                    </div>
 
-                    <label class="menu-field">
+                    <div class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
 
                         <span class="tracks-tempo-meter">
-                            <input
-                                type="number"
-                                class="input-text input-narrow"
-                                data-test="grid-beats"
-                                min="1"
-                                max={api::Tempo::MAX_BEATS.to_string()}
-                                value={tempo.beats.to_string()}
-                                oninput={set(|t, v| t.beats = v.max(1.0) as u32)}
+                            <NumberField<u32>
+                                soft=false
+                                class="input-narrow"
+                                number={beats}
+                                on_commit={set_count(|t, v| t.beats = v)}
                             />
                             <span class="tracks-tempo-over">{"/"}</span>
-                            <input
-                                type="number"
-                                class="input-text input-narrow"
-                                data-test="grid-unit"
-                                min="1"
-                                max={api::Tempo::MAX_UNIT.to_string()}
-                                value={tempo.unit.to_string()}
-                                oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
+                            <NumberField<u32>
+                                soft=false
+                                class="input-narrow"
+                                number={unit}
+                                on_commit={set_count(|t, v| t.unit = v)}
                             />
                         </span>
-                    </label>
+                    </div>
                 </menu-item>
             </ContextMenu>
         }
