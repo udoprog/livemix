@@ -46,6 +46,7 @@ const IFACE = `
     <property name="Controls" type="a(ssdbsbb)" access="read"/>
     <property name="VolumeLimit" type="d" access="read"/>
     <property name="Devices" type="a(ssb)" access="read"/>
+    <property name="Widgets" type="a(sssiiisas)" access="read"/>
     <property name="Logs" type="b" access="read"/>
     <method name="Open"/>
     <method name="OpenLogs"/>
@@ -66,6 +67,10 @@ const IFACE = `
     <method name="SetDeviceActive">
       <arg name="id" type="s" direction="in"/>
       <arg name="active" type="b" direction="in"/>
+    </method>
+    <method name="SetWidget">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="position" type="i" direction="in"/>
     </method>
     <method name="Attach"/>
     <method name="Detach"/>
@@ -227,6 +232,141 @@ class DeviceItem extends PopupMenu.PopupSwitchMenuItem {
     }
 });
 
+/* A pinned toggle: a switch, guarded against echoing a refresh back as a press
+ * the same way `DeviceItem` is. */
+const ToggleWidgetItem = GObject.registerClass(
+class ToggleWidgetItem extends PopupMenu.PopupSwitchMenuItem {
+    _init(widget, onSet) {
+        super._init(widget.name, widget.position !== 0);
+
+        this._id = widget.id;
+        this._writing = false;
+
+        this.connect('toggled', (_item, state) => {
+            if (this._writing) {
+                return;
+            }
+
+            onSet(this._id, state ? 1 : 0);
+        });
+    }
+
+    setWidget(widget) {
+        this.label.text = widget.name;
+
+        this._writing = true;
+        this.setToggleState(widget.position !== 0);
+        this._writing = false;
+    }
+});
+
+/* A pinned range: its name, the shell's own slider over the control's travel,
+ * and the reading livemix renders for where it stands.
+ *
+ * The slider runs from 0 to 1 and the position is a whole step between `min`
+ * and `max`, so a drag is rounded to a step before it is sent, and only sent
+ * when that step changed. */
+const RangeWidgetItem = GObject.registerClass(
+class RangeWidgetItem extends PopupMenu.PopupBaseMenuItem {
+    _init(widget, onSet) {
+        super._init({activate: false, reactive: true});
+
+        this._id = widget.id;
+        this._onSet = onSet;
+        this._writing = false;
+
+        this._label = new St.Label({yAlign: Clutter.ActorAlign.CENTER});
+        this._label.add_style_class_name('livemix-control-name');
+        this.add_child(this._label);
+
+        this._slider = new Slider.Slider(0);
+        this._slider.add_style_class_name('livemix-control-slider');
+        this._slider.x_expand = true;
+        this._slider.connect('notify::value', () => {
+            if (this._writing) {
+                return;
+            }
+
+            const span = this._max - this._min;
+            const position = this._min + Math.round(this._slider.value * span);
+
+            if (position !== this._position) {
+                this._position = position;
+                this._onSet(this._id, position);
+            }
+        });
+        this.add_child(this._slider);
+
+        this._reading = new St.Label({yAlign: Clutter.ActorAlign.CENTER});
+        this._reading.add_style_class_name('livemix-widget-reading');
+        this.add_child(this._reading);
+
+        this.setWidget(widget);
+    }
+
+    setWidget(widget) {
+        this._label.text = widget.name;
+        this._reading.text = widget.reading;
+        this._min = widget.min;
+        this._max = widget.max;
+        this._position = widget.position;
+
+        const span = widget.max - widget.min;
+
+        this._writing = true;
+        this._slider.value = span > 0 ? (widget.position - widget.min) / span : 0;
+        this._writing = false;
+    }
+});
+
+/* A pinned choice: a submenu named for the control and what it is set to,
+ * holding one item per option with the chosen one marked. */
+const ChoiceWidgetItem = GObject.registerClass(
+class ChoiceWidgetItem extends PopupMenu.PopupSubMenuMenuItem {
+    _init(widget, onSet) {
+        super._init(widget.name);
+
+        this._id = widget.id;
+        this._options = widget.choices.map((choice, index) => {
+            const option = new PopupMenu.PopupMenuItem(choice);
+            option.connect('activate', () => {
+                if (index !== this._position) {
+                    onSet(this._id, index);
+                }
+            });
+            this.menu.addMenuItem(option);
+            return option;
+        });
+
+        this.setWidget(widget);
+    }
+
+    setWidget(widget) {
+        this._position = widget.position;
+
+        const chosen = widget.choices[widget.position];
+        this.label.text = chosen === undefined ? widget.name : `${widget.name}: ${chosen}`;
+
+        const mark = PopupMenu.Ornament.CHECK ?? PopupMenu.Ornament.DOT;
+
+        this._options.forEach((option, index) => {
+            option.setOrnament(index === widget.position ? mark : PopupMenu.Ornament.NONE);
+        });
+    }
+});
+
+/* Which item draws a pinned control. A choice's options are part of what its
+ * item is built from, so new options make a new item. */
+const WIDGET_ITEMS = {
+    toggle: ToggleWidgetItem,
+    range: RangeWidgetItem,
+    choice: ChoiceWidgetItem,
+};
+
+function widgetKey(widget) {
+    return [widget.id, widget.kind, ...widget.choices].join('\n');
+}
+
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
     _init(iconDir) {
@@ -274,6 +414,16 @@ class Indicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._devices);
 
         this._deviceItems = new Map();
+
+        /* The controls pinned under Settings > System tray, after the devices,
+         * in livemix's order. */
+        this._widgetsSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        this.menu.addMenuItem(this._widgetsSeparator);
+
+        this._widgets = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._widgets);
+
+        this._widgetItems = new Map();
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -372,6 +522,38 @@ class Indicator extends PanelMenu.Button {
         });
 
         this._devicesSeparator.visible = this._deviceItems.size > 0;
+    }
+
+    /* The pinned controls, reconciled like the controls so a slider being
+     * dragged is not replaced under the pointer. A kind this file does not
+     * draw is left out. */
+    setWidgets(widgets, onSet) {
+        const drawn = widgets.filter(widget => widget.kind in WIDGET_ITEMS);
+        const seen = new Set(drawn.map(widgetKey));
+
+        for (const [key, item] of this._widgetItems) {
+            if (!seen.has(key)) {
+                item.destroy();
+                this._widgetItems.delete(key);
+            }
+        }
+
+        drawn.forEach((widget, index) => {
+            const key = widgetKey(widget);
+            let item = this._widgetItems.get(key);
+
+            if (item) {
+                item.setWidget(widget);
+            } else {
+                item = new WIDGET_ITEMS[widget.kind](widget, onSet);
+                this._widgetItems.set(key, item);
+                this._widgets.addMenuItem(item);
+            }
+
+            this._widgets.moveMenuItem(item, index);
+        });
+
+        this._widgetsSeparator.visible = this._widgetItems.size > 0;
     }
 
     connectActions(onOpen, onRestart, onQuit) {
@@ -520,5 +702,12 @@ export default class LivemixExtension extends Extension {
 
         this._indicator.setDevices(devices,
             (id, active) => this._proxy?.SetDeviceActiveRemote(id, active, report));
+
+        const widgets = (this._proxy.Widgets ?? []).map(
+            ([id, name, kind, position, min, max, reading, choices]) =>
+                ({id, name, kind, position, min, max, reading, choices}));
+
+        this._indicator.setWidgets(widgets,
+            (id, position) => this._proxy?.SetWidgetRemote(id, position, report));
     }
 }

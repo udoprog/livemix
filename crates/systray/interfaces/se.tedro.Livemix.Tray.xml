@@ -61,6 +61,20 @@
          Disabled devices are left out. -->
     <property name="Devices" type="a(ssb)" access="read"/>
 
+    <!-- The controls pinned under Settings > System tray, in the order it lists
+         them: an identifier, a name, what kind of control it is (`toggle`,
+         `range` or `choice`), where it stands, the two ends of its travel, what
+         that position reads as (such as `-6.0 dB`, empty for a toggle or a
+         choice), and the names of a choice's options in order (empty for the
+         others).
+
+         A position is a whole step along the control's own travel, from the
+         first end to the second: `0` or `1` for a toggle, an option's index for
+         a choice. A panel draws a toggle as a switch, a range as a slider over
+         that travel, and a choice as a selection. Kinds a panel does not know
+         are left out. -->
+    <property name="Widgets" type="a(sssiiisas)" access="read"/>
+
     <!-- Whether there is a log folder for OpenLogs to show. -->
     <property name="Logs" type="b" access="read"/>
 
@@ -96,6 +110,13 @@
     <method name="SetDeviceActive">
       <arg name="id" type="s" direction="in"/>
       <arg name="active" type="b" direction="in"/>
+    </method>
+
+    <!-- Move one of the pinned controls above to `position` along its travel.
+         As with the controls, an `id` the mixer does not know is ignored. -->
+    <method name="SetWidget">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="position" type="i" direction="in"/>
     </method>
 
     <!-- A panel drawing all of the above itself, which is what the Plasma

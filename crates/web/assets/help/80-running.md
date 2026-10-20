@@ -17,10 +17,11 @@ Closing the browser leaves the server and audio processing running.
 ## System tray
 
 Add any control to the tray icon's menu from **Settings > System tray**, or
-right-click the control and choose **Add to system tray**. A switch appears
-as a check mark, a level shows its value with **Raise** and **Lower**, and a
-choice opens a list of its options. The menu lists them in the order shown
-in Settings; use the arrows there to reorder them.
+right-click the control and choose **Add to system tray**. A switch can be
+turned on and off, a level is set with a slider, and a choice offers a list
+of its options. Where the tray menu cannot hold a slider, a level shows its
+value with **Raise** and **Lower** instead. The menu lists them in the order
+shown in Settings; use the arrows there to reorder them.
 
 ## Browser address
 

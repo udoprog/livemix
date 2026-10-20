@@ -1053,7 +1053,7 @@ startup-unsupported-detail = Configure it through your desktop's startup setting
 
 systray-title = System tray
 systray-hint = Show controls in the system tray menu.
-systray-hint-detail = Switches appear as check marks, levels with Raise and Lower, and choices as a list. You can also add a control from its right-click menu.
+systray-hint-detail = Switches can be turned on and off, levels are set with a slider (or Raise and Lower where the tray menu has no slider), and choices offer a list. You can also add a control from its right-click menu.
 systray-none = No controls are shown in the system tray.
 systray-missing = Not on the desk
 systray-up = Move up

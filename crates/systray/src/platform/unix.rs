@@ -461,20 +461,24 @@ impl<'a> Item<'a> {
         if reshaped {
             self.revision = self.revision.wrapping_add(1);
             self.pending.push(Emit::Layout);
-            return;
+        } else {
+            let updated = self
+                .widgets
+                .iter()
+                .zip(&previous)
+                .enumerate()
+                .filter(|(_, (now, before))| now != before)
+                .flat_map(|(index, (now, _))| widget_entry(index, now).ids())
+                .collect::<Vec<_>>();
+
+            if !updated.is_empty() {
+                self.pending.push(Emit::Updated(updated));
+            }
         }
 
-        let updated = self
-            .widgets
-            .iter()
-            .zip(&previous)
-            .enumerate()
-            .filter(|(_, (now, before))| now != before)
-            .flat_map(|(index, (now, _))| widget_entry(index, now).ids())
-            .collect::<Vec<_>>();
-
-        if !updated.is_empty() {
-            self.pending.push(Emit::Updated(updated));
+        if previous != self.widgets {
+            self.pending
+                .push(Emit::Properties(vec![tray::Property::Widgets]));
         }
     }
 
@@ -895,6 +899,12 @@ impl TrayServer for Item<'_> {
             .collect())
     }
 
+    async fn widgets(
+        &mut self,
+    ) -> Result<Vec<(String, String, String, i32, i32, i32, String, Vec<String>)>> {
+        Ok(self.widgets.iter().map(widget_row).collect())
+    }
+
     async fn logs(&mut self) -> Result<bool> {
         Ok(self.tray.config.logs.is_some())
     }
@@ -933,6 +943,11 @@ impl TrayServer for Item<'_> {
 
     async fn set_device_active(&mut self, id: String, active: bool) -> Result<()> {
         self.tray.command(Command::SetDeviceActive { id, active });
+        Ok(())
+    }
+
+    async fn set_widget(&mut self, id: String, position: i32) -> Result<()> {
+        self.tray.command(Command::SetWidget { id, position });
         Ok(())
     }
 
@@ -1115,6 +1130,36 @@ fn widget_entry(index: usize, widget: &Widget) -> Entry {
                 .collect(),
         ),
     }
+}
+
+/// One pinned control as the `Widgets` property carries it.
+fn widget_row(widget: &Widget) -> (String, String, String, i32, i32, i32, String, Vec<String>) {
+    let (kind, position, min, max, reading, choices) = match &widget.kind {
+        WidgetKind::Toggle { on } => ("toggle", i32::from(*on), 0, 1, String::new(), Vec::new()),
+        WidgetKind::Range {
+            position,
+            min,
+            max,
+            reading,
+        } => ("range", *position, *min, *max, reading.clone(), Vec::new()),
+        WidgetKind::Choice { position, choices } => {
+            let max = i32::try_from(choices.len())
+                .unwrap_or(i32::MAX)
+                .saturating_sub(1);
+            ("choice", *position, 0, max, String::new(), choices.clone())
+        }
+    };
+
+    (
+        widget.id.clone(),
+        widget.name.clone(),
+        kind.to_owned(),
+        position,
+        min,
+        max,
+        reading,
+        choices,
+    )
 }
 
 /// The menu identifier of the latency device at `index`.
@@ -1617,14 +1662,74 @@ mod tests {
         let mode_id = WIDGET_BASE + WIDGET_STRIDE;
         let pending = mem::take(&mut item.pending);
         assert!(
-            matches!(&pending[..], [Emit::Updated(ids)] if *ids == [mode_id, mode_id + 1, mode_id + 2]),
+            matches!(
+                &pending[..],
+                [Emit::Updated(ids), Emit::Properties(properties)]
+                    if *ids == [mode_id, mode_id + 1, mode_id + 2]
+                        && *properties == [tray::Property::Widgets]
+            ),
             "a moved choice did not update only its own lines"
         );
         assert_eq!(item.revision, revision);
 
         item.set_widgets(vec![mode(1)]);
-        assert!(matches!(&item.pending[..], [Emit::Layout]));
+        assert!(matches!(
+            &item.pending[..],
+            [Emit::Layout, Emit::Properties(properties)] if *properties == [tray::Property::Widgets]
+        ));
         assert_ne!(item.revision, revision);
+    }
+
+    /// **A panel reads each pinned control with its kind and travel, and
+    /// moves one by its id to a position along that travel.**
+    #[tokio::test]
+    async fn a_panel_reads_the_pinned_controls_and_moves_one_by_its_id() {
+        let (tray, mut commands) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+        item.set_widgets(vec![
+            widget("play", WidgetKind::Toggle { on: true }),
+            fader(40),
+            mode(1),
+        ]);
+
+        let rows = TrayServer::widgets(&mut item).await.ok().unwrap();
+        let shape = rows
+            .iter()
+            .map(|(id, _, kind, position, min, max, reading, choices)| {
+                (
+                    id.as_str(),
+                    kind.as_str(),
+                    *position,
+                    *min,
+                    *max,
+                    reading.as_str(),
+                    choices.len(),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            shape,
+            [
+                ("play", "toggle", 1, 0, 1, "", 0),
+                ("fader", "range", 40, 0, 100, "40%", 0),
+                ("mode", "choice", 1, 0, 1, "", 2),
+            ]
+        );
+        assert_eq!(rows[2].7, [String::from("Low"), String::from("High")]);
+
+        TrayServer::set_widget(&mut item, String::from("fader"), 70)
+            .await
+            .ok();
+
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetWidget {
+                id: String::from("fader"),
+                position: 70,
+            })
+        );
+        assert!(commands.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -1717,6 +1822,8 @@ mod tests {
 
         let served = interface_tags(&xml);
         assert!(served.iter().any(|tag| tag.contains("\"Devices\"")));
+        assert!(served.iter().any(|tag| tag.contains("\"Widgets\"")));
+        assert!(extension.contains("SetWidgetRemote"));
         assert_eq!(interface_tags(&extension), served);
     }
 
@@ -1856,7 +1963,14 @@ mod tests {
             );
         }
 
-        for name in ["Attach", "Detach", "Open", "SetVolume", "SetMute"] {
+        for name in [
+            "Attach",
+            "Detach",
+            "Open",
+            "SetVolume",
+            "SetMute",
+            "SetWidget",
+        ] {
             assert!(
                 calls.iter().any(|call| call.member == name),
                 "the applet never calls {name}"
@@ -1864,6 +1978,7 @@ mod tests {
         }
 
         assert!(reads.contains(&"Controls"));
+        assert!(reads.contains(&"Widgets"));
 
         assert!(qml.contains(&format!("\"{TRAY_NAME}\"")));
         assert!(qml.contains(&format!("\"{TRAY_PATH}\"")));

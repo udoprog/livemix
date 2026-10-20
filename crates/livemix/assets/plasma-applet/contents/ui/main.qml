@@ -32,6 +32,9 @@ PlasmoidItem {
     readonly property var controls: rows(value("Controls", []), [["key", String], ["name", String], ["volume", Number], ["mute", Boolean], ["group", String], ["disconnectable", Boolean], ["connected", Boolean]])
     readonly property var groupNames: ({ "input": "Inputs", "output": "Outputs", "bus": "Buses", "dca": "DCAs" })
     readonly property var devices: rows(value("Devices", []), [["key", String], ["name", String], ["active", Boolean]])
+    // A choice's options travel as one string, one option per line, since a
+    // ListModel turns an array field into a nested model.
+    readonly property var widgets: rows(value("Widgets", []), [["key", String], ["name", String], ["kind", String], ["position", Number], ["min", Number], ["max", Number], ["reading", String], ["choices", choices => (Array.isArray(choices) ? choices : []).map(String).join("\n")]]).filter(widget => ["toggle", "range", "choice"].includes(widget.kind))
     readonly property bool logs: value("Logs", false)
 
     readonly property int historyLength: 60
@@ -61,8 +64,8 @@ PlasmoidItem {
     // arrived: a `Get` reply wraps it in a one-element list, `GetAll` does not,
     // and `PropertiesChanged` stores scalars bare and an array of structs as
     // something that does not serialize at all. Only the element types of this
-    // interface tell a wrapped list of rows from a bare one, since no field of a
-    // row is itself a list.
+    // interface tell a wrapped list of rows from a bare one: every row starts
+    // with a string, so a list whose items are all lists is a wrapper.
     function decode(raw, fallback) {
         const json = raw === undefined || raw === null ? undefined : JSON.stringify(raw);
 
@@ -219,6 +222,10 @@ PlasmoidItem {
         call("SetDeviceActive", "(sb)", [press(deviceModel, index, "active", active), active]);
     }
 
+    function setWidget(index, position) {
+        call("SetWidget", "(si)", [press(widgetModel, index, "position", position), position]);
+    }
+
     function nudge(notches) {
         if (controlModel.count === 0 || notches === 0) {
             return;
@@ -279,6 +286,7 @@ PlasmoidItem {
     onBoundChanged: syncAttached()
     onControlsChanged: reconcile(controlModel, root.controls, ["name", "volume", "mute", "group", "disconnectable", "connected"])
     onDevicesChanged: reconcile(deviceModel, root.devices, ["name", "active"])
+    onWidgetsChanged: reconcile(widgetModel, root.widgets, ["name", "kind", "position", "min", "max", "reading", "choices"])
     Component.onCompleted: syncAttached()
     Component.onDestruction: {
         if (root.attached) {
@@ -292,6 +300,10 @@ PlasmoidItem {
 
     ListModel {
         id: deviceModel
+    }
+
+    ListModel {
+        id: widgetModel
     }
 
     Timer {
@@ -570,6 +582,78 @@ PlasmoidItem {
                     text: name
                     checked: active
                     onToggled: root.setDeviceActive(index, checked)
+                }
+            }
+
+            PlasmaExtras.ListSectionHeader {
+                Layout.fillWidth: true
+                visible: widgetModel.count > 0
+                text: "Pinned controls"
+            }
+
+            Repeater {
+                model: widgetModel
+
+                ColumnLayout {
+                    id: widget
+
+                    required property int index
+                    required property string name
+                    required property string kind
+                    required property real position
+                    required property real min
+                    required property real max
+                    required property string reading
+                    required property string choices
+
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    PlasmaComponents.Switch {
+                        Layout.fillWidth: true
+                        visible: widget.kind === "toggle"
+                        text: widget.name
+                        checked: widget.position !== 0
+                        onToggled: root.setWidget(widget.index, checked ? 1 : 0)
+                    }
+
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        visible: widget.kind !== "toggle"
+                        text: widget.name
+                        elide: Text.ElideRight
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: widget.kind === "range"
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Slider {
+                            Layout.fillWidth: true
+                            from: widget.min
+                            to: widget.max
+                            stepSize: 1
+                            value: widget.position
+                            onMoved: root.setWidget(widget.index, Math.round(value))
+                        }
+
+                        PlasmaComponents.Label {
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 3
+                            horizontalAlignment: Text.AlignRight
+                            text: widget.reading
+                            font.features: { "tnum": 1 }
+                            opacity: 0.7
+                        }
+                    }
+
+                    PlasmaComponents.ComboBox {
+                        Layout.fillWidth: true
+                        visible: widget.kind === "choice"
+                        model: widget.choices === "" ? [] : widget.choices.split("\n")
+                        currentIndex: widget.position
+                        onActivated: chosen => root.setWidget(widget.index, chosen)
+                    }
                 }
             }
 
