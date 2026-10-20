@@ -30,7 +30,7 @@ use crate::components::library_names::{
 use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
 use crate::components::{
-    BarHost, Confirm, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
+    BarHost, Confirm, Dialog, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -98,7 +98,8 @@ pub(crate) enum Msg {
     Recordings(Option<api::LibraryRecordingsResponse>),
     History(RecordingId, Option<api::RecordingHistoryResponse>),
     ToggleRecording(RecordingId),
-    TogglePane,
+    /// Open or close the details dialog.
+    Details(bool),
     AddToPlaylist(RecordingId),
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
@@ -319,8 +320,11 @@ pub(crate) struct Library {
     loading_history: HashSet<RecordingId>,
     dirty_history: HashSet<RecordingId>,
     completed_operations: HashMap<RecordingId, u64>,
-    /// Whether the details pane is showing.
-    pane: bool,
+    /// Whether the details dialog is open.
+    details: bool,
+    /// The details dialog's menu press, which the recording's menu hangs from
+    /// while the dialog covers its row.
+    details_menu: NodeRef,
     expanded_history: HashSet<RecordingId>,
     selected_history: Option<RecordingId>,
     history_page: HashMap<RecordingId, usize>,
@@ -580,7 +584,7 @@ impl Library {
     }
 
     fn reveal_recording(&mut self, id: RecordingId) {
-        self.pane = true;
+        self.details = true;
         self.selection.only(id);
         self.publish_explorer();
         if let Some(folder) = self
@@ -1357,22 +1361,8 @@ impl Library {
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
-                    if self.renaming == Some(id) {
-                        <NameEditor
-                            test="library-rename-editor"
-                            field="library-rename-field"
-                            save="library-rename-save"
-                            cancel="library-rename-cancel"
-                            label={self.l10n.text("library-name")}
-                            save_label={self.l10n.text("library-rename-save")}
-                            placeholder={AttrValue::from(recording_name(&self.l10n, recording))}
-                            value={self.rename_text.clone()}
-                            valid=true
-                            problem={self.rename_problem.clone()}
-                            oninput={link.callback(Msg::SetRenameText)}
-                            onsubmit={link.callback(|()| Msg::CommitRename)}
-                            oncancel={link.callback(|()| Msg::BeginRename(None))}
-                        />
+                    if self.renaming == Some(id) && self.details_subject() != Some(id) {
+                        {self.rename_editor(ctx, recording)}
                     } else {
                         <div class="library-recording-playback" data-test="library-recording-playback" title={format!("{name}\n{}", self.detail(recording))} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
@@ -1395,22 +1385,26 @@ impl Library {
         }
     }
 
-    /// The one recording the details pane follows: the selection, when it is
-    /// exactly one recording.
-    fn pane_subject(&self) -> Option<RecordingId> {
+    /// The one recording picked, when exactly one is.
+    fn picked_one(&self) -> Option<RecordingId> {
         match self.selection.picked() {
             [id] => Some(*id),
             _ => None,
         }
     }
 
-    /// Load the file history of what the pane now follows, once.
-    fn follow_in_pane(&mut self, ctx: &Context<Self>) {
-        if !self.pane {
-            return;
+    /// The recording the details dialog shows, while it is open.
+    fn details_subject(&self) -> Option<RecordingId> {
+        if !self.details || self.showing_removed {
+            return None;
         }
 
-        let Some(id) = self.pane_subject() else {
+        self.picked_one()
+    }
+
+    /// Load the file history of what the dialog now shows, once.
+    fn follow_details(&mut self, ctx: &Context<Self>) {
+        let Some(id) = self.details_subject() else {
             return;
         };
 
@@ -1419,23 +1413,40 @@ impl Library {
         }
     }
 
-    /// **What the selected recording is, and what has been done to it.**
-    /// Stands beside the list, or under it in a narrow window, for the one
-    /// recording picked; its actions are the item's menu.
-    fn details_pane(&self, ctx: &Context<Self>) -> Html {
-        if !self.pane || self.showing_removed {
-            return Html::default();
-        }
+    /// Where a recording's new name is typed: in its row, or at the top of
+    /// the details dialog while that shows it.
+    fn rename_editor(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
+        let link = ctx.link();
 
+        html! {
+            <NameEditor
+                test="library-rename-editor"
+                field="library-rename-field"
+                save="library-rename-save"
+                cancel="library-rename-cancel"
+                label={self.l10n.text("library-name")}
+                save_label={self.l10n.text("library-rename-save")}
+                placeholder={AttrValue::from(recording_name(&self.l10n, recording))}
+                value={self.rename_text.clone()}
+                valid=true
+                problem={self.rename_problem.clone()}
+                oninput={link.callback(Msg::SetRenameText)}
+                onsubmit={link.callback(|()| Msg::CommitRename)}
+                oncancel={link.callback(|()| Msg::BeginRename(None))}
+            />
+        }
+    }
+
+    /// **What the selected recording is, and what has been done to it**, in
+    /// a dialog over the desk: a docked library is too narrow to read a file
+    /// history beside its list. Its actions are the recording's menu, which
+    /// the dialog's header opens since the dialog covers the row.
+    fn details_dialog(&self, ctx: &Context<Self>) -> Html {
         let Some(recording) = self
-            .pane_subject()
+            .details_subject()
             .and_then(|id| self.recordings.iter().find(|r| r.recording_id == id))
         else {
-            return html! {
-                <section class={classes!("library-pane", (!self.narrow).then_some("beside"))} data-test="library-recording-details">
-                    <p class="library-pane-empty">{self.l10n.text("library-pane-empty")}</p>
-                </section>
-            };
+            return Html::default();
         };
 
         let link = ctx.link();
@@ -1472,10 +1483,42 @@ impl Library {
         let history_start = history_page * HISTORY_PAGE_SIZE;
         let history_end = (history_start + HISTORY_PAGE_SIZE).min(history_completed.len());
         let history_page_rows = &history_completed[history_start..history_end];
+        let menu_open = self.menu.is_some_and(|(menu, _)| menu == id);
+        // Escape belongs to a menu or confirmation standing over the dialog
+        // first, so one press puts down only that.
+        let over = self.menu.is_some()
+            || self.confirm_repair.is_some()
+            || self.confirm_repair_loss.is_some()
+            || self.confirm_remove.is_some()
+            || self.confirm_delete.is_some();
+        let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
+            if event.key() != "Escape" || over {
+                return None;
+            }
+
+            event.prevent_default();
+            event.stop_propagation();
+            Some(Msg::Details(false))
+        });
 
         html! {
-                <section class={classes!("library-pane", (!self.narrow).then_some("beside"))} data-test="library-recording-details">
-                    <strong class="library-pane-name" data-test="library-pane-name">{recording_name(&self.l10n, recording)}</strong>
+            <Dialog
+                test="library-recording-details"
+                icon="information-circle"
+                title={recording_name(&self.l10n, recording)}
+                class="library-details-panel"
+                {onkeydown}
+                actions={html! {
+                    <button ref={self.details_menu.clone()} type="button" class="btn" data-test="library-details-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" aria-expanded={menu_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Menu(Some((id, (0.0, 0.0)))))}>
+                        <icon name="ellipsis-horizontal" />
+                    </button>
+                }}
+                on_close={link.callback(|()| Msg::Details(false))}
+            >
+                <column class="library-details" data-recording-id={id.to_string()}>
+                    if self.renaming == Some(id) {
+                        {self.rename_editor(ctx, recording)}
+                    }
                     <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
                     <span class="library-card-usage" data-test="library-uses">
                         {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
@@ -1550,7 +1593,8 @@ impl Library {
                             {operation_icon("trash", true)}
                         </button>
                     }
-                </section>
+                </column>
+            </Dialog>
         }
     }
 
@@ -1586,6 +1630,7 @@ impl Library {
     /// can do neither.
     fn command_bar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
+        let can_detail = !self.showing_removed && self.picked_one().is_some();
 
         let items = vec![
             RelatedItem {
@@ -1601,10 +1646,17 @@ impl Library {
             RelatedItem {
                 test: "library-details",
                 icon: "information-circle",
-                tooltip: self.l10n.text("library-details-hint").into(),
+                tooltip: self
+                    .l10n
+                    .text(if can_detail {
+                        "library-details-hint"
+                    } else {
+                        "library-details-pick"
+                    })
+                    .into(),
                 label: Some(self.l10n.text("library-recording-details").into()),
-                pressed: Some(self.pane),
-                onpress: link.callback(|_: MouseEvent| Msg::TogglePane),
+                disabled: !can_detail,
+                onpress: link.callback(|_: MouseEvent| Msg::Details(true)),
                 ..Default::default()
             },
         ];
@@ -1726,6 +1778,11 @@ impl Library {
                 .recording_running(id, api::RecordingHistoryAction::Retired);
         let revealing = self.revealing.contains(&id);
         let acting = self.selection.acting_on(id);
+        let anchor = if self.details_subject() == Some(id) {
+            self.details_menu.clone()
+        } else {
+            self.more_anchors.get(&id).cloned().unwrap_or_default()
+        };
         let prompt = if acting.len() > 1 {
             AttrValue::from(
                 self.l10n
@@ -1735,10 +1792,12 @@ impl Library {
             self.l10n.text("library-menu").into()
         };
         html! {
-            <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} anchor={self.more_anchors.get(&id).cloned().unwrap_or_default()} on_close={link.callback(|()| Msg::Menu(None))} {prompt}>
+            <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} {anchor} on_close={link.callback(|()| Msg::Menu(None))} {prompt}>
                 <RecordingProgress recording_id={id} />
                 <menu-group>
-                    <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
+                    if self.details_subject() != Some(id) {
+                        <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
+                    }
                     if !recording.signal.is_midi() {
                         <MenuItem test="library-add-to-playlist" onclick={link.callback(move |_| Msg::AddToPlaylist(id))}>{menu_icon("queue-list", false, false)}{self.l10n.text("library-add-to-playlist")}</MenuItem>
                     }
@@ -2408,7 +2467,8 @@ impl Component for Library {
             loading_history: HashSet::new(),
             dirty_history: HashSet::new(),
             completed_operations: HashMap::new(),
-            pane: false,
+            details: false,
+            details_menu: NodeRef::default(),
             expanded_history: HashSet::new(),
             selected_history: None,
             history_page: HashMap::new(),
@@ -2463,7 +2523,7 @@ impl Component for Library {
 
         if let Some((id, _)) = library.open_windows.history_of() {
             library.expanded_history.insert(id);
-            library.pane = true;
+            library.details = true;
             library.selection.only(id);
             library.selected_history = Some(id);
             library.ask_history(ctx, id);
@@ -2533,6 +2593,9 @@ impl Component for Library {
                 reconcile_imports(&mut self.pending_imports, &recordings);
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
+                if self.picked_one().is_none() {
+                    self.details = false;
+                }
                 self.recordings = recordings;
                 self.sync_explorer();
                 for recording in self.recordings.iter() {
@@ -2557,7 +2620,7 @@ impl Component for Library {
             Msg::ToggleRecording(id) => {
                 self.menu = None;
                 self.reveal_recording(id);
-                self.follow_in_pane(ctx);
+                self.follow_details(ctx);
                 true
             }
             Msg::AddToPlaylist(id) => {
@@ -2565,9 +2628,9 @@ impl Component for Library {
                 self.open_windows.add_recording_to_playlist(id);
                 true
             }
-            Msg::TogglePane => {
-                self.pane = !self.pane;
-                self.follow_in_pane(ctx);
+            Msg::Details(open) => {
+                self.details = open && !self.showing_removed && self.picked_one().is_some();
+                self.follow_details(ctx);
                 true
             }
             Msg::ShowHistory(id) => {
@@ -2666,7 +2729,7 @@ impl Component for Library {
                 let shown = self.shown();
                 self.selection.press(id, toggle, extend, &shown);
                 self.publish_explorer();
-                self.follow_in_pane(ctx);
+                self.follow_details(ctx);
                 true
             }
             Msg::PickAll => {
@@ -2771,6 +2834,9 @@ impl Component for Library {
             }
             Msg::ShowRemoved(showing) => {
                 self.showing_removed = showing;
+                if showing {
+                    self.details = false;
+                }
                 if !showing {
                     self.ask(ctx);
                 }
@@ -3475,7 +3541,6 @@ impl Component for Library {
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {}", recording_name(&self.l10n, recording), recording.name), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
-                <div class={classes!("library-body", self.narrow.then_some("stacked"))}>
                 <div class="library-list" onclick={link.batch_callback(|event: MouseEvent| {
                         let on_item = event
                             .target()
@@ -3524,8 +3589,7 @@ impl Component for Library {
                         }
                     </div>
                 </div>
-                {self.details_pane(ctx)}
-                </div>
+                {self.details_dialog(ctx)}
                 if !self.showing_removed && !self.selection.is_empty() {
                     <div class="selection-bar" data-test="library-selection" onkeydown={onlistkey}>
                         <row>

@@ -1804,6 +1804,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
             },
         )
         .await?;
+    driver.hide_library_details().await?;
     driver.open_window("toolbar-logs").await?;
     driver.wait_count("[data-window='logs']", 1).await?;
 
@@ -12398,6 +12399,7 @@ pub async fn the_library_lists_an_imported_recording(
 
     driver.snapshot("library-docked").await?;
 
+    driver.hide_library_details().await?;
     driver
         .find_one_by("[data-window='library'] [data-test='window-maximize']")
         .await?
@@ -12433,7 +12435,6 @@ pub async fn the_librarys_import_creates_no_take(
     driver.library_import(&wav.display().to_string()).await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
-    driver.show_library_details().await?;
 
     ensure!(
         !driver
@@ -12685,7 +12686,6 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     driver.library_import(&wav.display().to_string()).await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
-    driver.show_library_details().await?;
     driver.wait_count(LIBRARY_PROBLEM, 0).await?;
 
     let file = driver
@@ -12773,6 +12773,8 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         .await?;
     driver.wait_count(LIBRARY_PROBLEM, 1).await?;
 
+    // The check opened the details over the row; its mark opens them again.
+    driver.hide_library_details().await?;
     driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
     driver.wait_count("[data-window='library']", 1).await?;
     driver
@@ -12925,12 +12927,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
         .strip_prefix("Used on ")
         .context("the library row's usage line does not read as \"Used on <tracks>\"")?;
 
-    driver
-        .find_one_by(".library-card-heading")
-        .await?
-        .context_click()
-        .await?;
-    driver.wait_count("menu", 1).await?;
+    driver.open_library_menu(0).await?;
     driver.find_one_by(LIBRARY_REMOVE).await?.click().await?;
     driver.wait_count(LIBRARY_REMOVE_CONFIRM, 1).await?;
 

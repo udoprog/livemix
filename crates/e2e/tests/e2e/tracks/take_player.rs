@@ -2353,6 +2353,7 @@ pub async fn a_library_recording_plays_in_the_take_player(
         .attr("data-file")
         .await?;
     ensure!(!file.is_empty(), "the library row names no file");
+    driver.hide_library_details().await?;
 
     driver.library_rename(0, NAME).await?;
     driver
@@ -2577,7 +2578,6 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count("[data-test='library-row']", 2).await?;
-    driver.show_library_details().await?;
 
     let mut library = None;
 
@@ -3293,7 +3293,6 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     // which removes it first to reach the "no track uses it" fallback.
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
-    driver.show_library_details().await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
     driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver

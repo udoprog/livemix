@@ -10,10 +10,15 @@ use yew_e2e::{IntoBy, TestDriver};
 /// so a test calls them as it calls the driver's own.
 #[allow(async_fn_in_trait)]
 pub trait DriverExt {
-    /// **Stand the Library's details pane open**, on its first recording
+    /// **Stand the Library's details dialog open**, on its first recording
     /// unless it is open already: Details on the row's own menu selects it and
-    /// shows the pane, which holds its format, uses, check result and history.
+    /// opens the dialog, which holds its format, uses, check result and
+    /// history.
     async fn show_library_details(&self) -> Result<()>;
+
+    /// **Close the Library's details dialog** with its close press, if it is
+    /// open: it covers the desk, so nothing behind it can be pressed.
+    async fn hide_library_details(&self) -> Result<()>;
 
     /// **Wait for the Library's first recording's menu to hold `row`**, a
     /// selector for one of its rows in some state, reading the menu afresh
@@ -22,7 +27,9 @@ pub trait DriverExt {
 
     /// **Open the Library's `index`th recording's own menu**, right-clicking
     /// its row again until the menu stands: a right-click sent while a window
-    /// is still settling into a new size can land without opening it.
+    /// is still settling into a new size can land without opening it. While
+    /// the details dialog shows that recording, its menu press opens the menu
+    /// instead; a dialog showing another one is closed first.
     async fn open_library_menu(&self, index: usize) -> Result<()>;
 
     /// **Press `item` on the Library's `index`th recording's own menu**, the
@@ -35,7 +42,9 @@ pub trait DriverExt {
     /// this one menu now, in the band the window's chrome draws.
     ///
     /// The menu closes on the press, so the row is waited out here rather
-    /// than left for the next command to trip over.
+    /// than left for the next command to trip over. The details dialog is
+    /// put down first, since it covers the menu's press; so it is by the
+    /// other helpers that press the window's toolbar.
     async fn library_file_command(&self, row: &str) -> Result<()>;
 
     /// **Rename the library's `index`th recording** the way somebody would:
@@ -242,6 +251,20 @@ impl DriverExt for TestDriver {
             .await
     }
 
+    async fn hide_library_details(&self) -> Result<()> {
+        const DETAILS: &str = "[data-test='library-recording-details']";
+
+        if self.find_all(By::Css(DETAILS)).await?.is_empty() {
+            return Ok(());
+        }
+
+        self.find_one_by("[data-test='library-recording-details-close']")
+            .await?
+            .click()
+            .await?;
+        self.wait_count(DETAILS, 0).await
+    }
+
     async fn wait_library_menu_row(&self, row: &str) -> Result<()> {
         tracing::trace!(row, "Waiting on a library recording's menu row");
 
@@ -258,16 +281,41 @@ impl DriverExt for TestDriver {
     }
 
     async fn open_library_menu(&self, index: usize) -> Result<()> {
+        let recording = self
+            .find_nth("[data-test='library-row']", index)
+            .await?
+            .attr("data-recording-id")
+            .await?;
+        let shown = match self
+            .find_all(By::Css(".library-details[data-recording-id]"))
+            .await?
+            .first()
+        {
+            Some(details) => Some(details.attr("data-recording-id").await?),
+            None => None,
+        };
+        let from_details = shown.as_deref() == Some(recording.as_str());
+
+        if !from_details {
+            self.hide_library_details().await?;
+        }
+
         self.wait_until("the recording's menu to open", async || {
             self.close_menu().await?;
-            self.find_nth("[data-test='library-row']", index)
-                .await?
-                .context_click()
-                .await?;
-            Ok(self
-                .count("menu [data-test='library-menu-details']")
-                .await?
-                == 1)
+
+            if from_details {
+                self.find_one_by("[data-test='library-details-menu']")
+                    .await?
+                    .click()
+                    .await?;
+            } else {
+                self.find_nth("[data-test='library-row']", index)
+                    .await?
+                    .context_click()
+                    .await?;
+            }
+
+            Ok(self.count("menu [data-test='library-copy-path']").await? == 1)
         })
         .await
     }
@@ -283,6 +331,7 @@ impl DriverExt for TestDriver {
     }
 
     async fn library_file_command(&self, row: &str) -> Result<()> {
+        self.hide_library_details().await?;
         self.find_one_by("[data-test='library-file']")
             .await?
             .click()
@@ -296,10 +345,7 @@ impl DriverExt for TestDriver {
     async fn library_rename(&self, index: usize, name: &str) -> Result<()> {
         tracing::trace!(index, name, "Renaming a library recording");
 
-        self.find_nth("[data-test='library-row']", index)
-            .await?
-            .context_click()
-            .await?;
+        self.open_library_menu(index).await?;
         self.wait_count("[data-test='library-menu-rename']", 1)
             .await?;
         self.press_nth("[data-test='library-menu-rename']", 0)
@@ -324,6 +370,7 @@ impl DriverExt for TestDriver {
     }
 
     async fn open_library_file_menu(&self) -> Result<()> {
+        self.hide_library_details().await?;
         self.find_one_by("[data-test='library-file']")
             .await?
             .click()
@@ -339,6 +386,8 @@ impl DriverExt for TestDriver {
     }
 
     async fn open_library_activity(&self) -> Result<()> {
+        self.hide_library_details().await?;
+
         if self
             .find_all(By::Css("[data-test='library-activity-menu']"))
             .await?
@@ -666,16 +715,27 @@ impl DriverExt for TestDriver {
     async fn close_menu(&self) -> Result<()> {
         tracing::trace!("Closing whatever menus are up");
 
+        const MENUS: &str = "menu:not(.page-menu)";
+
         self.wait_until("every menu to come down", async || {
-            if self
-                .find_all(By::Css("menu:not(.page-menu)"))
-                .await?
-                .is_empty()
-            {
+            let up = self.find_all(By::Css(MENUS)).await?.len();
+
+            if up == 0 {
                 return Ok(true);
             }
 
             self.press_key(Key::Escape).await?;
+
+            // A menu leaves the page a moment after its Escape, and another
+            // Escape sent into that moment would put down what stands under
+            // it, such as the Library's details dialog.
+            let _ = self
+                .wait_until_within(
+                    time::Duration::from_millis(500),
+                    "a menu to answer Escape",
+                    async || Ok(self.find_all(By::Css(MENUS)).await?.len() < up),
+                )
+                .await;
             Ok(false)
         })
         .await

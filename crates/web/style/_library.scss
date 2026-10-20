@@ -102,38 +102,17 @@
 .library-recording-name { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: $font-size-detail; }
 .library-recording-playback[draggable=true] { cursor: grab; }
-.library-pane {
-    display: flex;
-    flex: 0 1 auto;
-    flex-direction: column;
+.library-details-panel {
+    width: min(40rem, 100%);
+}
+.library-details {
+    container: library-details / inline-size;
     gap: $padding-lg;
-    max-height: 45%;
     min-height: 0;
     overflow: auto;
-    padding: $padding-lg 0 $padding-xl;
-    border-top: 1px solid $border-color;
+    padding: $padding-lg $padding-xl $padding-xl;
     user-select: text;
 }
-.library-body {
-    display: flex;
-    flex: 1;
-    gap: $padding-xl;
-    min-height: 0;
-
-    &.stacked {
-        flex-direction: column;
-        gap: 0;
-    }
-}
-.library-pane.beside {
-    flex: 0 0 18rem;
-    max-height: none;
-    padding: $padding-sm 0 $padding-xl $padding-xl;
-    border-top: 0;
-    border-left: 1px solid $border-color;
-}
-.library-pane-name { font-size: $font-size-menu; font-weight: 600; overflow-wrap: anywhere; }
-.library-pane-empty { margin: 0; @include empty-note; }
 .library-card-meta, .library-card-usage { color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; overflow-wrap: anywhere; }
 .library-relink { display: grid; gap: $padding; }
 .library-relink-field { display: grid; gap: $padding-sm; min-width: 0; }
@@ -201,6 +180,8 @@
 .library-page.narrow {
     .explorer-nav { flex-wrap: wrap; }
     .explorer-search { flex-basis: 100%; width: 100%; }
+}
+@container library-details (max-width: 28rem) {
     .library-history-entry { grid-template-columns: 1fr auto; }
     .library-history-time, .library-history-detail { grid-column: 1 / -1; }
 }

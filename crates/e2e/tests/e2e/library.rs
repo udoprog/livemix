@@ -430,7 +430,6 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
 
     // A rebuild is there while the desk runs it, across a reload.
     let gate = session.storage().hold_reads(&path, length / 3);
-    driver.show_library_details().await?;
     let row = driver
         .find_one_by(".library-card-heading")
         .await?
@@ -485,7 +484,6 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .storage()
         .write(&path, b"RIFF\x04\0\0\0WAVE")
         .context("breaking the recording's file")?;
-    driver.show_library_details().await?;
     let row = driver
         .find_one_by(".library-card-heading")
         .await?
@@ -797,14 +795,12 @@ async fn synchronized_rebuild(
                     Ok(value > restored && value < 100.0)
                 })
                 .await?;
+            driver.hide_library_details().await?;
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
             driver.wait_count(".window-floating", 1).await?;
-            // Floating keeps the window's own content mounted, so the details
-            // pane opened above is still standing, and the running job --
-            // server-owned either way -- stays visible in its history.
-            driver
-                .wait_count("[data-test='library-recording-details']", 1)
-                .await?;
+            // The running job is the desk's, so the history opened again
+            // after floating still shows it.
+            driver.show_library_details().await?;
             driver
                 .wait_count("[data-test='library-history']", 1)
                 .await?;
@@ -862,8 +858,8 @@ async fn synchronized_rebuild(
 
     driver.wait_count(bar, 0).await?;
     // The other client floated the shared window layout, which this client
-    // also applies to its own copy of the same window; its details pane stays
-    // open through that, the same as the tab that floated it.
+    // also applies to its own copy of the same window; its details dialog
+    // stays open through that.
     driver
         .wait_count("[data-test='library-recording-details']", 1)
         .await?;
@@ -889,30 +885,29 @@ async fn synchronized_rebuild(
 /// structurally separate places Yew's keyed diff could never match across.
 /// The window layout a float or dock changes is shared by every client on
 /// the session, so the bug crossed clients too: one tab floating a window
-/// could remount another tab's own, independently-opened disclosure.
+/// could remount another tab's own, independently-made selection.
 pub async fn floating_a_window_keeps_what_it_had_open(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    const SELECTION: &str = "[data-test='library-selection']";
+
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     let wav = session.write_wav("keeps-open.wav", 44_100, 4_096)?;
     driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.show_library_details().await?;
-    driver
-        .wait_count("[data-test='library-recording-details']", 1)
-        .await?;
+    driver.hide_library_details().await?;
+    driver.wait_count(SELECTION, 1).await?;
 
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver.wait_count(".window-floating", 1).await?;
-    driver
-        .wait_count("[data-test='library-recording-details']", 1)
-        .await?;
+    driver.wait_count(SELECTION, 1).await?;
 
     // A second client docks the same window back. The window layout is
     // shared, so this client also goes from floating to docked -- but the
-    // disclosure it has open was never the second client's to touch.
+    // selection it holds was never the second client's to touch.
     driver
         .in_new_tab("library", async || {
             driver.wait_count(".window-floating", 1).await?;
@@ -923,17 +918,13 @@ pub async fn floating_a_window_keeps_what_it_had_open(
         .await?;
 
     driver.wait_count(".window-floating", 0).await?;
-    driver
-        .wait_count("[data-test='library-recording-details']", 1)
-        .await?;
+    driver.wait_count(SELECTION, 1).await?;
 
     driver
         .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
         .await?;
     driver.wait_count(".window-maximized", 1).await?;
-    driver
-        .wait_count("[data-test='library-recording-details']", 1)
-        .await?;
+    driver.wait_count(SELECTION, 1).await?;
 
     Ok(())
 }
@@ -964,15 +955,16 @@ pub async fn the_library_reads_like_its_siblings(
     Ok(())
 }
 
-/// **The details pane holds all of a recording's details**, docked and
-/// floating, with a check result and the file history showing: each stands
-/// inside the pane rather than spilling past its edge.
+/// **The details dialog holds all of a recording's details**, wider than
+/// the docked window it was opened from and at 320px, with a check result
+/// and the file history showing: each stands inside the dialog rather than
+/// spilling past its edge.
 #[tracing::instrument(skip_all)]
 pub async fn an_open_recording_holds_all_of_its_details(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const PANE: &str = "[data-test='library-recording-details']";
+    const PANE: &str = ".library-details-panel";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -993,10 +985,24 @@ pub async fn an_open_recording_holds_all_of_its_details(
         .wait_count("[data-test='library-history-entry']", 1)
         .await?;
 
-    for floating in [false, true] {
-        if floating {
-            driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 1).await?;
+    let window = driver.find_one_by(LIBRARY_WINDOW).await?.rect().await?;
+    let panel = driver.find_one_by(PANE).await?.rect().await?;
+    ensure!(
+        panel.width > window.width,
+        "the details dialog ({}px) is no wider than the docked library ({}px)",
+        panel.width,
+        window.width
+    );
+
+    for narrow in [false, true] {
+        if narrow {
+            let panel = driver.find_one_by(PANE).await?;
+            driver.set_style(&panel, "width", "320px").await?;
+            driver
+                .wait_until("the dialog reaches 320px", async || {
+                    Ok((panel.rect().await?.width - 320.0).abs() < 1.0)
+                })
+                .await?;
         }
 
         for part in [
@@ -1004,7 +1010,7 @@ pub async fn an_open_recording_holds_all_of_its_details(
             "[data-test='library-history']",
         ] {
             driver
-                .wait_until(format_args!("the pane to hold {part}"), async || {
+                .wait_until(format_args!("the dialog to hold {part}"), async || {
                     let pane = driver.find_one_by(PANE).await?.rect().await?;
                     let held = driver.find_one_by(part).await?.rect().await?;
                     Ok(held.x >= pane.x - 0.5
@@ -1014,6 +1020,86 @@ pub async fn an_open_recording_holds_all_of_its_details(
                 .await?;
         }
     }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// **A recording's details open in a dialog over the desk**, from the
+/// Details press in the window's toolbar once one recording is picked, and
+/// from Details on the recording's own menu. The dialog's header opens that
+/// same menu, since the dialog covers the row. It closes on its close press,
+/// on Escape and on a press outside it.
+#[tracing::instrument(skip_all)]
+pub async fn a_recordings_details_open_in_a_dialog_and_close_again(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const DETAILS: &str = "[data-test='library-recording-details']";
+    const TOOLBAR: &str = "[data-test='library-details']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+
+    for name in ["dialog-one.wav", "dialog-two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+
+    driver.wait_count(ROW, 2).await?;
+    let ids = driver.find_all_attrs(ROW, "data-recording-id").await?;
+    let name = |n: usize| {
+        format!(
+            "[data-recording-id='{}'] [data-test='library-recording-playback']",
+            ids[n]
+        )
+    };
+    let shows = |n: usize| format!("{DETAILS} .library-details[data-recording-id='{}']", ids[n]);
+
+    driver
+        .wait_count(&format!("{TOOLBAR}[aria-disabled='true']"), 1)
+        .await?;
+    driver.find_one_by(&name(1)).await?.extend_click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count(&format!("{TOOLBAR}:not([aria-disabled])"), 1)
+        .await?;
+    driver.press_nth(TOOLBAR, 0).await?;
+    driver.wait_count(&shows(1), 1).await?;
+    driver
+        .wait_count(&format!("{DETAILS} [data-test='library-history']"), 1)
+        .await?;
+
+    driver
+        .find_one_by("[data-test='library-details-menu']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("menu [data-test='library-menu-check']", 1)
+        .await?;
+    driver.close_menu().await?;
+    driver.wait_count(&shows(1), 1).await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(DETAILS, 0).await?;
+
+    driver.library_menu(0, "library-menu-details").await?;
+    driver.wait_count(&shows(0), 1).await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver
+        .press_nth("[data-test='library-recording-details-close']", 0)
+        .await?;
+    driver.wait_count(DETAILS, 0).await?;
+
+    driver.press_nth(TOOLBAR, 0).await?;
+    driver.wait_count(&shows(0), 1).await?;
+    let scrim = driver.find_one_by(DETAILS).await?;
+    let rect = scrim.rect().await?;
+    scrim
+        .click_by(-(rect.width as i64 / 2) + 4, -(rect.height as i64 / 2) + 4)
+        .await?;
+    driver.wait_count(DETAILS, 0).await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
@@ -1105,7 +1191,6 @@ pub async fn a_library_recording_shows_check_history(
     driver
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
-    driver.show_library_details().await?;
 
     let row = driver.find_nth(".library-card-heading", 0).await?;
     driver.delay_websocket_sends(1_500).await?;
@@ -1119,6 +1204,7 @@ pub async fn a_library_recording_shows_check_history(
     driver.wait_count("[data-test='library-menu-check'][aria-disabled='true'][aria-busy='true'] .library-spinner", 1).await?;
     driver.snapshot("library-check-pending").await?;
     driver.close_menu().await?;
+    driver.show_library_details().await?;
     driver
         .wait_count("[data-test='library-check-result']", 1)
         .await?;
@@ -1165,56 +1251,35 @@ pub async fn a_library_recording_shows_check_history(
         .text()
         .await?;
     assert_eq!(detail, "No problems found in this recording's audio file.");
-    driver.snapshot("library-history-docked").await?;
-    for wide in [false, true] {
-        if wide {
-            // Floating keeps the window's own content mounted, so the
-            // details pane opened for the docked pass is still standing; the
-            // same history entry is still visible at the wider size.
-            driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 1).await?;
-            driver
-                .wait_count("[data-test='library-recording-details']", 1)
-                .await?;
-            driver
-                .wait_count("[data-test='library-history-entry']", 1)
-                .await?;
-        }
-        for selector in [
-            ".library-history-time",
-            "[data-test='library-history-action']",
-            "[data-test='library-history-outcome']",
-            "[data-test='library-history-detail']",
-        ] {
-            let text = driver.find_one_by(selector).await?;
-            let bounds = text.rect().await?;
-            driver.watch_text_selection().await?;
-            text.drag_from_by(
-                -(bounds.width as i64 / 2) + 2,
-                -(bounds.height as i64 / 2) + 8,
-                70,
-                0,
-            )
-            .await?;
-            driver.drop_held().await?;
-            let (selected, drags) = driver.text_selection().await?;
-            ensure!(
-                !selected.trim().is_empty(),
-                "history text could not be selected: {selector}"
-            );
-            ensure!(drags == 0, "selecting history started a recording drag");
-            driver
-                .wait_count("[data-test='library-recording-details']", 1)
-                .await?;
-        }
+    driver.snapshot("library-history").await?;
+    for selector in [
+        ".library-history-time",
+        "[data-test='library-history-action']",
+        "[data-test='library-history-outcome']",
+        "[data-test='library-history-detail']",
+    ] {
+        let text = driver.find_one_by(selector).await?;
+        let bounds = text.rect().await?;
+        driver.watch_text_selection().await?;
+        text.drag_from_by(
+            -(bounds.width as i64 / 2) + 2,
+            -(bounds.height as i64 / 2) + 8,
+            70,
+            0,
+        )
+        .await?;
+        driver.drop_held().await?;
+        let (selected, drags) = driver.text_selection().await?;
+        ensure!(
+            !selected.trim().is_empty(),
+            "history text could not be selected: {selector}"
+        );
+        ensure!(drags == 0, "selecting history started a recording drag");
         driver
-            .snapshot(if wide {
-                "library-history-selection-floating"
-            } else {
-                "library-history-selection-docked"
-            })
+            .wait_count("[data-test='library-recording-details']", 1)
             .await?;
     }
+    driver.snapshot("library-history-selection").await?;
     Ok(())
 }
 
@@ -2226,6 +2291,10 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
         .wait_count("[data-test='library-recording-details']", 1)
         .await?;
     driver.snapshot("library-recording-expanded").await?;
+    driver.press_key(Key::Escape).await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 0)
+        .await?;
 
     let row = driver.find_nth(".library-card-heading", 0).await?;
     row.context_click().await?;
@@ -2282,17 +2351,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .await?
         .attr("data-file")
         .await?;
-    driver
-        .find_one_by(".library-card-heading")
-        .await?
-        .context_click()
-        .await?;
-    driver.wait_count("menu", 1).await?;
-    driver
-        .find_one_by("[data-test='library-menu-check']")
-        .await?
-        .click()
-        .await?;
+    driver.library_menu(0, "library-menu-check").await?;
 
     driver
         .wait_count("[data-test='library-check-result']", 1)
@@ -2649,7 +2708,7 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
          on: {range_while_pending}"
     );
     driver
-        .snapshot("library-history-pending-while-paged-docked")
+        .snapshot("library-history-pending-while-paged")
         .await?;
 
     gate.allow_through(u64::MAX);
@@ -2670,10 +2729,15 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
          on, not reset the reader to page one: {range_after}"
     );
 
-    for wide in [false, true] {
-        if wide {
-            driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 1).await?;
+    for narrow in [false, true] {
+        if narrow {
+            let panel = driver.find_one_by(".library-details-panel").await?;
+            driver.set_style(&panel, "width", "320px").await?;
+            driver
+                .wait_until("the dialog reaches 320px", async || {
+                    Ok((panel.rect().await?.width - 320.0).abs() < 1.0)
+                })
+                .await?;
             driver
                 .wait_count("[data-test='library-history-entry']", 2)
                 .await?;
@@ -2719,10 +2783,10 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
         driver.set_style(&detail, "max-height", "").await?;
 
         driver
-            .snapshot(if wide {
-                "library-history-pagination-floating"
+            .snapshot(if narrow {
+                "library-history-pagination-narrow"
             } else {
-                "library-history-pagination-docked"
+                "library-history-pagination-wide"
             })
             .await?;
     }
@@ -2876,7 +2940,6 @@ pub async fn waveform_activity_geometry_stays_stable_through_progress(
     driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count(ROW, 1).await?;
     driver.library_rename(0, "A very long waveform recording name that must stay on one truncated line throughout rebuilding").await?;
-    driver.show_library_details().await?;
     let file = driver.find_one_by(ROW).await?.attr("data-file").await?;
     let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
     let length = session.storage().read(&path)?.len() as u64;

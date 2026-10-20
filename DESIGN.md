@@ -17,8 +17,12 @@ The more often something is used, the more visible it is.
 - **Settings:** everything else, including verbose or rarely changed choices.
 
 An item's context menu is reached by right-click and the menu key; do not add a
-per-row menu button for it. Rarely needed detail goes in a tooltip or a pane
-beside the list, shown by a toolbar toggle, rather than in rows that expand.
+per-row menu button for it. Rarely needed detail goes in a tooltip, or in a
+`Dialog` opened by a toolbar press and by the item's menu (the Library's
+details), rather than in rows that expand or a pane beside the list: a docked
+window is too narrow to read it. A dialog that covers the item's row opens the
+item's menu from a press in its header, and Escape puts down a menu standing
+over a dialog before the dialog itself.
 
 ## Layout
 
