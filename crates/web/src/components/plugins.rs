@@ -750,6 +750,7 @@ impl Plugins {
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
                 <div class={form::measured()}>
+                    {self.enabled_row(ctx, plugin)}
                     {self.name_row(ctx, plugin)}
                     {heading}
                     {plot}
@@ -757,6 +758,39 @@ impl Plugins {
                     {self.routing_panel(ctx, plugin)}
                 </div>
             </column>
+        }
+    }
+
+    /// **Whether this effect is working or bypassed**, the one switch every
+    /// effect has. The row carries the effect's own address, so a right-click
+    /// on it puts the switch on a surface or learns it from MIDI.
+    fn enabled_row(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let host = ctx.props().host;
+        let id = plugin.id;
+        let global = self.global.clone();
+
+        let address = ControlAddress::Plugin {
+            host,
+            plugin: id,
+            control: api::PluginControl::Enabled,
+        };
+
+        let onchange = Callback::from(move |on: bool| global.set_plugin_enabled(host, id, on));
+
+        html! {
+            <div
+                class="form-field"
+                data-test="plugin-enabled-row"
+                data-control={address.to_string()}
+            >
+                <label class="form-label">{self.l10n.text("control-effect-enabled")}</label>
+                <Switch
+                    on={plugin.enabled}
+                    test="plugin-enabled"
+                    title={self.l10n.text("control-effect-enabled-hint")}
+                    {onchange}
+                />
+            </div>
         }
     }
 

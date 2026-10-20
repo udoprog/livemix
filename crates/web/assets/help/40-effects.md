@@ -24,6 +24,10 @@ stripes keep this distinction from relying on colour alone.
 Bypassed effects keep their settings and position. Remove an effect to delete
 it from the chain.
 
+The **Enabled** switch at the top of an effect's window bypasses it too.
+Right-click it to put it on a [control surface](control-surfaces) or to control
+it from MIDI.
+
 ## Edit parameters
 
 The effect window shows its parameters and, where available, a response plot.

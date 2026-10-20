@@ -1761,3 +1761,66 @@ pub async fn the_bins_glyph_reads_against_the_bin_under_the_pointer(
 
     Ok(())
 }
+
+/// **Every effect's switch can be put on a surface and worked from there.**
+/// The switch stands at the top of the effect's window, carrying the effect's
+/// own address, so a right-click on it puts it on a surface; pressing it
+/// there bypasses the effect, and pressing it again brings it back.
+#[tracing::instrument(skip_all)]
+pub async fn an_effects_switch_is_worked_from_a_surface(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ENABLED_ROW: &str = "[data-test='plugin-editor'] [data-test='plugin-enabled-row']";
+    const ENABLED: &str = "[data-test='plugin-editor'] [data-test='plugin-enabled']";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver
+        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
+        .await?;
+    driver
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='plugin-pick'][data-kind='builtin:reverb']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='plugin-slot'][data-kind='builtin:reverb']", 0)
+        .await?;
+
+    driver.wait_count(ENABLED_ROW, 1).await?;
+    let row = driver.find_one_by(ENABLED_ROW).await?;
+    let address = row.attr("data-control").await?;
+
+    ensure!(
+        address.starts_with("fxs:") && address.ends_with("/enabled"),
+        "the effect's switch is addressed as {address:?}"
+    );
+    ensure!(
+        driver.find_one_by(ENABLED).await?.pressed().await?,
+        "a new effect starts working"
+    );
+
+    driver.find_one_by(ENABLED).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+    driver
+        .wait_count(&format!("{CELL} {CONTROL}[data-control='{address}']"), 1)
+        .await?;
+
+    for on in [false, true] {
+        raise(driver, SURFACE_TAB).await?;
+        driver.find_one_by(CONTROL_TOGGLE).await?.click().await?;
+
+        driver
+            .wait_until("the effect to follow the surface", async || {
+                Ok(driver.find_one_by(ENABLED).await?.pressed().await? == on)
+            })
+            .await?;
+    }
+
+    Ok(())
+}
