@@ -115,6 +115,11 @@ rows merge into one tinted block, and actions on them stand in the
 (`$row-hover-color`), selected tint and merged selection; a row's own presses
 are `.quiet.row-press`. Delete, rename and move are on the row's
 context menu, not on per-row buttons.
+A browsing list's order is chosen on a Sort press opening `SortMenu`:
+newest or oldest first, or by name either way, with folders still above what
+they hold. "Newest" goes by when the thing was made (audio recorded into a
+recording, a project saved), never by when its file changed on the disk. Each
+list remembers its own order in this browser.
 
 **Expression lists** hold things written as text, such as connection
 rules. Each is one line: the expression field fills it, then a count press

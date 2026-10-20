@@ -331,6 +331,9 @@ pub(crate) use self::filter_bar::{FilterBar, chip};
 mod shortcuts;
 pub(crate) use self::shortcuts::Shortcuts;
 
+mod sort_order;
+pub(crate) use self::sort_order::{SortMenu, SortOrder};
+
 mod note;
 pub(crate) use self::note::Note;
 

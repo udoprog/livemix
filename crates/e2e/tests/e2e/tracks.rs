@@ -3575,6 +3575,51 @@ async fn arm_project_remove(driver: &TestDriver, row: &str, index: usize) -> Res
     Ok(())
 }
 
+/// **The Open project dialog lists projects in the order chosen on its Sort
+/// press**: newest save first until another order is chosen, then by name
+/// either way or oldest first, and the order chosen holds when the dialog is
+/// opened again.
+#[tracing::instrument(skip_all)]
+pub async fn the_open_project_dialog_sorts_by_name_or_when_saved(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    for name in ["Beta", "alpha", "Gamma"] {
+        save_project_as(driver, name).await?;
+        wait_project_bar(driver, name).await?;
+    }
+
+    open_projects(driver).await?;
+    driver
+        .wait_texts(PROJECT_NAME, ["Gamma", "alpha", "Beta"])
+        .await?;
+
+    for (row, expected) in [
+        ("sort-name", ["alpha", "Beta", "Gamma"]),
+        ("sort-name-descending", ["Gamma", "Beta", "alpha"]),
+        ("sort-newest", ["Gamma", "alpha", "Beta"]),
+        ("sort-oldest", ["Beta", "alpha", "Gamma"]),
+    ] {
+        driver.press_nth("[data-test='projects-sort']", 0).await?;
+        let row = format!("menu [data-test='{row}']");
+        driver.wait_count(&row, 1).await?;
+        driver.find_one_by(&row).await?.click().await?;
+        driver.wait_count("[data-test='sort-menu']", 0).await?;
+        driver.wait_count(PROJECTS, 1).await?;
+        driver.wait_texts(PROJECT_NAME, expected).await?;
+    }
+
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver
+        .wait_texts(PROJECT_NAME, ["Beta", "alpha", "Gamma"])
+        .await?;
+    Ok(())
+}
+
 /// Put the projects window away again, so the editor under it can be reached.
 async fn close_projects(driver: &TestDriver) -> Result<()> {
     driver.find_one_by(PROJECTS_CLOSE).await?.click().await?;

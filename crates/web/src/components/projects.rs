@@ -25,7 +25,7 @@ use crate::components::folders::{
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
-use crate::components::{Confirm, when};
+use crate::components::{Confirm, SortMenu, SortOrder, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::file_io;
@@ -54,6 +54,8 @@ pub(crate) enum Msg {
     SetL10n(Phrases),
     Refresh,
     Projects(Option<api::ProjectsResponse>),
+    SortMenu(bool),
+    Sort(SortOrder),
     TracksChanged,
     /// A project's menu, at the pointer or, from the keyboard, at the row's
     /// menu button.
@@ -115,6 +117,9 @@ pub(crate) struct Projects {
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     panel: NodeRef,
     projects: Rc<Vec<api::LibraryProject>>,
+    order: SortOrder,
+    sort_menu: bool,
+    sort_anchor: NodeRef,
     loading: bool,
     failed: bool,
     editing: Option<ProjectId>,
@@ -271,6 +276,24 @@ impl Projects {
             && self.folder_menu.is_none()
             && self.editing.is_none()
             && !self.creating_folder
+            && !self.sort_menu
+    }
+
+    /// Put the list in the order the reader chose.
+    fn reorder(&mut self) {
+        let unnamed = self.l10n.text("project-unnamed").to_string();
+
+        self.order.sort(
+            Rc::make_mut(&mut self.projects).as_mut_slice(),
+            |project| {
+                if project.name.is_empty() {
+                    unnamed.clone()
+                } else {
+                    project.name.clone()
+                }
+            },
+            |project| project.saved,
+        );
     }
 
     /// Why an open did not happen, in plain words. A reply this build cannot
@@ -933,6 +956,9 @@ impl Component for Projects {
             _errors_handle,
             panel: NodeRef::default(),
             projects: Rc::new(Vec::new()),
+            order: SortOrder::load("projects"),
+            sort_menu: false,
+            sort_anchor: NodeRef::default(),
             loading: false,
             failed: false,
             editing: None,
@@ -1006,6 +1032,7 @@ impl Component for Projects {
                         self.selection
                             .retain(|id| response.projects.iter().any(|p| p.project_id == id));
                         self.projects = Rc::new(response.projects);
+                        self.reorder();
                         self.sync_explorer();
                         self.pick_imported();
                         self.failed = false;
@@ -1330,6 +1357,17 @@ impl Component for Projects {
                 self.imported_project(response);
                 true
             }
+            Msg::SortMenu(open) => {
+                self.sort_menu = open;
+                true
+            }
+            Msg::Sort(order) => {
+                self.sort_menu = false;
+                self.order = order;
+                order.store("projects");
+                self.reorder();
+                true
+            }
             Msg::Escape => {
                 if self.escape_is_ours() {
                     ctx.props().on_close.emit(());
@@ -1437,12 +1475,24 @@ impl Component for Projects {
                     <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
                         <icon name="folder-plus" />
                     </button>
+                    <button ref={self.sort_anchor.clone()} type="button" class="btn" data-test="projects-sort" title={self.l10n.text("projects-sort-hint")} aria-label={self.l10n.text("sort-menu")} aria-haspopup="menu" aria-expanded={self.sort_menu.to_string()} onclick={link.callback(|_: MouseEvent| Msg::SortMenu(true))}>
+                        <icon name="bars-arrow-down" />
+                    </button>
                     </>
                 }}
                 on_close={ctx.props().on_close.clone()}
             >
                     <input ref={self.import_input.clone()} type="file" class="offscreen" accept=".json,application/json" data-test="projects-import-file" onchange={link.callback(|_: Event| Msg::ImportPicked)} />
                     {self.import_problem_card(ctx)}
+                    if self.sort_menu {
+                        <SortMenu
+                            anchor={self.sort_anchor.clone()}
+                            order={self.order}
+                            when_hint={self.l10n.text("projects-sort-when")}
+                            onchoose={link.callback(Msg::Sort)}
+                            on_close={link.callback(|()| Msg::SortMenu(false))}
+                        />
+                    }
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.failed {
