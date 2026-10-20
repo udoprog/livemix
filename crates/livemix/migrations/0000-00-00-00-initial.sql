@@ -441,7 +441,8 @@ CREATE TABLE recordings (
 -- what the file holds, kept here so a take can be drawn, placed and refused
 -- without opening it — and are *editable*, which matters only for files livemix
 -- did not write. `frames` is what bounds a resize; `started` is when it was
--- made.
+-- made; `notes-edited` is when a MIDI recording's notes were last edited, and
+-- absent where they never have been.
 CREATE TABLE recording_config (
     recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
     key TEXT NOT NULL,

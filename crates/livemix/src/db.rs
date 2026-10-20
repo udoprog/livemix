@@ -2835,6 +2835,7 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Name => Value::from(r.name.clone()),
         ConfigField::Folder => Value::from(r.folder.clone()),
         ConfigField::Removed => Value::from(r.removed),
+        ConfigField::NotesEdited if r.notes_edited != 0 => Value::i64(r.notes_edited as i64),
         _ => return None,
     })
 }
@@ -3472,6 +3473,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 name: String::new(),
                 folder: String::new(),
                 removed: false,
+                notes_edited: 0,
                 history: Vec::new(),
             },
         );
@@ -7139,6 +7141,63 @@ mod tests {
 
         assert_eq!(recording.name, "Guitar take");
         assert_eq!(recording.folder, "Session one");
+
+        Ok(())
+    }
+
+    /// **When a recording's notes were last edited survives a restart**, and
+    /// a recording whose notes were never edited stores no row for it.
+    #[tokio::test]
+    async fn a_recordings_notes_edited_time_persists() -> Result<()> {
+        let path = memory_db();
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let mut taken = Vec::new();
+        for file in ["edited.lmid", "untouched.lmid"] {
+            let (recording_id, snippet_id) = state
+                .begin_recording(track_id, 0, 48_000, api::Signal::Midi, 0, 0)
+                .unwrap();
+            state.name_recording(recording_id, file.to_string());
+            state.extend_take(recording_id, snippet_id, 4_800, false);
+            taken.push(recording_id);
+        }
+        let [edited, untouched] = taken[..] else {
+            unreachable!()
+        };
+
+        state
+            .recordings()
+            .lock()
+            .get_mut(&edited)
+            .unwrap()
+            .notes_edited = 42_000_000;
+        state.name_recording(edited, "edited.lmid".to_string());
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert_eq!(reloaded.recordings[&edited].notes_edited, 42_000_000);
+        assert_eq!(reloaded.recordings[&untouched].notes_edited, 0);
+        assert!(reloaded.recordings[&edited].to_shared().modified() >= 42_000_000);
+
+        let c = OpenOptions::new()
+            .read_write()
+            .no_mutex()
+            .uri()
+            .open(&path)?;
+        let mut q =
+            c.prepare("SELECT COUNT(*) FROM recording_config WHERE key = 'notes-edited'")?;
+        assert_eq!(q.next::<i64>()?, Some(1));
 
         Ok(())
     }

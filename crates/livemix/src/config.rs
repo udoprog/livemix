@@ -1153,6 +1153,7 @@ pub(crate) struct Recording {
     pub(crate) name: String,
     pub(crate) folder: String,
     pub(crate) removed: bool,
+    pub(crate) notes_edited: u64,
     pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
@@ -1214,6 +1215,11 @@ impl Recording {
                     self.removed = removed;
                 }
             }
+            ConfigField::NotesEdited => {
+                if let Some(at) = value.as_i64() {
+                    self.notes_edited = at.max(0) as u64;
+                }
+            }
             _ => {}
         }
     }
@@ -1233,6 +1239,7 @@ impl Recording {
             name: self.name.clone(),
             folder: self.folder.clone(),
             removed: self.removed,
+            notes_edited: self.notes_edited,
             history: self.history.clone(),
         }
     }

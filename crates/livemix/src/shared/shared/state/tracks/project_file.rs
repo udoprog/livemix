@@ -364,6 +364,7 @@ mod tests {
                 name: "Vocal take".to_owned(),
                 folder: String::new(),
                 removed: false,
+                notes_edited: 0,
                 history: Vec::new(),
             },
         );

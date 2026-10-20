@@ -953,6 +953,8 @@ pub struct Recording {
     /// row -- `file` included -- is kept exactly as it was, so the take
     /// still resolves an id, just not a file that is still there to read.
     pub(crate) removed: bool,
+    /// When its notes were last edited, or 0 where they never have been.
+    pub(crate) notes_edited: u64,
     pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
@@ -974,9 +976,9 @@ impl Recording {
 
     /// **When what this recording holds last changed**: the end of its take
     /// (an import counts as recorded over its own length from when it came
-    /// in), or a later repair or relink that went through. Renames, moves,
-    /// checks and waveform rebuilds leave the audio as it was and do not
-    /// count.
+    /// in), a later repair or relink that went through, or the last edit to
+    /// its notes. Renames, moves, checks and waveform rebuilds leave what it
+    /// holds as it was and do not count.
     pub(crate) fn modified(&self) -> u64 {
         let length = (self.rate != 0)
             .then(|| self.frames.saturating_mul(1000) / u64::from(self.rate))
@@ -995,7 +997,7 @@ impl Recording {
                 ) && entry.outcome == api::RecordingHistoryOutcome::Succeeded
             })
             .map(|entry| entry.at)
-            .fold(recorded, u64::max)
+            .fold(recorded.max(self.notes_edited), u64::max)
     }
 
     /// Apply one of the library's own configuration values. Everything else a
@@ -1922,6 +1924,7 @@ impl<'a> SharedState<'a> {
                 name,
                 folder: String::new(),
                 removed: false,
+                notes_edited: 0,
                 history: Vec::new(),
             },
         );
@@ -2001,6 +2004,7 @@ impl<'a> SharedState<'a> {
                 name,
                 folder: String::new(),
                 removed: false,
+                notes_edited: 0,
                 history: Vec::new(),
             },
         );
@@ -2222,6 +2226,7 @@ impl<'a> SharedState<'a> {
                 name,
                 folder: String::new(),
                 removed: false,
+                notes_edited: 0,
                 history: Vec::new(),
             },
         );
@@ -4159,6 +4164,7 @@ impl<'a> SharedState<'a> {
 
         if let Some(recording) = self.inner.recordings.lock().get_mut(&recording_id) {
             recording.revision = recording.revision.saturating_add(1);
+            recording.notes_edited = crate::tracks::file::now_millis();
         }
 
         self.restate_lanes();
@@ -6291,6 +6297,38 @@ mod tests {
         );
         assert!(state.undo().await);
         assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [original]);
+    }
+
+    /// **Editing a MIDI recording's notes counts as modifying it**, and an
+    /// edit that is refused does not.
+    #[tokio::test]
+    async fn editing_notes_moves_a_recordings_modified_time() {
+        let storage = Arc::new(Failing::default());
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let state = shared.shared();
+        let (snippet, _) = take_on_storage(&state, &[], storage.clone());
+        let recording = state
+            .tracks()
+            .lock()
+            .values()
+            .find_map(|track| track.snippets.get(&snippet))
+            .unwrap()
+            .recording_id();
+        let modified = || state.recording(recording).unwrap().modified();
+
+        assert_eq!(state.recording(recording).unwrap().notes_edited, 0);
+        let before = crate::tracks::file::now_millis();
+        let added = note(0, 120, 60, 100);
+        assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+        let edited = state.recording(recording).unwrap().notes_edited;
+        assert!(edited >= before, "the edit was not stamped");
+        assert_eq!(modified(), edited);
+
+        let absent = note(240, 120, 62, 100);
+        assert!(!state.edit_notes(snippet, 0, &[absent], &[]).await);
+        assert_eq!(state.recording(recording).unwrap().notes_edited, edited);
+        assert_eq!(modified(), edited);
     }
 
     #[tokio::test]

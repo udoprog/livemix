@@ -106,6 +106,7 @@ fields! {
     Started = "started",
     Folder = "folder",
     Removed = "removed",
+    NotesEdited = "notes-edited",
     GraphLink = "graph-link",
     Attack = "attack",
     Release = "release",
@@ -473,7 +474,7 @@ impl ConfigField {
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
-    pub const RECORDING_ROW: [ConfigField; 10] = [
+    pub const RECORDING_ROW: [ConfigField; 11] = [
         ConfigField::File,
         ConfigField::Rate,
         ConfigField::Signal,
@@ -484,6 +485,7 @@ impl ConfigField {
         ConfigField::Name,
         ConfigField::Folder,
         ConfigField::Removed,
+        ConfigField::NotesEdited,
     ];
 
     /// This field on its own, as a key.
