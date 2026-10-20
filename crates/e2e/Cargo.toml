@@ -15,6 +15,7 @@ doctest = false
 yew-e2e = "0.2.0"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
+logging = { path = "../logging" }
 thirtyfour = "0.37.4"
 tokio = { version = "1", features = ["full", "net"] }
 # Deliberately *without* `bundle`. That feature embeds `crates/web/dist` through

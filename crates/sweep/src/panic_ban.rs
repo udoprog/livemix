@@ -142,8 +142,18 @@ fn panics(tokens: TokenStream, excluded: &Exclusions, hits: &mut Vec<Span>) {
 /// Scan all Rust sources, excluding only items and modules that require tests.
 /// Allowlist entries are exact source lines with a written justification.
 pub fn check_panics(root: &Path, allowed: &[(&str, &str, &str)]) -> Result<()> {
+    check_panics_at_least(root, 51, allowed)
+}
+
+/// [`check_panics`] for a crate of `at_least` source files, which is the guard
+/// against scanning the wrong directory and passing on nothing.
+pub fn check_panics_at_least(
+    root: &Path,
+    at_least: usize,
+    allowed: &[(&str, &str, &str)],
+) -> Result<()> {
     let files = sources::files(root, "rs", true)?;
-    if files.len() <= 50 {
+    if files.len() < at_least {
         bail!("panic scan found only {} source files", files.len());
     }
     check_source_files(root, &files, allowed)

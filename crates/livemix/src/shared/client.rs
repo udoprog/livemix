@@ -501,7 +501,7 @@ impl SharedClient {
         SharedState::new(&self.inner.shared, ChannelId::NONE)
     }
 
-    pub(crate) fn logging(&self) -> Arc<dyn crate::logging::Log> {
+    pub(crate) fn logging(&self) -> Arc<dyn logging::Log> {
         self.inner.shared.logging_source()
     }
 

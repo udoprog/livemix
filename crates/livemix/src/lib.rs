@@ -104,5 +104,8 @@ pub mod tray_icons;
 /// The directories livemix keeps its data, logs and configuration in.
 pub mod dirs;
 
-/// Where livemix's log goes, and where to look for the last few runs of it.
-pub mod logging;
+/// Where livemix writes its logs, or `None` where this user has no data
+/// directory to write them in. See the `logging` crate for the rest.
+pub fn log_directory() -> Option<std::path::PathBuf> {
+    Some(dirs::project()?.data_local.join("logs"))
+}

@@ -295,7 +295,7 @@ pub struct Application<F = Pending<Exit>> {
     peaks_dir: Option<PathBuf>,
     peaks_override: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
-    logging: Arc<dyn crate::logging::Log>,
+    logging: Arc<dyn logging::Log>,
     deferrable_channels: DeferrableChannels,
     library_fixture: LibraryFixture,
     protocol_version: Option<u32>,
@@ -339,7 +339,7 @@ impl Application {
             peaks_dir: None,
             peaks_override: None,
             storage: Arc::new(storage),
-            logging: crate::logging::tracing(),
+            logging: logging::tracing(crate::log_directory()),
             deferrable_channels: DeferrableChannels::default(),
             library_fixture: LibraryFixture::default(),
             protocol_version: Some(api::PROTOCOL_VERSION),
@@ -350,7 +350,7 @@ impl Application {
     }
 
     /// Supply the log source this application exposes to its clients.
-    pub fn with_logging(mut self, logging: Arc<dyn crate::logging::Log>) -> Self {
+    pub fn with_logging(mut self, logging: Arc<dyn logging::Log>) -> Self {
         self.logging = logging;
         self
     }

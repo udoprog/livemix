@@ -132,7 +132,7 @@ impl Shared {
             config,
             storage,
             peaks_directory,
-            Arc::new(crate::logging::Memory::new()),
+            Arc::new(logging::Memory::new()),
         )
     }
 
@@ -141,7 +141,7 @@ impl Shared {
         config: &Config,
         storage: Arc<dyn crate::Storage>,
         peaks_directory: std::path::PathBuf,
-        logging: Arc<dyn crate::logging::Log>,
+        logging: Arc<dyn logging::Log>,
     ) -> Result<Self> {
         logging.set_level(
             config
@@ -1838,7 +1838,7 @@ pub(super) struct Inner {
     library_work: crate::tracks::library_files::Work,
     /// The look through the takes folder for recordings nothing names.
     storage: Mutex<Arc<dyn crate::Storage>>,
-    logging: Arc<dyn crate::logging::Log>,
+    logging: Arc<dyn logging::Log>,
     /// Where retirement records are written, once wired up. `None` for every
     /// `Shared` a test builds directly; production sets it right after
     /// opening the database. See [`Shared::set_db`] and
@@ -1852,7 +1852,7 @@ thread_local! {
 }
 
 impl Inner {
-    pub(super) fn logging_source(&self) -> Arc<dyn crate::logging::Log> {
+    pub(super) fn logging_source(&self) -> Arc<dyn logging::Log> {
         self.logging.clone()
     }
 
@@ -2451,7 +2451,7 @@ mod tests {
 
     #[test]
     fn server_log_level_binds_only_its_injected_source() {
-        use crate::logging::Memory as LogMemory;
+        use logging::Memory as LogMemory;
 
         let mut config = crate::config::Config::new();
         config.config.insert(

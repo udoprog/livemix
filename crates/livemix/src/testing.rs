@@ -61,7 +61,7 @@ pub fn seeded(
 
     (
         Application::new(listener, db, storage.clone())
-            .with_logging(Arc::new(crate::logging::Memory::new()))
+            .with_logging(Arc::new(logging::Memory::new()))
             .with_tracks_dir(TRACKS)
             .with_peaks_dir(PEAKS)
             .with_pinned_ports()

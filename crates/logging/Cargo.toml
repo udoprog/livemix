@@ -1,0 +1,20 @@
+[package]
+name = "logging"
+edition = "2024"
+publish = false
+
+[features]
+# `tap()`, which lets a unit test read back exactly the lines it caused while
+# other tests in the same binary log beside it. Test builds only.
+tap = []
+
+[dependencies]
+api = { path = "../api", default-features = false }
+anyhow = "1.0.98"
+parking_lot = "0.12.4"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
+
+[dev-dependencies]
+sweep = { path = "../sweep" }
+tempfile = "3.20.0"

@@ -91,7 +91,7 @@ impl Fixture for Session {
         _ = tracing_subscriber::fmt()
             .with_max_level(LevelFilter::TRACE)
             .finish()
-            .with(livemix::logging::filter())
+            .with(logging::filter())
             .try_init();
     }
 
@@ -123,16 +123,11 @@ pub struct Session {
     /// corrupt a take that was imported cleanly and prove what plays or
     /// rebuilds against a file that fails to read.
     storage: std::sync::Arc<livemix::storage::Memory>,
-    logs: std::sync::Arc<livemix::logging::Memory>,
+    logs: std::sync::Arc<logging::Memory>,
     internal_audio: bool,
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
     peer: Option<Box<Session>>,
-    stopped_peer: Option<(
-        u16,
-        livemix::Db,
-        bool,
-        std::sync::Arc<livemix::logging::Memory>,
-    )>,
+    stopped_peer: Option<(u16, livemix::Db, bool, std::sync::Arc<logging::Memory>)>,
     /// Lets a scenario hold back the *next* connection's own ports and buses
     /// -- see [`Self::defer_next_channels`].
     channels: livemix::DeferrableChannels,
@@ -177,7 +172,7 @@ impl Session {
 
         let protocol_version = Some(api::PROTOCOL_VERSION);
         let protocol_probe = false;
-        let logs = std::sync::Arc::new(livemix::logging::Memory::new());
+        let logs = std::sync::Arc::new(logging::Memory::new());
         let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
             listener,
             db.clone(),
@@ -215,7 +210,7 @@ impl Session {
         setup: crate::Setup,
         protocol_version: Option<u32>,
         protocol_probe: bool,
-        logs: std::sync::Arc<livemix::logging::Memory>,
+        logs: std::sync::Arc<logging::Memory>,
     ) -> (
         oneshot::Sender<()>,
         JoinHandle<Result<livemix::Exit>>,
@@ -839,7 +834,7 @@ impl Session {
 
     /// The desk's own log source, retained across a server restart. Fixtures
     /// write known entries directly, independently of diagnostic tracing.
-    pub fn logs(&self) -> &livemix::logging::Memory {
+    pub fn logs(&self) -> &logging::Memory {
         &self.logs
     }
 

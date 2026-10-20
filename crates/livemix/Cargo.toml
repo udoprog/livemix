@@ -37,6 +37,7 @@ browser = { path = "../browser" }
 realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
 buildinfo = { path = "../buildinfo" }
+logging = { path = "../logging" }
 sqll = { version = "0.14.7", features = ["bundled", "pool"] }
 
 anyhow = "1.0.98"
@@ -71,6 +72,7 @@ directories-next = "2.0.0"
 
 [dev-dependencies]
 sweep = { path = "../sweep" }
+logging = { path = "../logging", features = ["tap"] }
 divan = "0.1.21"
 # Reading back what `tracks::export::zip_stream` wrote, the same crate
 # `crates/e2e` already reads a downloaded export with -- so a unit test can

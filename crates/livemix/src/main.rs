@@ -117,7 +117,7 @@ fn main() -> Result<()> {
 
     let logs = match args.is_query() {
         true => None,
-        false => livemix::logging::init(),
+        false => logging::init(livemix::log_directory().as_deref(), "livemix"),
     };
 
     report_panics();
@@ -285,7 +285,7 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         }
     };
 
-    livemix::logging::set_level(level);
+    logging::set_level(level);
 
     if satellite {
         tracing::info!("Running as a satellite");

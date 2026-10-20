@@ -6604,7 +6604,7 @@ mod tests {
 
     #[tokio::test]
     async fn partial_and_failed_history_results_reach_the_log_reader() {
-        let tap = crate::logging::tap();
+        let tap = logging::tap();
 
         let pending_step = |state: &SharedState<'_>| {
             let history = state.inner.undo.lock();

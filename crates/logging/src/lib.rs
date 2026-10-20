@@ -1,4 +1,19 @@
-//! Where livemix's log goes, and how to find it afterwards.
+//! **One application's log, readable by its own clients.**
+//!
+//! A process writes its log through `tracing`, as usual. This crate adds what
+//! an application with a browser front end needs on top of that:
+//!
+//! - a file per run with the last few runs kept beside it ([`init`]),
+//! - a level that can be changed while it runs ([`filter`], [`set_level`]),
+//! - a ring of the latest lines a page can tail ([`since`]), which an error
+//!   the page could not handle itself joins ([`client_error`]),
+//! - and the [`Log`] trait over all of that, so one application reads its log
+//!   without knowing where it comes from.
+//!
+//! The process-wide functions serve the one subscriber a process installs.
+//! Several applications sharing a process, as a test suite runs them, each
+//! take a [`Memory`] instead, which keeps their lines, levels and sequence
+//! numbers apart.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -7,7 +22,7 @@ use std::fmt::{self, Write};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -20,8 +35,13 @@ use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt};
 use tracing_subscriber::reload;
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// The file the run in progress writes to.
-const CURRENT: &str = "livemix.log";
+mod memory;
+#[cfg(feature = "tap")]
+mod tap;
+
+pub use self::memory::Memory;
+#[cfg(feature = "tap")]
+pub use self::tap::{Tap, tap};
 
 /// The environment variable that says what to log.
 const FILTER: &str = "RUST_LOG";
@@ -51,29 +71,75 @@ static RECENT: Recent = Recent::new();
 /// How to put a new filter in force, with the subscriber it belongs to erased.
 static RELOAD: OnceLock<Box<dyn Fn(Targets) + Send + Sync>> = OnceLock::new();
 
-/// Where livemix writes its logs, or `None` where this user has no data
-/// directory to write them in.
-pub fn directory() -> Option<PathBuf> {
-    Some(crate::dirs::project()?.data_local.join("logs"))
+/// The log one application exposes to its clients: where its files are, the
+/// level it writes at, the tail of what it wrote, and errors its clients hand
+/// back to it.
+pub trait Log: Send + Sync {
+    /// The directory holding the log files, if there is one to open.
+    fn directory(&self) -> Option<PathBuf>;
+
+    /// Put a level in force now, or `None` for whatever the environment says.
+    fn set_level(&self, level: Option<api::LogLevel>);
+
+    /// Every kept line after the sequence `after`, and how many are no longer
+    /// kept.
+    fn since(&self, after: u64) -> api::LogsResponse;
+
+    /// Log one error a client could not handle itself, and say which sequence
+    /// it landed on.
+    fn client_error(&self, message: &str) -> u64;
 }
 
-/// Start logging, and say where the file went.
-pub fn init() -> Option<PathBuf> {
-    let writer = match file_writer() {
-        Ok(Some((dir, file))) => {
+/// **The process's own log**, as [`init`] installed it: the files under
+/// `directory` and the ring every event goes through.
+pub fn tracing(directory: Option<PathBuf>) -> Arc<dyn Log> {
+    Arc::new(Tracing { directory })
+}
+
+/// The process tracing collector, kept behind [`Log`].
+struct Tracing {
+    directory: Option<PathBuf>,
+}
+
+impl Log for Tracing {
+    fn directory(&self) -> Option<PathBuf> {
+        self.directory.clone().filter(|dir| dir.is_dir())
+    }
+
+    fn set_level(&self, level: Option<api::LogLevel>) {
+        set_level(level)
+    }
+
+    fn since(&self, after: u64) -> api::LogsResponse {
+        since(after)
+    }
+
+    fn client_error(&self, message: &str) -> u64 {
+        client_error(message)
+    }
+}
+
+/// **Start logging for the process**, to the terminal and, where there is a
+/// `directory`, to `{name}.log` in it, after moving the runs already there one
+/// place down (`{name}.1.log` is the run before). Answers the directory the
+/// file went in, or `None` where none was opened or logging was already
+/// started.
+pub fn init(directory: Option<&Path>, name: &str) -> Option<PathBuf> {
+    let writer = match directory.map(|dir| file_writer(dir, name)) {
+        Some(Ok(file)) => {
             let file = Mutex::new(file);
 
-            Some((dir, BoxMakeWriter::new(file.and(std::io::stderr))))
+            Some(BoxMakeWriter::new(file.and(std::io::stderr)))
         }
-        Ok(None) => None,
-        Err(error) => {
+        Some(Err(error)) => {
             eprintln!("Could not open a log file: {error:#}");
             None
         }
+        None => None,
     };
 
     let (dir, writer) = match writer {
-        Some((dir, writer)) => (Some(dir), writer),
+        Some(writer) => (directory.map(Path::to_owned), writer),
         None => (None, BoxMakeWriter::new(std::io::stderr)),
     };
 
@@ -92,7 +158,7 @@ pub fn init() -> Option<PathBuf> {
     }
 
     if let Some(dir) = &dir {
-        tracing::info!("Logging to {}", dir.join(CURRENT).display());
+        tracing::info!("Logging to {}", dir.join(current(name)).display());
     }
 
     dir
@@ -107,7 +173,8 @@ where
 }
 
 /// The layer that decides what is written at all, and the one thing here that
-/// can be changed while the mixer runs.
+/// can be changed while the process runs. [`set_level`] changes the last one
+/// made.
 pub fn filter<S>() -> impl Layer<S>
 where
     S: Subscriber + 'static,
@@ -233,13 +300,13 @@ where
         let level = level_of(*metadata.level());
         let message = line.finish();
 
-        #[cfg(test)]
+        #[cfg(feature = "tap")]
         let tapped = message.clone();
 
         let seq = RECENT.push(at, level, metadata.target(), message);
 
-        #[cfg(test)]
-        offer(api::LogEntry {
+        #[cfg(feature = "tap")]
+        tap::offer(api::LogEntry {
             seq,
             at,
             level,
@@ -326,7 +393,7 @@ fn now_ms() -> u64 {
 
 /// What this run logs: [`FILTER`] where it says, [`DEFAULT`] otherwise, and
 /// `level` over the top of both where somebody has stored one.
-
+///
 /// **Nothing read the variable before this.** `fmt().try_init()` on the
 /// *builder* installs the formatter's own level and stops there — it is the
 /// free `fmt::try_init()` that consults the environment, and livemix has to
@@ -387,119 +454,53 @@ fn parse(value: Option<&str>) -> Targets {
 }
 
 /// Make the log directory, rotate what is in it, and open this run's file.
-fn file_writer() -> Result<Option<(PathBuf, File)>> {
-    let Some(dir) = directory() else {
-        return Ok(None);
-    };
+fn file_writer(dir: &Path, name: &str) -> Result<File> {
+    fs::create_dir_all(dir).with_context(|| format!("Creating {}", dir.display()))?;
+    rotate(dir, name);
 
-    fs::create_dir_all(&dir).with_context(|| format!("Creating {}", dir.display()))?;
-    rotate(&dir);
+    let path = dir.join(current(name));
 
-    let path = dir.join(CURRENT);
+    File::create(&path).with_context(|| format!("Creating {}", path.display()))
+}
 
-    let file = File::create(&path).with_context(|| format!("Creating {}", path.display()))?;
-
-    Ok(Some((dir, file)))
+/// The file the run in progress writes to.
+fn current(name: &str) -> String {
+    format!("{name}.log")
 }
 
 /// Push every kept run one place down, and drop the oldest.
-fn rotate(dir: &Path) {
+fn rotate(dir: &Path, name: &str) {
     for index in (1..KEEP).rev() {
-        _ = fs::rename(dir.join(previous(index)), dir.join(previous(index + 1)));
+        _ = fs::rename(
+            dir.join(previous(name, index)),
+            dir.join(previous(name, index + 1)),
+        );
     }
 
-    _ = fs::rename(dir.join(CURRENT), dir.join(previous(1)));
+    _ = fs::rename(dir.join(current(name)), dir.join(previous(name, 1)));
 }
 
 /// What the run `index` starts ago is called.
-fn previous(index: usize) -> String {
-    format!("livemix.{index}.log")
-}
-
-/// **Whether a `warn!` is emitted at all is one answer for the whole binary.**
-/// It is worked out the first time any thread reaches that line and then kept
-/// for everybody, so a thread that gets there with no subscriber of its own has
-/// "never" written down for every later thread, whatever subscriber that one is
-/// running under. A collector installed for one test's thread therefore only
-/// works while that test is the first to arrive: run beside
-/// `failed_note_publication_never_replaces_the_original_take`, which fails the
-/// same history press and reaches the same line,
-/// `partial_and_failed_history_results_reach_the_log_reader` lost its events
-/// every time and passed alone every time.
-///
-/// So the collector goes in for the binary rather than for the thread. It is
-/// then the default everywhere, which is also what that answer is worked out
-/// against however late it is set. Other tests putting their own lines in the
-/// ring is what [`tap`] is for.
-///
-/// It sits at the foot of the file because the panic ban stops reading one
-/// where its test code starts, and everything above here is production code it
-/// still has to see.
-#[cfg(test)]
-fn collecting() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-
-    ONCE.call_once(|| {
-        _ = tracing::subscriber::set_global_default(
-            tracing_subscriber::registry().with(collector()),
-        );
-    });
-}
-
-/// Every line [`Collector`] puts in the ring while a test holds this, kept
-/// for that test alone.
-///
-/// The ring is shared by every test in the binary and only holds
-/// [`KEEP_LINES`]; tests running beside one another log thousands of lines in
-/// a few milliseconds, so reading a window of it back with [`since`] can find
-/// its own lines already gone.
-#[cfg(test)]
-pub(crate) struct Tap {
-    lines: std::sync::Arc<SyncMutex<Vec<api::LogEntry>>>,
-}
-
-#[cfg(test)]
-static TAPS: SyncMutex<Vec<std::sync::Weak<SyncMutex<Vec<api::LogEntry>>>>> =
-    SyncMutex::new(Vec::new());
-
-#[cfg(test)]
-impl Tap {
-    /// Everything put in the ring since this tap was opened, oldest first.
-    pub(crate) fn entries(&self) -> Vec<api::LogEntry> {
-        self.lines.lock().clone()
-    }
-}
-
-#[cfg(test)]
-impl Drop for Tap {
-    fn drop(&mut self) {
-        TAPS.lock().retain(|tap| tap.strong_count() > 0);
-    }
-}
-
-/// Install the collector and start keeping what it puts in the ring from here.
-#[cfg(test)]
-pub(crate) fn tap() -> Tap {
-    collecting();
-    let lines = std::sync::Arc::new(SyncMutex::new(Vec::new()));
-    TAPS.lock().push(std::sync::Arc::downgrade(&lines));
-    Tap { lines }
-}
-
-#[cfg(test)]
-fn offer(entry: api::LogEntry) {
-    for tap in TAPS.lock().iter().filter_map(std::sync::Weak::upgrade) {
-        tap.lock().push(entry.clone());
-    }
+fn previous(name: &str, index: usize) -> String {
+    format!("{name}.{index}.log")
 }
 
 #[cfg(test)]
 mod tests {
+    /// Nothing here may panic outside its tests: it runs inside every
+    /// application that logs.
+    #[test]
+    fn no_panicking_operations_outside_tests() {
+        sweep::check_panics_at_least(std::path::Path::new("src"), 3, &[]).unwrap();
+    }
+
     use std::fs;
 
     use tracing::Level;
 
-    use super::{CURRENT, KEEP, KEEP_LINES, Line, Recent, over, parse, previous, rotate};
+    use super::{KEEP, KEEP_LINES, Line, Recent, current, over, parse, previous, rotate};
+
+    const NAME: &str = "livemix";
 
     /// **Nothing said means what livemix has always logged.** The variable is
     /// new; the level a plain run writes at is not, and every existing log has
@@ -639,30 +640,31 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let at = dir.path();
 
-        fs::write(at.join(CURRENT), "now").expect("writing the current log");
+        fs::write(at.join(current(NAME)), "now").expect("writing the current log");
 
         for index in 1..=KEEP {
-            fs::write(at.join(previous(index)), format!("{index} ago")).expect("writing a log");
+            fs::write(at.join(previous(NAME, index)), format!("{index} ago"))
+                .expect("writing a log");
         }
 
-        rotate(at);
+        rotate(at, NAME);
 
         assert_eq!(
-            fs::read_to_string(at.join(previous(1))).expect("the last run"),
+            fs::read_to_string(at.join(previous(NAME, 1))).expect("the last run"),
             "now",
             "the run that just ended must become the most recent kept one"
         );
 
         for index in 2..=KEEP {
             assert_eq!(
-                fs::read_to_string(at.join(previous(index))).expect("a kept run"),
+                fs::read_to_string(at.join(previous(NAME, index))).expect("a kept run"),
                 format!("{} ago", index - 1),
                 "run {index} back must be what was {} back before",
                 index - 1
             );
         }
 
-        assert!(!at.join(previous(KEEP + 1)).exists());
+        assert!(!at.join(previous(NAME, KEEP + 1)).exists());
     }
 
     /// A directory with nothing in it rotates to a directory with nothing in it,
@@ -671,7 +673,7 @@ mod tests {
     fn rotating_an_empty_directory_makes_nothing() {
         let dir = tempfile::tempdir().expect("a temporary directory");
 
-        rotate(dir.path());
+        rotate(dir.path(), NAME);
 
         assert_eq!(fs::read_dir(dir.path()).expect("reading it").count(), 0);
     }
@@ -761,107 +763,5 @@ mod tests {
         bare.record("channel", format_args!("{}", 1));
 
         assert_eq!(bare.finish(), "port=7 channel=1");
-    }
-}
-
-/// The log one application exposes to its clients. Production feeds this from
-/// tracing; a test desk may instead own an in-memory source.
-pub trait Log: Send + Sync {
-    fn directory(&self) -> Option<PathBuf>;
-    fn set_level(&self, level: Option<api::LogLevel>);
-    fn since(&self, after: u64) -> api::LogsResponse;
-    fn client_error(&self, message: &str) -> u64;
-}
-
-/// The process tracing collector, kept behind [`Log`] for the ordinary app.
-struct Tracing;
-
-impl Log for Tracing {
-    fn directory(&self) -> Option<PathBuf> {
-        directory().filter(|dir| dir.is_dir())
-    }
-    fn set_level(&self, level: Option<api::LogLevel>) {
-        set_level(level)
-    }
-    fn since(&self, after: u64) -> api::LogsResponse {
-        since(after)
-    }
-    fn client_error(&self, message: &str) -> u64 {
-        client_error(message)
-    }
-}
-
-/// The production source, which continues to write through the installed
-/// tracing subscriber and its file/terminal sinks.
-pub fn tracing() -> std::sync::Arc<dyn Log> {
-    std::sync::Arc::new(Tracing)
-}
-
-/// An application-owned log source for a test desk.
-pub struct Memory {
-    ring: Recent,
-    level: SyncMutex<api::LogLevel>,
-    directory: PathBuf,
-}
-
-impl Memory {
-    /// Start an isolated source at the ordinary INFO threshold.
-    pub fn new() -> Self {
-        Self {
-            ring: Recent::new(),
-            level: SyncMutex::new(api::LogLevel::Info),
-            directory: PathBuf::from("/livemix-logs"),
-        }
-    }
-
-    /// Put one deterministic fixture line in this source. Filtered lines have
-    /// no sequence because they never reached the client-visible ring.
-    pub fn record(&self, level: api::LogLevel, target: &str, message: &str) -> Option<u64> {
-        if level > *self.level.lock() {
-            return None;
-        }
-        Some(self.ring.push(now_ms(), level, target, message.to_owned()))
-    }
-}
-
-impl Default for Memory {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Log for Memory {
-    fn directory(&self) -> Option<PathBuf> {
-        Some(self.directory.clone())
-    }
-    fn set_level(&self, level: Option<api::LogLevel>) {
-        *self.level.lock() = level.unwrap_or(api::LogLevel::Info);
-    }
-    fn since(&self, after: u64) -> api::LogsResponse {
-        self.ring.since(after)
-    }
-    fn client_error(&self, message: &str) -> u64 {
-        self.ring
-            .push(now_ms(), api::LogLevel::Error, "web", message.to_owned())
-    }
-}
-
-#[cfg(test)]
-mod memory_tests {
-    use super::{Log, Memory};
-
-    #[test]
-    fn memories_keep_their_lines_levels_and_error_sequences_apart() {
-        let left = Memory::new();
-        let right = Memory::new();
-        assert_eq!(left.record(api::LogLevel::Info, "left", "one"), Some(1));
-        assert!(right.since(0).entries.is_empty());
-
-        left.set_level(Some(api::LogLevel::Warn));
-        assert_eq!(left.record(api::LogLevel::Info, "left", "quiet"), None);
-        assert_eq!(right.record(api::LogLevel::Info, "right", "two"), Some(1));
-        assert_eq!(left.client_error("broken"), 2);
-        assert_eq!(right.since(0).entries[0].target, "right");
-        assert_eq!(left.since(0).entries[1].message, "broken");
     }
 }

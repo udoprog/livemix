@@ -3265,7 +3265,7 @@ mod tests {
     /// long the transport plays over it or wherever it seeks to.
     #[tokio::test]
     async fn a_missing_take_is_reported_once() -> anyhow::Result<()> {
-        let tap = crate::logging::tap();
+        let tap = logging::tap();
 
         let rig = Rig::new()?;
         let (track_id, _into, mut out) = rig.lane()?;

@@ -2190,7 +2190,7 @@ async fn handler(
     fn server_event(
         bound: &Bound,
         taking: &crate::network::Offer,
-        logging: &dyn crate::logging::Log,
+        logging: &dyn logging::Log,
     ) -> api::ServerEvent {
         let mut addresses = system::interfaces()
             .into_iter()
