@@ -6378,7 +6378,7 @@ mod tests {
         let project_id = state.save_project("Second set", 1_234).expect("a project");
         assert_eq!(state.tracks().lock().len(), 1);
 
-        state.new_project().expect("a new project");
+        state.new_project(false).expect("a new project");
 
         assert!(state.tracks().lock().is_empty());
         assert_eq!(state.current_project(), None);
@@ -6387,6 +6387,72 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].project_id, project_id);
         assert_eq!(listed[0].tracks, 1);
+
+        Ok(())
+    }
+
+    /// **A new project can keep the track layout**: every lane stays, in its
+    /// order and with its name, but no take is left on any of them, and the
+    /// desk is on no project, as with a cleared timeline.
+    #[tokio::test]
+    async fn a_new_project_can_keep_the_lanes_without_their_takes() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let bass = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        let drums = state
+            .add_track(None, api::Insertion::PreFader)
+            .expect("a lane");
+        state.set_track_config(
+            bass,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from("Bass")),
+        );
+        state.set_track_config(
+            drums,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from("Drums")),
+        );
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1000,
+            signal: api::Signal::Audio,
+        };
+        state
+            .import_recording(api::RecordingId::random(), bass, 0, &imported, 0)
+            .expect("a take on the lane");
+        state.save_project("First set", 1_234).expect("a project");
+
+        let lanes = |state: &crate::shared::SharedState<'_>| {
+            let tracks = state.tracks().lock();
+            let mut lanes = tracks
+                .values()
+                .map(|t| (t.order, t.name.clone(), t.insertion, t.snippets.len()))
+                .collect::<Vec<_>>();
+            lanes.sort_by_key(|lane| lane.0);
+            lanes
+        };
+
+        state.new_project(true).expect("a new project");
+
+        assert_eq!(
+            lanes(&state),
+            [
+                (0, String::from("Bass"), api::Insertion::PostFader, 0),
+                (1, String::from("Drums"), api::Insertion::PreFader, 0),
+            ],
+            "the lanes stay in order, named and set up as they were, with no take"
+        );
+        assert_eq!(state.current_project(), None);
 
         Ok(())
     }

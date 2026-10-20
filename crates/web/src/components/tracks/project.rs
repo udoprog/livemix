@@ -205,13 +205,23 @@ impl Tracks {
             <Confirm
                 icon="document-plus"
                 prompt={self.l10n.text("tracks-project-new-prompt")}
-                cost={self.l10n.text("tracks-project-new-cost")}
+                cost={self.l10n.text(if self.keep_layout { "tracks-project-new-cost-keep" } else { "tracks-project-new-cost" })}
                 action={self.l10n.text("tracks-project-new-action")}
                 anchor={self.project_anchor.clone()}
                 onconfirm={link.callback(|()| Msg::NewProject)}
                 oncancel={link.callback(|()| Msg::ArmNewProject(false))}
                 test="tracks-project-new-confirm"
-            />
+            >
+                {MenuRow::new(
+                    "tracks-project-new-keep-layout",
+                    "queue-list",
+                    self.l10n.text("tracks-project-new-keep-layout-hint"),
+                    self.l10n.text("tracks-project-new-keep-layout"),
+                    link.callback(|_: MouseEvent| Msg::KeepLayout),
+                )
+                .toggle(self.keep_layout)
+                .render()}
+            </Confirm>
         }
     }
 
@@ -273,6 +283,17 @@ impl Tracks {
         }
     }
 
+    /// Whether a new project keeps the lanes, as the desk remembers it was last
+    /// chosen. Off until somebody ticks it.
+    pub(crate) fn stored_keep_layout(&self) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::ConfigKey::field(api::ConfigField::KeepLayout))
+            .and_then(api::ValueExt::as_bool)
+            .unwrap_or(false)
+    }
+
     /// Clear the timeline for a new project, once the warning was agreed to.
     pub(crate) fn new_project(&mut self, ctx: &Context<Self>) {
         self.confirm_new_project = false;
@@ -283,8 +304,10 @@ impl Tracks {
 
         self.starting_project = true;
 
-        self.global
-            .new_project(ctx.link().callback(Msg::NewProjectStarted));
+        self.global.new_project(
+            self.keep_layout,
+            ctx.link().callback(Msg::NewProjectStarted),
+        );
     }
 
     /// What came back from starting a new project: nothing to do but ask

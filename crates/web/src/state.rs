@@ -6862,10 +6862,11 @@ impl Global {
         self.project_request(api::FileProjectRequest { project_id, folder }, on_done);
     }
 
-    /// **Clear the timeline for a new project.** The caller is the one that
+    /// **Clear the timeline for a new project**, keeping its lanes without
+    /// their takes when `keep_layout` asks to. The caller is the one that
     /// has to have warned; this is only the request/reply.
-    pub(crate) fn new_project(&self, on_done: Callback<api::ProjectResponse>) {
-        self.project_request(api::NewProjectRequest, on_done);
+    pub(crate) fn new_project(&self, keep_layout: bool, on_done: Callback<api::ProjectResponse>) {
+        self.project_request(api::NewProjectRequest { keep_layout }, on_done);
     }
 
     /// Make a project folder with nothing filed in it.

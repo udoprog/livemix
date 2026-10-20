@@ -24,6 +24,10 @@ pub(crate) struct Props {
     /// [`ContextMenu`]'s own `restore_focus` does.
     #[prop_or_default]
     pub(crate) restore_focus: bool,
+    /// Choices about how the action is taken, standing between the warning
+    /// and the press that takes it.
+    #[prop_or_default]
+    pub(crate) children: Html,
 }
 
 /// **Ask before something that cannot be pressed again to undo it.**
@@ -47,6 +51,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             anchor_focus=true
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
+            {props.children.clone()}
 
             <MenuItem
                 danger=true

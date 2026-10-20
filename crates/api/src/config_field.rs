@@ -214,6 +214,7 @@ fields! {
     Library = "library",
     Saved = "saved",
     Systray = "systray",
+    KeepLayout = "keep-layout",
 }
 
 /// A field name no [`ConfigField`] answers to.

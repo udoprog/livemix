@@ -1101,6 +1101,7 @@ pub(crate) enum Msg {
     ProjectMenu(bool),
     /// Whether starting a new project is being asked about.
     ArmNewProject(bool),
+    KeepLayout,
     NewProject,
     NewProjectStarted(api::ProjectResponse),
     /// Whether the window listing the projects to open is standing open.
@@ -1339,6 +1340,8 @@ pub(crate) struct Tracks {
     project_menu: bool,
     project_anchor: NodeRef,
     confirm_new_project: bool,
+    /// Whether a new project keeps the lanes, as last chosen anywhere.
+    keep_layout: bool,
     starting_project: bool,
     opening_projects: bool,
     /// Whether the projects window opens by asking for a file to import.
@@ -1549,6 +1552,7 @@ impl Component for Tracks {
             project_menu: false,
             project_anchor: NodeRef::default(),
             confirm_new_project: false,
+            keep_layout: false,
             starting_project: false,
             opening_projects: false,
             importing_project: false,
@@ -2057,6 +2061,16 @@ impl Component for Tracks {
             Msg::ArmNewProject(armed) => {
                 self.project_menu = false;
                 self.confirm_new_project = armed;
+                self.keep_layout = self.stored_keep_layout();
+                true
+            }
+            Msg::KeepLayout => {
+                self.keep_layout = !self.keep_layout;
+                self.global.set_config(
+                    api::ConfigKey::field(api::ConfigField::KeepLayout),
+                    api::Value::from(self.keep_layout),
+                    api::ConfigScope::Global,
+                );
                 true
             }
             Msg::NewProject => {

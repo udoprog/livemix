@@ -4407,13 +4407,25 @@ impl<'a> SharedState<'a> {
 
     /// **Clear the timeline for a new project**, which is opening a project
     /// that holds nothing: the same refusal while a lane is writing a take,
-    /// and the same edit history dropped with the old timeline.
+    /// and the same edit history dropped with the old timeline. With
+    /// `keep_layout` the project holds the lanes as they are, each with its
+    /// name, order, routing and settings, but no takes.
     ///
     /// The saved projects are left alone, and so are the recordings. The desk
     /// is on no project afterwards, so the first save asks for a name rather
     /// than writing over the project that was open before.
-    pub(crate) fn new_project(&self) -> Result<(), api::ProjectRefusal> {
-        self.replace_timeline(&[])?;
+    pub(crate) fn new_project(&self, keep_layout: bool) -> Result<(), api::ProjectRefusal> {
+        let mut lanes = if keep_layout {
+            self.stored_tracks()
+        } else {
+            Vec::new()
+        };
+
+        for lane in &mut lanes {
+            lane.snippets.clear();
+        }
+
+        self.replace_timeline(&lanes)?;
         self.set_current_project(None);
         Ok(())
     }

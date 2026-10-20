@@ -3772,11 +3772,13 @@ impl ws::Handler for MyHandler {
                 ));
             }
             api::Request::NewProject => {
-                if incoming.read::<api::NewProjectRequest>().is_none() {
+                let Some(request) = incoming.read::<api::NewProjectRequest>() else {
                     return Ok(());
-                }
+                };
 
-                outgoing.write(api::ProjectResponse::from(shared.new_project()));
+                outgoing.write(api::ProjectResponse::from(
+                    shared.new_project(request.keep_layout),
+                ));
             }
             api::Request::ExportProject => {
                 if incoming.read::<api::ExportProjectRequest>().is_none() {

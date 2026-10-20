@@ -4184,6 +4184,64 @@ pub async fn a_new_project_clears_the_timeline_after_a_warning(
     Ok(())
 }
 
+/// **A new project can keep the track layout.** The warning carries a
+/// "Keep the track layout" box, off at first, and the desk remembers it, so it
+/// is still ticked after a reload. Ticked, the new project keeps the lane and
+/// drops its take, and the desk is on no project.
+#[tracing::instrument(skip_all)]
+pub async fn a_new_project_can_keep_the_track_layout(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const KEEP: &str = "[data-test='tracks-project-new-keep-layout']";
+    const CONFIRM_COST: &str = "[data-test='confirm-cost']";
+
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_NEW).await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 1).await?;
+    driver
+        .wait_count(&format!("{KEEP}[aria-pressed='false']"), 1)
+        .await?;
+    driver.find_one_by(KEEP).await?.click().await?;
+    driver
+        .wait_count(&format!("{KEEP}[aria-pressed='true']"), 1)
+        .await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 1).await?;
+    let cost = driver.find_one_by(CONFIRM_COST).await?.text().await?;
+    ensure!(
+        cost.contains("keeps the tracks"),
+        "the warning does not say the tracks are kept: {cost:?}"
+    );
+    driver.snapshot("tracks-project-new-keep-layout").await?;
+    driver.close_menu().await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 0).await?;
+
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_NEW).await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 1).await?;
+    driver
+        .wait_count(&format!("{KEEP}[aria-pressed='true']"), 1)
+        .await?;
+    driver
+        .find_one_by(PROJECT_NEW_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(TAKE, 0).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    wait_project_bar(driver, "No project").await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **Projects are filed in folders the way recordings are**, by carrying one
 /// onto a folder, and the filing is the desk's rather than the window's: it is
 /// still there when the window is opened again. Carrying one onto the top

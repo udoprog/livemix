@@ -3894,7 +3894,11 @@ impl From<Result<(), ProjectFolderRefusal>> for ProjectFolderResponse {
 /// unsaved is gone once this is sent. The desk is on no project afterwards,
 /// so the first save asks for a name.
 #[derive(Debug, Encode, Decode)]
-pub struct NewProjectRequest;
+pub struct NewProjectRequest {
+    /// Keep every lane as it is set up, with its takes taken off it, rather
+    /// than clearing the lanes too.
+    pub keep_layout: bool,
+}
 
 /// Why a project was not opened, started, filed, renamed or removed --
 /// [`ProjectResponse`] carries one whenever it says the desk did not do the

@@ -698,6 +698,7 @@ e2e::harness! {
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
         library_batches_leave_refused_recordings_and_finish_the_rest(internal_audio),
         a_saved_project_replaces_the_timeline_after_a_warning,
+        a_new_project_can_keep_the_track_layout,
         the_open_project_dialog_sorts_by_name_or_when_saved,
         a_take_is_removed_from_its_own_menu,
         open_greys_out_while_a_lane_is_recording(internal_audio),
