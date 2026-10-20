@@ -181,6 +181,81 @@ fn sample_level(frames_per_column: u64, visible_span: u64, pixel_width: f64) -> 
     frames_per_column as f64 > frames_per_pixel
 }
 
+/// How wide a take's canvas is drawn, in CSS pixels, and how many CSS pixels
+/// one recording frame is worth on it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Surface {
+    width: f64,
+    scale: f64,
+}
+
+/// **The canvas's width and scale, from the lane where there is one.**
+///
+/// Zoomed out, a take still recording ends inside the view, so its canvas grows
+/// a fraction of a pixel on every update. A measured width reaches the canvas a
+/// frame late and only past half a pixel, and mapping frames through it squeezed
+/// the waveform a little differently each update and re-snapped every step: the
+/// flicker. On a lane the scale is the lane's own, `viewport` over `span`, which
+/// holds still while the view does, and the width is the clip at that scale on
+/// whole device pixels, so the canvas is never stretched to a box it was not
+/// drawn for. Only a canvas that is itself the window (the take player's) is
+/// measured.
+fn surface(props: &WaveformProps, clip: &Range<u64>, measured: f64, dpr: f64) -> Surface {
+    let frames = clip.end.saturating_sub(clip.start).max(1) as f64;
+
+    if props.viewport > 0.0 && props.span > 0 {
+        let dpr = if dpr > 0.0 { dpr } else { 1.0 };
+        let scale = props.viewport / props.span as f64;
+        let width = (frames * scale * dpr).round().max(1.0) / dpr;
+        return Surface { width, scale };
+    }
+
+    let width = measured.max(1.0);
+
+    Surface {
+        width,
+        scale: width / frames,
+    }
+}
+
+/// Every channel of a take's waveform as drawn over `surface`, `height` CSS
+/// pixels tall, with `columns` from [`stride_columns`].
+fn shapes(
+    props: &WaveformProps,
+    peaks: &Peaks,
+    surface: Surface,
+    columns: u64,
+    height: f64,
+    dpr: f64,
+) -> Vec<Shape> {
+    let clip = clip_range(props);
+
+    if clip.is_empty() {
+        return Vec::new();
+    }
+
+    let clip_frames = clip.end.saturating_sub(clip.start).max(1);
+    let grid = Grid::new(peaks, props.offset, props.len, &clip, props.span, columns);
+    let stepped = sample_level(grid.frames, clip_frames, clip_frames as f64 * surface.scale);
+    let x_of = |frame: u64| frame.saturating_sub(clip.start) as f64 * surface.scale;
+    let band = height / peaks.channels() as f64;
+
+    (0..peaks.channels())
+        .filter_map(|channel| {
+            let points = grid.channel(peaks, channel);
+
+            if points.is_empty() {
+                return None;
+            }
+
+            let middle = band * (channel as f64 + 0.5);
+            let reach = band * 0.5;
+            let y_of = |level: f32| middle - f64::from(level.clamp(-1.0, 1.0)) * reach;
+            Some(shape(&points, stepped, grid.frames, x_of, y_of, dpr))
+        })
+        .collect()
+}
+
 pub(crate) enum Msg {
     Resized(f64, f64),
 }
@@ -297,7 +372,14 @@ impl Component for Waveform {
 
         let len = props.len.max(1) as f64;
         let left = (clip.start.saturating_sub(props.offset)) as f64 / len * 100.0;
-        let width = (clip.end.saturating_sub(clip.start)) as f64 / len * 100.0;
+
+        let width = if props.viewport > 0.0 {
+            let width = surface(props, &clip, self.css_size.0, device_pixel_ratio()).width;
+            format!("{width:.6}px")
+        } else {
+            let width = (clip.end.saturating_sub(clip.start)) as f64 / len * 100.0;
+            format!("{width:.6}%")
+        };
 
         let drawn = props.peaks.as_deref().filter(|p| !p.is_empty());
 
@@ -312,7 +394,7 @@ impl Component for Waveform {
             <canvas
                 ref={self.canvas.clone()}
                 class="tracks-wave"
-                style={format!("position: absolute; top: 0; bottom: 0; left: {left:.6}%; width: {width:.6}%")}
+                style={format!("position: absolute; top: 0; bottom: 0; left: {left:.6}%; width: {width}")}
                 data-peak-count={peak_count}
                 data-peak-bucket={peak_bucket}
                 data-peak-channels={peak_channels}
@@ -364,7 +446,17 @@ impl Waveform {
         };
 
         let dpr = device_pixel_ratio();
-        let css_width = self.css_size.0.max(1.0);
+        // The same clip the canvas was actually sized and positioned to in
+        // `view()` -- the take's own span intersected with the lane's visible
+        // window -- so drawing always lands inside the box `view()` gave it.
+        let clip = clip_range(props);
+
+        if clip.is_empty() {
+            return;
+        }
+
+        let surface = surface(props, &clip, self.css_size.0, dpr);
+        let css_width = surface.width;
         let css_height = self.css_size.1.max(1.0);
         let device_width = (css_width * dpr).round().max(1.0) as u32;
         let device_height = (css_height * dpr).round().max(1.0) as u32;
@@ -397,42 +489,10 @@ impl Waveform {
             return;
         };
 
-        // The same clip the canvas was actually sized and positioned to in
-        // `view()` -- the take's own span intersected with the lane's visible
-        // window -- so drawing always lands inside the box that box measured.
-        let clip = clip_range(props);
-
-        if clip.is_empty() {
-            return;
-        }
-
-        let visible_span = clip.end.saturating_sub(clip.start).max(1);
-
         let columns = stride_columns(props.viewport, self.css_size.0, dpr);
 
-        let grid = Grid::new(peaks, props.offset, props.len, &clip, props.span, columns);
-
-        let frames_per_column = grid.frames;
-        let stepped = sample_level(frames_per_column, visible_span, css_width);
-
-        let x_of = |frame: u64| -> f64 {
-            (frame.saturating_sub(clip.start)) as f64 / visible_span as f64 * css_width
-        };
-
-        let band = css_height / peaks.channels() as f64;
-
-        for channel in 0..peaks.channels() {
-            let points = grid.channel(peaks, channel);
-
-            if points.is_empty() {
-                continue;
-            }
-
-            let middle = band * (channel as f64 + 0.5);
-            let reach = band * 0.5;
-            let y_of = |level: f32| middle - f64::from(level.clamp(-1.0, 1.0)) * reach;
-
-            match shape(&points, stepped, frames_per_column, x_of, y_of, dpr) {
+        for shape in shapes(props, peaks, surface, columns, css_height, dpr) {
+            match shape {
                 Shape::Steps(steps) => {
                     for [x, y, width, height] in steps {
                         context.fill_rect(x, y, width, height);
@@ -1152,5 +1212,132 @@ mod tests {
     fn a_clip_spanning_the_whole_take_is_unclipped() {
         let clip = clip_range(&props(0, 4_000_000, 0..4_000_000));
         assert_eq!(clip, 0..4_000_000);
+    }
+
+    /// A summary whose every bucket differs, so a column drawn from the
+    /// wrong buckets cannot pass for the right one.
+    fn varied_peaks(count: usize) -> Peaks {
+        let mut seed = 0x2545_f491_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+
+        let mut data = peaks(count, 0);
+
+        for at in 0..count {
+            data.min[at] = -next();
+            data.max[at] = next();
+        }
+
+        data
+    }
+
+    /// The steps, or the outline's highs, of one channel.
+    fn columns_of(shape: &Shape) -> Vec<[f64; 2]> {
+        match shape {
+            Shape::Steps(steps) => steps.iter().map(|s| [s[0], s[1]]).collect(),
+            Shape::Outline(outline) => outline[..outline.len() / 2]
+                .iter()
+                .map(|&(x, y)| [x, y])
+                .collect(),
+        }
+    }
+
+    /// **A take still recording holds its drawn columns still as it grows on
+    /// a zoomed-out lane.** The take ends inside the view, so every update
+    /// widens its canvas a little, and the width measured from the page lags
+    /// behind. Drawing through that stale width squeezed the waveform and
+    /// re-snapped its steps on every update; drawn at the lane's own scale,
+    /// every column already on screen lands on the same pixels whatever the
+    /// measurement says.
+    #[test]
+    fn a_growing_take_holds_its_columns_still_on_a_zoomed_out_lane() {
+        const BUCKET: u64 = 512;
+        let data = varied_peaks(6_000);
+        let span = 9_000 * BUCKET;
+        let viewport = 997.0;
+
+        for dpr in [1.0, 1.25, 2.0] {
+            let first = 4_000 * BUCKET;
+            let stale = first as f64 / span as f64 * viewport;
+            let columns = stride_columns(viewport, stale, dpr);
+            let mut before: Option<Vec<[f64; 2]>> = None;
+
+            for len in (0..40).map(|k| first + k * 4_801) {
+                let props = WaveformProps {
+                    viewport,
+                    ..props(0, len, 0..span)
+                };
+
+                let clip = clip_range(&props);
+                let surface = surface(&props, &clip, stale, dpr);
+
+                let exact = len as f64 / span as f64 * viewport;
+                assert!((surface.width - exact).abs() <= 0.5 / dpr + 1e-9);
+                assert!((surface.width * dpr - (surface.width * dpr).round()).abs() < 1e-9);
+
+                let drawn = shapes(&props, &data, surface, columns, 64.0, dpr);
+                assert_eq!(drawn.len(), 1);
+                let now = columns_of(&drawn[0]);
+
+                if let Some(before) = &before {
+                    let held = before.len().min(now.len()).saturating_sub(2);
+                    assert!(held > 100);
+                    assert_eq!(
+                        now[..held],
+                        before[..held],
+                        "growing to {len} frames at dpr {dpr} moved columns already drawn"
+                    );
+                }
+
+                before = Some(now);
+            }
+        }
+    }
+
+    /// **Which buckets fold into a drawn column does not depend on where the
+    /// view starts.** Following the playhead pages the view by amounts that
+    /// are no multiple of a bucket or a column; every column both windows
+    /// show is the same frame and the same envelope in each.
+    #[test]
+    fn columns_stay_on_the_recordings_grid_across_view_offsets() {
+        const BUCKET: u64 = 512;
+        let data = varied_peaks(20_000);
+        let len = data.len() as u64 * BUCKET;
+        let span = 4_000 * BUCKET;
+
+        let draw = |start: u64| {
+            let visible = start..start + span;
+            let grid = Grid::new(&data, 0, len, &visible, span, 1_000);
+            let frames = grid.frames;
+            let columns = grid.channel(&data, 0);
+            assert!(columns.iter().all(|&(frame, _, _)| frame % frames == 0));
+            columns
+                .into_iter()
+                .map(|(frame, low, high)| (frame, (low, high)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+
+        let starts = [
+            0,
+            37 * BUCKET + 100,
+            1_234 * 517,
+            3_001 * BUCKET + 511,
+            9_999 * 333,
+        ];
+        let drawn = starts.map(draw);
+
+        for a in &drawn {
+            for b in &drawn {
+                for (frame, envelope) in a {
+                    if let Some(other) = b.get(frame) {
+                        assert_eq!(envelope, other, "column at {frame} changed with the view");
+                    }
+                }
+            }
+        }
+
+        assert!(drawn[0].keys().filter(|f| drawn[1].contains_key(f)).count() > 100);
     }
 }

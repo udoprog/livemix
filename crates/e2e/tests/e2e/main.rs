@@ -507,6 +507,7 @@ e2e::harness! {
         a_quiet_bucket_append_preserves_the_earlier_transient,
         a_long_recordings_waveform_draws_past_its_former_incomplete_prefix,
         a_growing_recordings_waveform_keeps_drawing_to_its_current_length,
+        a_growing_take_redraws_nothing_it_already_drew,
         a_narrow_and_a_wide_waveform_both_draw_without_gaps,
         a_waveform_canvas_matches_its_box_and_device_pixel_ratio,
         a_waveform_canvas_covered_at_mount_still_matches_its_box,

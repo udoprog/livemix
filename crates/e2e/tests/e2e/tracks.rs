@@ -45,6 +45,7 @@ pub use take_player::{
 };
 pub use waveform_canvas::{
     a_growing_recordings_waveform_keeps_drawing_to_its_current_length,
+    a_growing_take_redraws_nothing_it_already_drew,
     a_long_recordings_waveform_draws_past_its_former_incomplete_prefix,
     a_narrow_and_a_wide_waveform_both_draw_without_gaps,
     a_quiet_takes_waveform_line_stays_visible_at_every_zoom,

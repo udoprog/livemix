@@ -283,6 +283,144 @@ pub async fn a_growing_recordings_waveform_keeps_drawing_to_its_current_length(
     Ok(())
 }
 
+/// A mono, 16-bit WAV whose loudness steps between eleven levels in blocks
+/// of 7,919 frames -- no multiple of a bucket or a pixel -- so a column drawn
+/// one device pixel off reads differently from the one that belongs there.
+fn uneven_loudness(rate: u32, frames: u32) -> Vec<u8> {
+    let bytes = 2 * frames;
+
+    let mut wav = Vec::with_capacity(44 + bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+
+    for frame in 0..frames {
+        let level = ((frame / 7_919 * 37) % 11 + 1) as i16 * 2_500;
+        let sample = if frame % 2 == 0 { level } else { -level };
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+
+    wav
+}
+
+/// Every device column of the take's canvas, once it is drawn to `len` and
+/// two reads in a row agree.
+async fn settled_columns(driver: &TestDriver, len: u64) -> Result<Vec<(f64, f64)>> {
+    let mut last = None::<Vec<(f64, f64)>>;
+
+    driver
+        .wait_until(
+            format!("the waveform to settle at {len} frames"),
+            async || {
+                let canvas = driver.find_one_by(".tracks-wave").await?;
+
+                if canvas.attr("data-visible-end").await? != len.to_string()
+                    || canvas
+                        .attr("data-peak-count")
+                        .await
+                        .unwrap_or_default()
+                        .is_empty()
+                {
+                    return Ok(false);
+                }
+
+                let read = driver
+                    .canvas_columns(&canvas, 1 << 20)
+                    .await?
+                    .into_iter()
+                    .map(|(_, top, bottom)| (top, bottom))
+                    .collect::<Vec<_>>();
+
+                let settled = last.as_ref() == Some(&read);
+                last = Some(read);
+                Ok(settled)
+            },
+        )
+        .await?;
+
+    last.context("no columns read")
+}
+
+/// **A take growing inside a zoomed-out view leaves what it already drew
+/// where it was.** A take still recording ends inside a zoomed-out view, so
+/// each update widens its canvas by a fraction of a pixel. The canvas used to
+/// learn its new width a frame late and only past half a pixel, and drew in
+/// between through the stale one, squeezing the waveform and moving its steps
+/// on every update: card 46b4c956's flicker. Grown here through the resize
+/// API a third of a pixel at a time, every device column already drawn must
+/// read the same after each growth.
+#[tracing::instrument(skip_all)]
+pub async fn a_growing_take_redraws_nothing_it_already_drew(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const RATE: u32 = 48_000;
+
+    driver.wait_page("page-mix").await?;
+    driver.set_local_storage("tracks-view", "60 0").await?;
+    one_lane(driver).await?;
+
+    let file = session.write_wav("uneven.wav", RATE, 0)?;
+    std::fs::write(&file, uneven_loudness(RATE, RATE * 30))?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    press_track_import(driver).await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&file.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+    close_import_config(driver).await?;
+
+    let snippet_id: api::SnippetId = driver
+        .find_one_by(TAKE)
+        .await?
+        .attr("data-snippet")
+        .await?
+        .parse()?;
+
+    let mut len = u64::from(RATE) * 20;
+    resize(session, snippet_id, len).await?;
+    let mut before = settled_columns(driver, len).await?;
+
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let size = driver.canvas_size(&canvas).await?;
+    let step = (len as f64 / size.css_width * 0.3) as u64;
+    ensure!(step > 0, "a third of a pixel is no frames at {size:?}");
+
+    for _ in 0..6 {
+        len += step;
+        resize(session, snippet_id, len).await?;
+        let now = settled_columns(driver, len).await?;
+
+        let shared = before.len().min(now.len()).saturating_sub(4);
+        ensure!(shared > 100, "too few columns drawn to compare: {shared}");
+
+        let moved = (0..shared).filter(|&x| before[x] != now[x]).count();
+        ensure!(
+            moved == 0,
+            "growing the take to {len} frames redrew {moved} of the {shared} \
+             device columns it had already drawn"
+        );
+
+        before = now;
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A docked lane and a wide one fetch and draw at different resolutions,
 /// and neither leaves a gap.** A docked tracks window is only about 320px
 /// wide in this suite (see the project's own e2e convention); zoom-aware peak
