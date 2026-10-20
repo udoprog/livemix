@@ -44,7 +44,7 @@
 }
 
 .control-entity-name,
-.control-effect-name {
+.control-child-name {
     display: flex;
     align-items: center;
     gap: $text-gap;
@@ -55,7 +55,7 @@
     font-weight: 600;
 }
 
-.control-effect-name {
+.control-child-name {
     padding-inline-start: $icon-column;
     font-weight: 500;
 }

@@ -7656,6 +7656,45 @@ impl Global {
         });
     }
 
+    /// Ask for everything on the desk that has an address, as the server lists
+    /// it for the command line and the HTTP API too.
+    pub(crate) fn list_entities(&self, on_list: Callback<api::ListEntitiesResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ListEntitiesRequest::default())
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ListEntitiesResponse>())
+                        {
+                            Ok(response) => on_list.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::ListingControls, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the desk's devices have sent since `after`, and what
     /// each of them is doing now.
     pub(crate) fn midi_monitor(&self, after: u64, on_midi: Callback<api::MidiMonitorResponse>) {

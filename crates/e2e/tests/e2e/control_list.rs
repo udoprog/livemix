@@ -26,6 +26,14 @@ const OWN_ROW: &str = "[data-test='control-entity'] > [data-test='control-row']"
 /// The rows standing under an effect.
 const EFFECT_ROW: &str = "[data-test='control-effect'] > [data-test='control-row']";
 
+/// The rows of a bus's sends, standing under the bus they send to.
+const SEND_ROW: &str =
+    "[data-family='buses'] [data-test='control-send'] > [data-test='control-row']";
+
+/// The rows of the routing's crossings.
+const CROSSING_ROW: &str =
+    "[data-family='routing'] [data-test='control-entity'] > [data-test='control-row']";
+
 /// The menu a right-click on any control opens.
 const MENU: &str = "[data-test='control-menu']";
 
@@ -68,8 +76,9 @@ async fn add_reverb(driver: &TestDriver) -> Result<()> {
 }
 
 /// **Every control is listed under what it belongs to.** Strips stand in
-/// runs by kind with their effects nested under them, every row carries the
-/// address a right-click acts on, and the list narrows by kind and by text.
+/// runs by kind with their effects and sends nested under them, the routing's
+/// crossings stand in a run of their own, every row carries the address a
+/// right-click acts on, and the list narrows by kind and by text.
 #[tracing::instrument(skip_all)]
 pub async fn every_control_is_listed_under_what_it_belongs_to(
     driver: &mut TestDriver,
@@ -86,7 +95,7 @@ pub async fn every_control_is_listed_under_what_it_belongs_to(
     let shown = families(driver).await?;
     ensure!(
         shown.starts_with(&["inputs".into(), "outputs".into(), "buses".into()])
-            && shown.last().is_some_and(|last| last == "desk"),
+            && shown.ends_with(&["routing".into(), "desk".into()]),
         "the list is grouped as {shown:?}"
     );
 
@@ -105,9 +114,44 @@ pub async fn every_control_is_listed_under_what_it_belongs_to(
         nested.len() > 1
             && nested[0].starts_with("fxs:")
             && nested[0].ends_with("/enabled")
-            && nested[1..].iter().all(|address| address.starts_with("fx:")),
+            && nested[1].starts_with("fx:")
+            && nested[1..]
+                .iter()
+                .all(|address| address.starts_with("fx:") || address.starts_with("route/")),
         "the reverb's controls are addressed as {nested:?}"
     );
+
+    driver
+        .wait_count(
+            "[data-family='buses'] [data-test='control-send'][data-name='Ch 1 to main']",
+            1,
+        )
+        .await?;
+    let sends = addresses(driver, SEND_ROW).await?;
+    ensure!(
+        sends.iter().any(|address| address.ends_with("/gain"))
+            && sends.iter().all(|address| address.starts_with("send:")),
+        "the send's controls are addressed as {sends:?}"
+    );
+
+    let crossings = addresses(driver, CROSSING_ROW).await?;
+    ensure!(
+        crossings
+            .iter()
+            .any(|address| address.starts_with("route/send:"))
+            && crossings
+                .iter()
+                .all(|address| address.starts_with("route/")),
+        "the routing's crossings are addressed as {crossings:?}"
+    );
+
+    driver
+        .find_first(CROSSING_ROW)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.close_menu().await?;
 
     let rows = driver.find_all(By::Css(ROW)).await?.len();
     let addressed = addresses(driver, ROW).await?;

@@ -176,6 +176,8 @@ pub(crate) enum Message {
     ReadingLogs,
     #[display("Listing folders")]
     ListingFolders,
+    #[display("Listing the desk's controls")]
+    ListingControls,
     #[display("Exporting the desk")]
     ExportingDesk,
     #[display("Importing a desk")]
@@ -271,6 +273,7 @@ impl Message {
             Message::PlacingLibraryTake => "err-placing-library-take",
             Message::ReadingLogs => "err-reading-logs",
             Message::ListingFolders => "err-listing-folders",
+            Message::ListingControls => "err-listing-controls",
             Message::ExportingDesk => "err-exporting-desk",
             Message::ImportingDesk => "err-importing-desk",
             Message::ReadingMidi => "err-reading-midi",
