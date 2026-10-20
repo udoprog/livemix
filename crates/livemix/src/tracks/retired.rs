@@ -571,7 +571,7 @@ pub(crate) async fn remove_for_good(
     shared: &SharedState<'_>,
     file: Option<String>,
 ) -> Result<Vec<api::RecordingId>> {
-    let _working = super::library_files::lock().await;
+    let _working = shared.library_work().lock().await;
     remove_for_good_locked(shared, file).await
 }
 

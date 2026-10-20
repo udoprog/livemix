@@ -3064,14 +3064,10 @@ pub async fn a_moved_waveforms_folder_is_refilled_and_kept(
 
     driver.reload().await?;
     driver.wait_window("tracks").await?;
-    // Every desk in this process rebuilds under one lock, which a neighbouring
-    // test may hold on purpose for longer than the usual wait.
     driver
-        .wait_until_within(
-            std::time::Duration::from_secs(30),
-            "the waveform to be rebuilt in the new folder",
-            async || Ok(session.storage().exists(&moved)),
-        )
+        .wait_until("the waveform to be rebuilt in the new folder", async || {
+            Ok(session.storage().exists(&moved))
+        })
         .await?;
     drawn(driver, "the take's waveform after the move").await?;
     ensure!(session.storage().exists(&old), "the old folder was emptied");

@@ -174,7 +174,7 @@ async fn delete_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
 ) -> Option<api::ActionRefusal> {
-    let _working = crate::tracks::library_files::lock().await;
+    let _working = shared.library_work().lock().await;
     let Some(recording) = shared.recording(recording_id) else {
         return Some(api::ActionRefusal::Missing);
     };
@@ -3935,27 +3935,32 @@ impl ws::Handler for MyHandler {
                     let value = api::ValueExt::as_string(&request.value).unwrap_or_default();
                     let renaming = field == Some(api::ConfigField::Name);
 
-                    let placed = crate::tracks::library_files::run("place-recording", move || {
-                        let state = server.shared();
-                        let value = value.trim();
+                    let placed = self
+                        .client
+                        .server()
+                        .shared()
+                        .library_work()
+                        .run("place-recording", move || {
+                            let state = server.shared();
+                            let value = value.trim();
 
-                        match renaming {
-                            true => crate::tracks::library_files::place(
-                                &state,
-                                recording_id,
-                                None,
-                                Some(value),
-                            ),
-                            false => crate::tracks::library_files::place(
-                                &state,
-                                recording_id,
-                                Some(value),
-                                None,
-                            ),
-                        }
-                    })
-                    .await
-                    .unwrap_or(Err(api::LibraryRefusal::Failed));
+                            match renaming {
+                                true => crate::tracks::library_files::place(
+                                    &state,
+                                    recording_id,
+                                    None,
+                                    Some(value),
+                                ),
+                                false => crate::tracks::library_files::place(
+                                    &state,
+                                    recording_id,
+                                    Some(value),
+                                    None,
+                                ),
+                            }
+                        })
+                        .await
+                        .unwrap_or(Err(api::LibraryRefusal::Failed));
 
                     if renaming {
                         shared.add_recording_history(
@@ -4012,8 +4017,12 @@ impl ws::Handler for MyHandler {
                 let server = self.client.server();
                 let folder = request.folder.trim().to_owned();
 
-                let refusal =
-                    crate::tracks::library_files::run("create-library-folder", move || {
+                let refusal = self
+                    .client
+                    .server()
+                    .shared()
+                    .library_work()
+                    .run("create-library-folder", move || {
                         crate::tracks::library_files::create_folder(&server.shared(), &folder)
                     })
                     .await
@@ -4031,8 +4040,12 @@ impl ws::Handler for MyHandler {
                 let folder = request.folder.to_owned();
                 let name = request.name.trim().to_owned();
 
-                let refusal =
-                    crate::tracks::library_files::run("rename-library-folder", move || {
+                let refusal = self
+                    .client
+                    .server()
+                    .shared()
+                    .library_work()
+                    .run("rename-library-folder", move || {
                         crate::tracks::library_files::rename_folder(
                             &server.shared(),
                             &folder,
@@ -4053,8 +4066,12 @@ impl ws::Handler for MyHandler {
                 let server = self.client.server();
                 let folder = request.folder.to_owned();
 
-                let refusal =
-                    crate::tracks::library_files::run("remove-library-folder", move || {
+                let refusal = self
+                    .client
+                    .server()
+                    .shared()
+                    .library_work()
+                    .run("remove-library-folder", move || {
                         crate::tracks::library_files::remove_folder(&server.shared(), &folder)
                     })
                     .await
@@ -4689,7 +4706,7 @@ async fn request_snippet_peaks(
     let server = server.clone();
     let cache = cache.clone();
     tokio::spawn(async move {
-        let _working = crate::tracks::library_files::lock().await;
+        let _working = server.shared().library_work().lock().await;
         let shared = server.shared();
         let current = shared.recording(recording.id);
         let mut attempted = false;

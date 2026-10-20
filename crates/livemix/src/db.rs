@@ -4080,22 +4080,20 @@ mod tests {
                     ))));
                 }
 
+                let library_work = crate::tracks::library_files::Work::default();
                 let (started_send, started) = oneshot::channel();
                 let moving = db.clone();
-                let first = tokio::spawn(async move {
-                    crate::tracks::library_files::run("test-library-move", move || {
-                        let _ = started_send.send(());
-                        moving.move_files(&[], &[], || Ok(()))
-                    })
-                    .await
-                });
+                let first = tokio::spawn(library_work.run("test-library-move", move || {
+                    let _ = started_send.send(());
+                    moving.move_files(&[], &[], || Ok(()))
+                }));
 
                 timeout(Duration::from_secs(1), started)
                     .await
                     .map_err(|_| anyhow::anyhow!("library move did not reach the pool"))
                     .and_then(|result| result.map_err(Into::into))?;
 
-                let second = crate::tracks::library_files::run("test-library-waiter", || {});
+                let second = library_work.run("test-library-waiter", || {});
                 tokio::pin!(second);
                 poll_fn(|context| {
                     assert!(second.as_mut().poll(context).is_pending());
@@ -4235,15 +4233,13 @@ mod tests {
             .enable_time()
             .build()?
             .block_on(async {
+                let library_work = crate::tracks::library_files::Work::default();
                 let (started_send, started) = oneshot::channel();
                 let (release, waiting) = oneshot::channel();
-                let first = tokio::spawn(crate::tracks::library_files::run(
-                    "test-library-cancelled",
-                    move || {
-                        let _ = started_send.send(());
-                        let _ = waiting.blocking_recv();
-                    },
-                ));
+                let first = tokio::spawn(library_work.run("test-library-cancelled", move || {
+                    let _ = started_send.send(());
+                    let _ = waiting.blocking_recv();
+                }));
                 timeout(Duration::from_secs(1), started)
                     .await
                     .map_err(|_| anyhow::anyhow!("first library operation did not start"))
@@ -4258,12 +4254,9 @@ mod tests {
                 );
 
                 let (next_send, next_started) = oneshot::channel();
-                let next = tokio::spawn(crate::tracks::library_files::run(
-                    "test-library-after-cancel",
-                    move || {
-                        let _ = next_send.send(());
-                    },
-                ));
+                let next = tokio::spawn(library_work.run("test-library-after-cancel", move || {
+                    let _ = next_send.send(());
+                }));
                 let started_early = timeout(Duration::from_millis(50), next_started).await;
 
                 let _ = release.send(());

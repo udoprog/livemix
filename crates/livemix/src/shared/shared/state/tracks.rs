@@ -1136,6 +1136,13 @@ impl<'a> SharedState<'a> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// This desk's admission to changing the Library and the takes folder,
+    /// which a waveform rebuild also holds while it reads.
+    #[inline]
+    pub(crate) fn library_work(&self) -> crate::tracks::library_files::Work {
+        self.inner.library_work.clone()
+    }
+
     /// Where waveform summaries are kept.
     #[inline]
     pub(crate) fn peaks_directory(&self) -> std::path::PathBuf {

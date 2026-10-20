@@ -213,7 +213,7 @@ async fn busy_admission_can_retry_but_removed_and_live_recordings_never_queue() 
 async fn automatic_rebuild_waits_for_library_admission() {
     let (shared, storage, id, original) = fixture();
     let cache = Arc::new(Cache::default());
-    let moving = crate::tracks::library_files::lock().await;
+    let moving = shared.shared().library_work().lock().await;
     assert!(
         !super::request_snippet_peaks(&shared, &cache, &request(id))
             .await

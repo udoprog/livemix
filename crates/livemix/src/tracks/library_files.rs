@@ -3,7 +3,8 @@
 //! or filing one, and making, renaming or removing a folder, never touches the
 //! disk. A change that cannot be made says why in [`api::LibraryRefusal`].
 
-use std::sync::{Arc, LazyLock};
+use std::future::Future;
+use std::sync::Arc;
 
 use api::{LibraryRefusal, RecordingId};
 use blocking::spawn;
@@ -13,38 +14,51 @@ use crate::shared::SharedState;
 
 use super::tree;
 
-/// One change to the Library or the takes folder at a time, so two of them
-/// never see the same free name.
+/// **One change to the Library or the takes folder at a time**, so two of
+/// them never see the same free name. Each desk owns one (see
+/// [`SharedState::library_work`]), so desks sharing a process never wait on
+/// each other.
 ///
 /// Admission happens before a blocking task is submitted. A request waiting
 /// for an earlier file operation therefore waits as an async task instead of
 /// occupying a Tokio blocking thread while [`crate::Db::move_files`] waits for
 /// database permits.
-static WORKING: LazyLock<Arc<tokio::sync::Mutex<()>>> =
-    LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
+#[derive(Clone, Default)]
+pub(crate) struct Work(Arc<tokio::sync::Mutex<()>>);
 
-/// Hold stable audio paths while a background rebuild reads or deletion runs.
-/// Acquire asynchronously, without holding shared-state locks.
-pub(crate) async fn lock() -> tokio::sync::OwnedMutexGuard<()> {
-    WORKING.clone().lock_owned().await
-}
+impl Work {
+    /// Hold stable audio paths while a background rebuild reads or deletion
+    /// runs. Acquire asynchronously, without holding shared-state locks.
+    pub(crate) fn lock(&self) -> impl Future<Output = tokio::sync::OwnedMutexGuard<()>> + 'static {
+        let working = self.0.clone();
+        async move { working.lock_owned().await }
+    }
 
-/// Run one operation that changes the takes folder.
-///
-/// Every caller of [`place`], [`create_folder`], [`rename_folder`],
-/// [`remove_folder`], or [`super::migrate::run`] uses this admission point
-/// before it sends the synchronous operation to Tokio's blocking pool.
-pub(crate) async fn run<F, R>(name: &'static str, operation: F) -> Result<R, JoinError>
-where
-    F: FnOnce() -> R + Send + 'static,
-    R: Send + 'static,
-{
-    let working = lock().await;
-    spawn(name, move || {
-        let _working = working;
-        operation()
-    })
-    .await
+    /// Run one operation that changes the takes folder.
+    ///
+    /// Every caller of [`place`], [`create_folder`], [`rename_folder`],
+    /// [`remove_folder`], or [`super::migrate::run`] uses this admission point
+    /// before it sends the synchronous operation to Tokio's blocking pool.
+    pub(crate) fn run<F, R>(
+        &self,
+        name: &'static str,
+        operation: F,
+    ) -> impl Future<Output = Result<R, JoinError>> + 'static
+    where
+        F: FnOnce() -> R + Send + 'static,
+        R: Send + 'static,
+    {
+        let lock = self.lock();
+
+        async move {
+            let working = lock.await;
+            spawn(name, move || {
+                let _working = working;
+                operation()
+            })
+            .await
+        }
+    }
 }
 
 /// Whether `name` can be a recording's name. Names are rows, not files, so

@@ -338,6 +338,7 @@ impl Shared {
                 tracks_pinned: std::sync::atomic::AtomicBool::new(false),
                 peaks_directory: Mutex::new(peaks_folder.resolve(stored_tracks.as_ref())),
                 peaks_folder: Mutex::new(peaks_folder),
+                library_work: crate::tracks::library_files::Work::default(),
                 storage: Mutex::new(storage),
                 logging,
                 db: Mutex::new(None),
@@ -1833,6 +1834,8 @@ pub(super) struct Inner {
     /// stored tracks settings whenever either changes.
     peaks_directory: Mutex<std::path::PathBuf>,
     peaks_folder: Mutex<crate::tracks::PeaksFolder>,
+    /// This desk's admission to changing the Library and the takes folder.
+    library_work: crate::tracks::library_files::Work,
     /// The look through the takes folder for recordings nothing names.
     storage: Mutex<Arc<dyn crate::Storage>>,
     logging: Arc<dyn crate::logging::Log>,

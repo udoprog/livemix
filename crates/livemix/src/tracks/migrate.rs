@@ -46,10 +46,13 @@ pub(crate) async fn at_startup(shared: &Shared) {
     let known = retired::known(db.as_ref()).await;
     let moving = shared.clone();
 
-    let ran = super::library_files::run("flat-recordings", move || {
-        run(&moving.shared(), folders, &known)
-    })
-    .await;
+    let work = shared.shared().library_work();
+
+    let ran = work
+        .run("flat-recordings", move || {
+            run(&moving.shared(), folders, &known)
+        })
+        .await;
 
     match ran {
         Ok(true) if folders => {
