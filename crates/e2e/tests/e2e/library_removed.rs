@@ -488,7 +488,7 @@ pub async fn trash_names_a_recording_as_the_library_does(
         .text()
         .await?;
     ensure!(
-        vocals_name.starts_with("Vocals, "),
+        vocals_name.starts_with("Vocals - "),
         "the Library does not read the recording as its strip: {vocals_name:?}"
     );
 
@@ -499,7 +499,7 @@ pub async fn trash_names_a_recording_as_the_library_does(
                 .rendered_texts(TITLE)
                 .await?
                 .iter()
-                .position(|title| title.starts_with("Bass, "));
+                .position(|title| title.starts_with("Bass - "));
             Ok(index.is_some())
         })
         .await?;

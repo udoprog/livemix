@@ -52,9 +52,9 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
             "2026-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"
         ))
     };
-    let vocals_name = format!("Vocals, {}", when(1_789_968_406_000).await?);
+    let vocals_name = format!("Vocals - {}", when(1_789_968_406_000).await?);
     let discord_name = format!(
-        "to discord, Post-fader + FX, {}",
+        "to discord - Post-fader + FX - {}",
         when(1_790_095_141_000).await?
     );
 

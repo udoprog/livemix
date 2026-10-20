@@ -2749,8 +2749,8 @@ retired-remove-all-prompt = Delete all { $count } removed recordings from the di
 
 library-name = Name
 library-rename = Rename
-library-recording-reading = { $source }, { $when }
-library-recording-tapped = { $source }, { $tap }
+library-recording-reading = { $source } - { $when }
+library-recording-tapped = { $source } - { $tap }
 library-rename-save = Save the new name
 library-recording-details = Details
 library-add-to-playlist = Add to playlist

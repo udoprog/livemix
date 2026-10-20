@@ -259,7 +259,7 @@ mod tests {
 
         assert_eq!(
             reading(&l10n, &format!("{stem}-Vocals"), id, Some(CLOCK)),
-            "Vocals, 2026-09-21 05:06:07"
+            "Vocals - 2026-09-21 05:06:07"
         );
         assert_eq!(
             reading(
@@ -268,7 +268,7 @@ mod tests {
                 id,
                 Some(CLOCK)
             ),
-            "to discord, Post-fader + FX, 2026-09-21 05:06:07"
+            "to discord - Post-fader + FX - 2026-09-21 05:06:07"
         );
         assert_eq!(
             reading(&l10n, &stem, id, Some(CLOCK)),
