@@ -1183,6 +1183,20 @@ impl Reporting<'_> {
     }
 }
 
+/// One parameter, or why there is none, as the socket answers it.
+fn param_response(result: Result<api::Param, shared::ParamError>) -> api::ParamResponse {
+    match result {
+        Ok(param) => api::ParamResponse {
+            param: Some(param),
+            error: None,
+        },
+        Err(error) => api::ParamResponse {
+            param: None,
+            error: Some(error.to_string()),
+        },
+    }
+}
+
 fn track_event(track_id: api::TrackId, t: &shared::Track) -> api::StateEvent {
     api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
         track_id,
@@ -3781,6 +3795,40 @@ impl ws::Handler for MyHandler {
                     name: file.name,
                     json,
                 });
+            }
+            api::Request::ListEntities => {
+                let Some(request) = incoming.read::<api::ListEntitiesRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(
+                    match shared.select_entities(request.entity.as_deref(), request.kind) {
+                        Ok(entities) => api::ListEntitiesResponse {
+                            entities,
+                            error: None,
+                        },
+                        Err(error) => api::ListEntitiesResponse {
+                            entities: Vec::new(),
+                            error: Some(error.to_string()),
+                        },
+                    },
+                );
+            }
+            api::Request::ReadParam => {
+                let Some(request) = incoming.read::<api::ReadParamRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(param_response(shared.read_param(&request.address)));
+            }
+            api::Request::WriteParam => {
+                let Some(request) = incoming.read::<api::WriteParamRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(param_response(
+                    shared.write_param(&request.address, &request.change),
+                ));
             }
             api::Request::ImportProject => {
                 let Some(request) = incoming.read::<api::ImportProjectRequest>() else {

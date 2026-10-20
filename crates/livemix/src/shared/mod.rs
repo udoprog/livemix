@@ -18,6 +18,9 @@ pub(crate) use self::shared::ClockSettings;
 )]
 mod control;
 
+mod addressable;
+pub(crate) use self::addressable::ParamError;
+
 #[cfg_attr(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has an ear to listen with")

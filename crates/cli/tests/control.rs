@@ -88,15 +88,34 @@ fn change(mute: Option<bool>, solo: Option<bool>, gain: Option<&str>) -> Change 
     }
 }
 
+/// Run one command, answering what it printed.
+async fn run(server: &Server, command: Command) -> Result<String> {
+    Ok(cli::control(&server.url, command)
+        .await?
+        .unwrap_or_default())
+}
+
+fn get(address: &str) -> Command {
+    Command::Get {
+        address: address.to_owned(),
+    }
+}
+
 #[tokio::test]
 async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
     let server = Server::start().await?;
 
-    let listing = cli::control(&server.url, Command::List)
-        .await?
-        .context("List printed nothing")?;
+    let listing = run(&server, Command::List { kind: None }).await?;
 
-    for expected in ["in Ch 1", "in Ch 4", "out main", "bus main"] {
+    for expected in [
+        "input Ch 1",
+        "input Ch 4",
+        "output main",
+        "bus main",
+        "send Ch 1 to main",
+        "routing Routing route",
+        "desk Desk global",
+    ] {
         ensure!(
             listing
                 .lines()
@@ -105,48 +124,137 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
         );
     }
 
-    ensure!(
-        listing.lines().all(|line| line.ends_with("--")),
-        "something is already muted or soloed in\n{listing}"
-    );
-
-    ensure!(
-        listing.lines().all(|line| line.contains("+0.0 dB")),
-        "a fader is not at unity in\n{listing}"
-    );
-
     cli::control(
         &server.url,
         Command::Set {
-            channel: String::from("Ch 2"),
+            target: String::from("Ch 2"),
+            value: None,
             change: change(Some(true), None, Some("-6")),
         },
     )
     .await?;
 
-    let listing = cli::control(&server.url, Command::List)
-        .await?
-        .context("List printed nothing")?;
+    ensure!(run(&server, get("Ch 2/gain")).await? == "-6.0 dB\n");
+    ensure!(run(&server, get("Ch 2/mute")).await? == "on\n");
 
-    let moved = listing
-        .lines()
-        .map(squashed)
-        .find(|line| line.starts_with("in Ch 2"))
-        .context("Ch 2 is gone")?;
+    for other in ["Ch 1", "Ch 3", "Ch 4"] {
+        let gain = run(&server, get(&format!("{other}/gain"))).await?;
+        ensure!(gain == "+0.0 dB\n", "{other} moved: {gain:?}");
 
-    ensure!(moved.ends_with("M-"), "Ch 2 is not muted: {moved:?}");
-    ensure!(moved.contains("-6.0 dB"), "Ch 2 is not at -6: {moved:?}");
-
-    for other in ["in Ch 1", "in Ch 3", "in Ch 4"] {
-        let line = listing
-            .lines()
-            .map(squashed)
-            .find(|line| line.starts_with(other))
-            .with_context(|| format!("{other} is gone"))?;
-
-        ensure!(line.ends_with("--"), "{other} moved: {line:?}");
-        ensure!(line.contains("+0.0 dB"), "{other} moved: {line:?}");
+        let mute = run(&server, get(&format!("{other}/mute"))).await?;
+        ensure!(mute == "off\n", "{other} muted: {mute:?}");
     }
+
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_parameter_is_set_toggled_and_read_by_address() -> Result<()> {
+    let server = Server::start().await?;
+
+    let set = run(
+        &server,
+        Command::Set {
+            target: String::from("Ch 1/gain"),
+            value: Some(String::from("-3")),
+            change: change(None, None, None),
+        },
+    )
+    .await?;
+
+    ensure!(set == "-3.0 dB\n", "{set:?}");
+
+    let toggled = run(
+        &server,
+        Command::Toggle {
+            address: String::from("Ch 1/mute"),
+        },
+    )
+    .await?;
+
+    ensure!(toggled == "on\n", "{toggled:?}");
+
+    let params = run(
+        &server,
+        Command::Params {
+            entity: String::from("in:Ch 1"),
+        },
+    )
+    .await?;
+
+    let gain = params
+        .lines()
+        .map(|line| squashed(line.trim()))
+        .find(|line| line.starts_with("gain "))
+        .with_context(|| format!("no gain in\n{params}"))?;
+
+    ensure!(gain.contains("-3.0 dB -inf..12 dB"), "{gain:?}");
+
+    let address = gain
+        .rsplit(' ')
+        .next()
+        .context("the line names no address")?
+        .to_owned();
+
+    ensure!(address.ends_with("/gain"), "{address:?}");
+    ensure!(run(&server, get(&address)).await? == "-3.0 dB\n");
+
+    let bus = run(
+        &server,
+        Command::Params {
+            entity: String::from("bus:main"),
+        },
+    )
+    .await?;
+
+    ensure!(
+        bus.lines()
+            .any(|line| squashed(line).starts_with("send Ch 1 to main")),
+        "the send standing on the bus is not shown in\n{bus}"
+    );
+
+    let error = cli::control(
+        &server.url,
+        Command::Toggle {
+            address: String::from("Ch 1/gain"),
+        },
+    )
+    .await
+    .expect_err("a level was toggled");
+
+    ensure!(error.to_string().contains("not a switch"), "{error}");
+
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_listing_narrows_to_one_kind() -> Result<()> {
+    let server = Server::start().await?;
+
+    let listing = run(
+        &server,
+        Command::List {
+            kind: Some(String::from("bus")),
+        },
+    )
+    .await?;
+
+    ensure!(!listing.is_empty(), "nothing listed");
+    ensure!(
+        listing.lines().all(|line| line.starts_with("bus ")),
+        "something other than a bus in\n{listing}"
+    );
+
+    let error = cli::control(
+        &server.url,
+        Command::List {
+            kind: Some(String::from("nonesuch")),
+        },
+    )
+    .await
+    .expect_err("a kind that does not exist was accepted");
+
+    ensure!(error.to_string().contains("nonesuch"), "{error}");
 
     server.stop().await
 }
@@ -158,12 +266,22 @@ async fn a_name_nothing_answers_to_is_an_error() -> Result<()> {
     let error = cli::control(
         &server.url,
         Command::Set {
-            channel: String::from("Ch 9"),
+            target: String::from("Ch 9"),
+            value: None,
             change: change(Some(true), None, None),
         },
     )
     .await
     .expect_err("a strip that is not there was accepted");
+
+    ensure!(
+        error.to_string().contains("Ch 9"),
+        "the error does not name what was asked for: {error}"
+    );
+
+    let error = cli::control(&server.url, get("Ch 9/gain"))
+        .await
+        .expect_err("an address naming nothing was read");
 
     ensure!(
         error.to_string().contains("Ch 9"),
@@ -180,5 +298,5 @@ fn an_address_is_taken_in_the_form_it_is_read_in() {
     let args = Args::try_parse_from(["livemixctl", "--url", "localhost:8140", "list"])
         .expect("the arguments parse");
 
-    assert!(matches!(args.command, Command::List));
+    assert!(matches!(args.command, Command::List { kind: None }));
 }

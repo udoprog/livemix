@@ -23,7 +23,7 @@ const BALANCE_MIN: i32 = -100;
 const BALANCE_MAX: i32 = 100;
 
 /// The parameter a key names on one kind of effect.
-fn param_of(kind: PluginKind, key: ConfigKey) -> Option<&'static dsp::ParamDesc> {
+pub(super) fn param_of(kind: PluginKind, key: ConfigKey) -> Option<&'static dsp::ParamDesc> {
     dsp::descriptor(kind)
         .params
         .iter()
@@ -685,7 +685,7 @@ impl SharedState<'_> {
 
     /// The fader state one target rides, or `None` where there is no such
     /// target.
-    fn fader_of(&self, target: ControlTarget) -> Option<super::State> {
+    pub(super) fn fader_of(&self, target: ControlTarget) -> Option<super::State> {
         Some(match target {
             ControlTarget::Port { id } => self.ports().lock().get(&id)?.state,
             ControlTarget::Bus { id } => self.buses().lock().get(&id)?.state,

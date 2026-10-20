@@ -39,6 +39,12 @@ pub use self::device_periods::DevicePeriods;
 mod server_config;
 pub use self::server_config::{Bind, ParseBindError, ServerConfig};
 
+mod addressable;
+pub use self::addressable::{
+    Entity, EntityKind, ListEntitiesRequest, ListEntitiesResponse, Param, ParamChange, ParamKind,
+    ParamResponse, ReadParamRequest, WriteParamRequest,
+};
+
 mod solo_config;
 pub use self::solo_config::SoloConfig;
 
@@ -150,7 +156,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -1114,6 +1120,24 @@ api::define! {
     impl Endpoint for ImportProject {
         impl Request for ImportProjectRequest;
         type Response<'de> = ImportProjectResponse;
+    }
+
+    pub type ListEntities;
+    impl Endpoint for ListEntities {
+        impl Request for ListEntitiesRequest;
+        type Response<'de> = ListEntitiesResponse;
+    }
+
+    pub type ReadParam;
+    impl Endpoint for ReadParam {
+        impl Request for ReadParamRequest;
+        type Response<'de> = ParamResponse;
+    }
+
+    pub type WriteParam;
+    impl Endpoint for WriteParam {
+        impl Request for WriteParamRequest;
+        type Response<'de> = ParamResponse;
     }
 
 }

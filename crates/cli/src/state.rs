@@ -20,7 +20,6 @@ pub(crate) struct Strip {
     gain: f32,
     mute: bool,
     solo: bool,
-    balance: Option<f32>,
 }
 
 impl Strip {
@@ -193,7 +192,6 @@ impl Strips {
                 gain: port.gain,
                 mute: port.mute,
                 solo: port.solo,
-                balance: Some(port.balance),
             });
         }
 
@@ -209,7 +207,6 @@ impl Strips {
                 gain: bus.gain,
                 mute: bus.mute,
                 solo: bus.solo,
-                balance: Some(bus.balance),
             });
         }
 
@@ -225,7 +222,6 @@ impl Strips {
                 gain: dca.gain,
                 mute: dca.mute,
                 solo: dca.solo,
-                balance: None,
             });
         }
 
@@ -257,51 +253,6 @@ impl Strips {
         }
 
         Ok(strip)
-    }
-
-    /// Every strip, one to a line.
-    pub(crate) fn table(&self) -> String {
-        let mut out = String::new();
-
-        let kind = self
-            .strips
-            .iter()
-            .map(|strip| strip.kind.as_str().len())
-            .max()
-            .unwrap_or(0);
-
-        let name = self
-            .strips
-            .iter()
-            .map(|strip| strip.label().len())
-            .max()
-            .unwrap_or(0);
-
-        for strip in &self.strips {
-            let gain = dsp::to_db(strip.gain);
-
-            let gain = if gain <= dsp::SILENCE_DB {
-                String::from("  -inf")
-            } else {
-                format!("{gain:+6.1}")
-            };
-
-            let balance = match strip.balance {
-                Some(balance) => format!("{balance:+.2}"),
-                None => String::from("    -"),
-            };
-
-            _ = writeln!(
-                out,
-                "{:<kind$}  {:<name$}  {gain} dB  {balance}  {}{}",
-                strip.kind.as_str(),
-                strip.label(),
-                if strip.mute { "M" } else { "-" },
-                if strip.solo { "S" } else { "-" },
-            );
-        }
-
-        out
     }
 }
 
