@@ -2,6 +2,7 @@ mod attention;
 mod buses;
 mod chain;
 mod chrome;
+mod control_list;
 mod defaults;
 mod desk_file;
 mod dsp;
@@ -451,6 +452,9 @@ e2e::harness! {
         a_tab_keeps_its_glyph_and_its_name_whole_or_gone,
         a_row_of_tabs_fades_where_tabs_are_hidden,
         a_help_bubble_follows_the_window_it_belongs_to,
+    },
+    control_list::{
+        every_control_is_listed_under_what_it_belongs_to(desk),
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,

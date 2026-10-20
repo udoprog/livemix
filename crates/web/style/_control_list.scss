@@ -1,0 +1,103 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.control-list-page {
+    height: 100%;
+    min-height: 0;
+}
+
+.control-list-bar {
+    @include toolbar;
+
+    font-size: $font-size-form;
+
+    > .joined {
+        flex: 1 1 auto;
+    }
+}
+
+.value-select.control-list-family {
+    flex: 0 0 12em;
+}
+
+.control-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.control-group {
+    display: flex;
+    flex-direction: column;
+    padding-block: $padding-sm;
+}
+
+.control-group + .control-group {
+    border-top: 1px solid $border-color;
+}
+
+.control-group-label {
+    @include section-label;
+    @include inset;
+
+    padding-block: $padding-sm;
+}
+
+.control-entity-name,
+.control-effect-name {
+    display: flex;
+    align-items: center;
+    gap: $text-gap;
+    min-width: 0;
+    min-height: $menu-row-height;
+    padding-inline: $window-inset;
+    font-size: $font-size-menu;
+    font-weight: 600;
+}
+
+.control-effect-name {
+    padding-inline-start: $icon-column;
+    font-weight: 500;
+}
+
+.control-entity-text {
+    @include truncate;
+}
+
+.control-row {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: $padding-lg;
+    min-height: $menu-row-height;
+    padding-inline: $icon-column $window-inset;
+    border-radius: $border-radius;
+    font-size: $font-size-menu;
+    cursor: context-menu;
+
+    @include browse-row;
+
+    &.nested {
+        padding-inline-start: $icon-column + $icon-column;
+    }
+}
+
+.control-row-name {
+    @include truncate;
+}
+
+.control-row-address {
+    @include truncate;
+
+    color: $hint-color;
+    font-family: $monospace-font;
+    text-align: end;
+    font-size: $font-size-detail;
+}
+
+.control-row-value {
+    color: $hint-color;
+    font-size: $font-size-detail;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}

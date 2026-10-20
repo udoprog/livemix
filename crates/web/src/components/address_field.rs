@@ -529,7 +529,7 @@ pub(crate) fn controls(
 
 /// Where a strip stands among the offers, what that group is called, and the
 /// colours it wears.
-fn strip_look(
+pub(crate) fn strip_look(
     global: &Global,
     l10n: &Phrases,
     strip: api::ControlStrip,
@@ -667,7 +667,11 @@ pub(crate) fn effect_controls(
 
 /// **What a control is called in the field**, without the strip or effect it
 /// is on, since the field names those itself.
-fn short_name(global: &Global, l10n: &Phrases, address: ControlAddress) -> Option<AttrValue> {
+pub(crate) fn short_name(
+    global: &Global,
+    l10n: &Phrases,
+    address: ControlAddress,
+) -> Option<AttrValue> {
     let look = address.read(global, l10n)?;
     let named = crate::components::named(address, &look, l10n);
 

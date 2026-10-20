@@ -208,6 +208,9 @@ pub(crate) use self::dsp::{Band, Dsp, Load, View as DspView};
 mod logs;
 pub(crate) use self::logs::Logs;
 
+mod control_list;
+pub(crate) use self::control_list::ControlList;
+
 mod expander;
 pub(crate) use self::expander::Expander;
 

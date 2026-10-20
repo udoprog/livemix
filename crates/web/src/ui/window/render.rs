@@ -3,13 +3,13 @@
 //! pass, which is the half that actually shrinks the file.
 
 use super::{
-    Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
-    DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
-    KeyboardEvent, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings,
-    MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem,
-    RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId,
-    Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args,
-    classes, controllers, html, menu_key, nodes,
+    Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, ControlList,
+    Controllers, DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector,
+    Keyboard, KeyboardEvent, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig,
+    MidiMappings, MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc,
+    RelatedItem, RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig,
+    SessionId, Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind,
+    WindowManager, args, classes, controllers, html, menu_key, nodes,
 };
 
 impl WindowManager {
@@ -297,6 +297,7 @@ impl WindowManager {
                     tools={self.filter_tools(ctx, kind)}
                 />
             },
+            WindowKind::Controls => html! { <ControlList /> },
             WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
                 let ontoggle = self.window_toggled(ctx, id);

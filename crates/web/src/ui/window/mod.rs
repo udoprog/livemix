@@ -19,12 +19,12 @@ use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
     ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, BarHost, Config, ConfigTarget, Confirm,
-    Controllers, Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs,
-    MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView,
-    MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules,
-    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, menu_key, nodes,
-    player_choices, resolved, timecode,
+    ControlList, Controllers, Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard,
+    Library, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
+    MixView, MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView,
+    Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
+    SurfaceSettings, SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of,
+    menu_key, nodes, player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -50,6 +50,7 @@ pub(crate) enum WindowKind {
     Routing(RoutingFilter),
     Settings,
     Inspector,
+    Controls,
     Rules(RulesFilter),
     Config,
     Raw(api::RawTarget),
@@ -466,6 +467,7 @@ impl WindowKind {
             WindowKind::Routing(_) => (1024.0, 640.0),
             WindowKind::Rules(_) => (640.0, 640.0),
             WindowKind::Inspector => (560.0, 720.0),
+            WindowKind::Controls => (560.0, 720.0),
             WindowKind::Logs => (896.0, 560.0),
             WindowKind::Keyboard => (720.0, 280.0),
             WindowKind::Midi(..) => (896.0, 480.0),
@@ -515,6 +517,7 @@ impl WindowKind {
                 AttrValue::from(format!("rules:crossing:{port}:{channel}:{end}"))
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
+            WindowKind::Controls => AttrValue::Static("controls"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Keyboard => AttrValue::Static("keyboard"),
             WindowKind::Player => AttrValue::Static("player"),
@@ -608,6 +611,7 @@ impl WindowKind {
             WindowKind::Session => "identification",
             WindowKind::Rules(_) => "bolt",
             WindowKind::Inspector => "list-bullet",
+            WindowKind::Controls => "queue-list",
             WindowKind::Logs => "document-text",
             WindowKind::Keyboard => "musical-note",
             WindowKind::Player => "play",
@@ -637,6 +641,7 @@ impl WindowKind {
             WindowKind::Dsp => l10n.text("window-dsp").into(),
             WindowKind::Session => l10n.text("window-session").into(),
             WindowKind::Inspector => l10n.text("window-inspector").into(),
+            WindowKind::Controls => l10n.text("window-controls").into(),
             WindowKind::Logs => l10n.text("window-logs").into(),
             WindowKind::Keyboard => l10n.text("window-keyboard").into(),
             WindowKind::Player => l10n.text("tracks-take-player").into(),
@@ -3956,6 +3961,7 @@ mod tests {
             WindowKind::Session,
             WindowKind::Dsp,
             WindowKind::Inspector,
+            WindowKind::Controls,
             WindowKind::Rules(RulesFilter::All),
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
             WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),

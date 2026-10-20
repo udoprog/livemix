@@ -2362,6 +2362,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
                 "Library",
                 "Routing",
                 "Rules",
+                "All controls",
                 "Controllers",
                 "Mappings",
                 "Traffic",

@@ -550,6 +550,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
+    let entry_controls = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Controls);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Controls);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Controls.icon(),
+                "window-controls",
+                "toolbar-controls",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
     let entry_inspector = {
         let onclick = {
             let windows = windows.clone();
@@ -1106,6 +1130,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     </menu-group>
                     <menu-label>{l10n.text("windows-control")}</menu-label>
                     <menu-group>
+                        {(*entry_controls).clone()}
                         {(*entry_controllers).clone()}
                         {(*entry_midi).clone()}
                         {(*entry_midi_monitor).clone()}
