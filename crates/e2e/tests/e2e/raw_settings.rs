@@ -1317,3 +1317,44 @@ pub async fn a_controllers_windows_narrow_from_its_menu_and_come_back(
 
     Ok(())
 }
+
+/// **A stored row that holds a control can have its address copied.** The
+/// key of a strip's `gain` row is that control, so a right-click on it opens
+/// the control's own menu, and its copy hands over the same address the
+/// strip's fader is known by. A row that is no control, such as the name,
+/// offers none.
+#[tracing::instrument(skip_all)]
+pub async fn a_stored_controls_address_is_copied_from_its_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MENU: &str = "[data-test='control-menu']";
+    const COPY: &str = "[data-test='control-copy-address']";
+
+    driver.wait_page("page-mix").await?;
+    open_strip_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, "gain").await?;
+
+    let name = format!("{}[@data-control]", raw_row(PORT_WINDOW, "name", "raw-key"));
+    driver.wait_count(By::XPath(&name), 0).await?;
+
+    let key = driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, "gain", "raw-key"))
+        .await?;
+    let address = key.attr("data-control").await?;
+
+    ensure!(
+        (address.starts_with("in:") || address.starts_with("out:")) && address.ends_with("/gain"),
+        "the gain row is addressed as {address:?}"
+    );
+
+    let fader = format!("strip[data-target-type='port'] [data-control='{address}']");
+    driver.wait_count(&fader, 1).await?;
+
+    key.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+
+    driver.capture_clipboard().await?;
+    driver.press_nth(COPY, 0).await?;
+    driver.wait_copied(&address).await?;
+    Ok(())
+}

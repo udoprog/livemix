@@ -4,13 +4,19 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use api::{ChannelMap, ConfigField, ConfigKey, Direction, Insertion, Kind, Polarity, ValueExt};
+use api::{
+    ChannelMap, ConfigField, ConfigKey, ConfigSegment, ControlStrip, Direction, Insertion, Kind,
+    PluginControl, Polarity, StripControl, TrackControl, ValueExt,
+};
 
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{BarHost, Confirm, EntityTable, Note, RelatedItem, RelatedToolbar};
+use crate::components::{
+    BarHost, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, RelatedItem,
+    RelatedToolbar,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
@@ -77,6 +83,9 @@ pub(crate) struct Raw {
     _sessions: Listener<()>,
     _connection: Listener<()>,
     entries: Vec<api::RawEntry>,
+    /// The address of each row that is a control, worked out once per answer
+    /// from the server rather than on every keystroke typed into a row.
+    addresses: BTreeMap<ConfigKey, String>,
     present: bool,
     asked: bool,
     waiting: bool,
@@ -121,6 +130,7 @@ impl Component for Raw {
             _sessions,
             _connection,
             entries: Vec::new(),
+            addresses: BTreeMap::new(),
             present: true,
             asked: false,
             waiting: false,
@@ -144,6 +154,7 @@ impl Component for Raw {
         self.expanded.clear();
         self.armed = None;
         self.entries.clear();
+        self.addresses.clear();
         self.asked = false;
         self.ask(ctx);
         true
@@ -173,6 +184,17 @@ impl Component for Raw {
                         self.entries.clear();
                     }
                 }
+
+                let target = ctx.props().target;
+
+                self.addresses = self
+                    .entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let address = control_of(&self.global, &self.l10n, target, entry.key)?;
+                        Some((entry.key, address.to_string()))
+                    })
+                    .collect();
 
                 if std::mem::take(&mut self.owed) {
                     self.ask(ctx);
@@ -363,9 +385,18 @@ impl Raw {
         let removal = self.removal(target, key);
         let armed = removal.is_some() && self.armed == Some(key);
 
+        let address = self.addresses.get(&key).cloned();
+
         html! {
             <div class="raw-row" data-test="raw-row" key={key.to_string()}>
-                <div class="joined-cell raw-key" data-test="raw-key">{key.to_string()}</div>
+                <div
+                    class="joined-cell raw-key"
+                    data-test="raw-key"
+                    data-control={address.clone()}
+                    title={address}
+                >
+                    {key.to_string()}
+                </div>
                 <row class="raw-value center gap-sm">
                     if expanded {
                         <textarea
@@ -1235,6 +1266,73 @@ impl Raw {
 }
 
 /// A stored channel layout, read the way the loader reads one.
+/// **The control a stored row is the value of**, where it is one: a strip's
+/// gain is the `gain` row of its port, an effect's switch the `enabled` row of
+/// the effect. Only a control the desk can actually read is answered, so a row
+/// that only shares a control's name (a DCA has no trim) gives nothing.
+pub(crate) fn control_of(
+    global: &Global,
+    l10n: &Phrases,
+    target: api::RawTarget,
+    key: ConfigKey,
+) -> Option<ControlAddress> {
+    use api::RawTarget as T;
+
+    let field = match key.as_slice() {
+        [ConfigSegment::Field(field)] => Some(*field),
+        _ => None,
+    };
+
+    let strip = |strip: ControlStrip| {
+        let control = match field? {
+            ConfigField::Gain => StripControl::Gain,
+            ConfigField::Mute => StripControl::Mute,
+            ConfigField::Solo => StripControl::Solo,
+            ConfigField::Trim => StripControl::Trim,
+            ConfigField::OutputGain => StripControl::OutputGain,
+            ConfigField::Balance => StripControl::Balance,
+            ConfigField::Analyze => StripControl::Analyze,
+            ConfigField::Monitor => StripControl::Monitor,
+            _ => return None,
+        };
+
+        Some(ControlAddress::Strip { strip, control })
+    };
+
+    let address = match target {
+        T::Port { id } => strip(ControlStrip::Port {
+            direction: global.ports().borrow().get(&id)?.direction,
+            port: id,
+        })?,
+        T::Bus { id } => strip(ControlStrip::Bus { bus: id })?,
+        T::Dca { id } => strip(ControlStrip::Dca { dca: id })?,
+        T::Send { bus, port } => strip(ControlStrip::Send { bus, port })?,
+        T::Track { id } => ControlAddress::Track {
+            track: id,
+            control: match field? {
+                ConfigField::Armed => TrackControl::Arm,
+                ConfigField::Gain => TrackControl::Gain,
+                ConfigField::Mute => TrackControl::Mute,
+                ConfigField::Solo => TrackControl::Solo,
+                _ => return None,
+            },
+        },
+        T::Plugin { host, id } if field == Some(ConfigField::Enabled) => ControlAddress::Plugin {
+            host,
+            plugin: id,
+            control: PluginControl::Enabled,
+        },
+        T::Plugin { host, id } => ControlAddress::Param {
+            host,
+            plugin: id,
+            key,
+        },
+        _ => return None,
+    };
+
+    address.read(global, l10n).is_some().then_some(address)
+}
+
 fn kind_of(value: api::Value) -> Option<Kind> {
     Some(Kind::from_stored(value.as_i64()?))
 }
@@ -1279,6 +1377,46 @@ fn hint_of(target: api::RawTarget) -> &'static str {
 mod tests {
     use super::*;
 
+    /// **A strip's stored control rows answer with the control they hold**,
+    /// and every other row, or a strip the desk does not have, with nothing.
+    #[test]
+    fn a_stored_row_names_the_control_it_holds() {
+        let global = Global::new(crate::error::ErrorSink::new(Callback::noop()));
+        let l10n = crate::l10n::phrases(api::Locale::EN_US);
+        crate::components::address_field::tests::add_port(&global, 7, "Kick");
+
+        let port = api::RawTarget::Port {
+            id: api::PortId::new(7),
+        };
+
+        let gain = control_of(&global, &l10n, port, ConfigField::Gain.key());
+
+        assert_eq!(
+            gain,
+            Some(ControlAddress::Strip {
+                strip: ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: api::PortId::new(7),
+                },
+                control: StripControl::Gain,
+            })
+        );
+
+        assert_eq!(
+            control_of(&global, &l10n, port, ConfigField::Name.key()),
+            None
+        );
+
+        let gone = api::RawTarget::Port {
+            id: api::PortId::new(8),
+        };
+
+        assert_eq!(
+            control_of(&global, &l10n, gone, ConfigField::Gain.key()),
+            None
+        );
+    }
+
     fn raw() -> Raw {
         let global = Global::new(crate::error::ErrorSink::new(Callback::noop()));
         Raw {
@@ -1295,6 +1433,7 @@ mod tests {
             l10n: crate::l10n::phrases(api::Locale::EN_US),
             _l10n_handle: None,
             entries: Vec::new(),
+            addresses: BTreeMap::new(),
             present: true,
             asked: false,
             waiting: false,

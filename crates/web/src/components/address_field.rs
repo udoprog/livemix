@@ -50,7 +50,7 @@ pub(crate) fn standing(global: &Global, l10n: &Phrases, text: &str) -> Standing 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
 
     use api::{Channel, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
@@ -71,7 +71,7 @@ mod tests {
     }
 
     /// Put one more input port on a desk.
-    fn add_port(global: &Global, id: u64, name: &str) {
+    pub(crate) fn add_port(global: &Global, id: u64, name: &str) {
         let mut ports = global.ports().borrow_mut();
 
         let crate::state::Entry::Vacant(vacant) = ports.entry(PortId::new(id)) else {
