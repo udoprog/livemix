@@ -56,15 +56,29 @@ struct PortCopy {
     direction: Direction,
     order: u32,
     name: String,
-    channels: usize,
+    width: usize,
+    midi_enabled: bool,
 }
 
-/// A bus as copied out from under its lock, with the ports it takes from.
+/// A bus as copied out from under its lock, with every port it can take from.
 struct BusCopy {
     id: api::BusId,
     order: u32,
     name: String,
     inputs: Vec<api::PortId>,
+}
+
+/// An effect as copied out from under its lock.
+struct PluginCopy {
+    id: api::PluginId,
+    kind: api::PluginKind,
+    name: String,
+}
+
+/// One row the machine offers a strip: a device, or one port of one.
+struct GraphRow {
+    row: api::Endpoints,
+    label: String,
 }
 
 /// One entity before its parameters are described, gathered under the locks
@@ -501,10 +515,14 @@ impl SharedState<'_> {
         })
     }
 
-    /// Every entity and the addresses it could carry, with a person's label
-    /// for the ones whose address says nothing to a person. Which of them it
-    /// does carry is for [`Self::describe`] to say. Each map is copied out
-    /// under its own lock, so this never holds two at once.
+    /// Every entity and the addresses it could carry: each strip control,
+    /// every send on or off, each effect's switch, parameters and crossings,
+    /// each strip's crossings with the machine, every routing crossing and the
+    /// desk's own controls. A crossing is offered for the whole of both ends
+    /// and channel by channel on any end wider than one. Which of them are
+    /// live is for [`Self::describe`] to say, through the same lookups a get
+    /// or set goes through. Each map is copied out under its own lock, so this
+    /// never holds two at once.
     fn skeletons(&self) -> Vec<Skeleton> {
         let mut ports = self
             .ports()
@@ -515,7 +533,8 @@ impl SharedState<'_> {
                 direction: port.direction,
                 order: port.order,
                 name: port.name.clone(),
-                channels: port.kind.channels(),
+                width: port.kind.channels(),
+                midi_enabled: port.midi_enabled,
             })
             .collect::<Vec<_>>();
 
@@ -529,12 +548,7 @@ impl SharedState<'_> {
                 id: bus.id,
                 order: bus.order,
                 name: bus.name.clone(),
-                inputs: bus
-                    .inputs
-                    .iter()
-                    .filter(|(_, input)| input.enabled)
-                    .map(|(port, _)| *port)
-                    .collect(),
+                inputs: bus.inputs.keys().copied().collect(),
             })
             .collect::<Vec<_>>();
 
@@ -554,12 +568,23 @@ impl SharedState<'_> {
             .lock()
             .iter()
             .map(|(host, chain)| {
-                let mut chain = chain
-                    .iter()
-                    .map(|plugin| (plugin.order, plugin.id, plugin.kind, plugin.name.clone()))
+                let mut chain = chain.iter().collect::<Vec<_>>();
+                chain.sort_by_key(|plugin| plugin.order);
+
+                let chain = chain
+                    .into_iter()
+                    .map(|plugin| PluginCopy {
+                        id: plugin.id,
+                        kind: plugin.kind,
+                        name: if plugin.name.is_empty() {
+                            let short = plugin.kind.short();
+                            short.strip_prefix("builtin:").unwrap_or(short).to_owned()
+                        } else {
+                            plugin.name.clone()
+                        },
+                    })
                     .collect::<Vec<_>>();
 
-                chain.sort_by_key(|(order, ..)| *order);
                 (*host, chain)
             })
             .collect::<std::collections::HashMap<_, _>>();
@@ -573,15 +598,63 @@ impl SharedState<'_> {
 
         tracks.sort_by_key(|(order, ..)| *order);
 
+        let graph = {
+            let nodes = self.graph_nodes().lock();
+            let graph_ports = self.graph_ports().lock();
+
+            let mut rows = nodes
+                .values()
+                .map(|node| {
+                    (
+                        None,
+                        GraphRow {
+                            row: api::Endpoints::Node { id: node.id },
+                            label: node.label(),
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+
+            for port in graph_ports.values() {
+                let Some(node) = nodes.get(&port.node) else {
+                    continue;
+                };
+
+                rows.push((
+                    Some(port.direction),
+                    GraphRow {
+                        row: api::Endpoints::Port { id: port.id },
+                        label: format!("{}: {}", node.label(), port.label()),
+                    },
+                ));
+            }
+
+            rows
+        };
+
+        let name_of = |host: ChainHost| {
+            match host {
+                ChainHost::Port { id } => ports
+                    .iter()
+                    .find(|port| port.id == id)
+                    .map(|port| port.name.clone()),
+                ChainHost::Bus { id } => buses
+                    .iter()
+                    .find(|bus| bus.id == id)
+                    .map(|bus| bus.name.clone()),
+            }
+            .unwrap_or_default()
+        };
+
         let mut out = Vec::new();
 
-        let strip_controls = |strip: ControlStrip, channels: usize| {
+        let strip_controls = |strip: ControlStrip, polarities: usize| {
             let mut addresses = StripControl::ALL
                 .into_iter()
                 .map(|control| (ControlAddress::Strip { strip, control }, String::new()))
                 .collect::<Vec<_>>();
 
-            for channel in 0..channels {
+            for channel in 0..polarities {
                 addresses.push((
                     ControlAddress::Strip {
                         strip,
@@ -599,17 +672,28 @@ impl SharedState<'_> {
                 return;
             };
 
-            for (_, plugin, kind, name) in chain {
+            let strip = name_of(host);
+
+            let hosted_on_input = match host {
+                ChainHost::Port { id } => ports
+                    .iter()
+                    .any(|port| port.id == id && port.direction == Direction::Input),
+                ChainHost::Bus { .. } => false,
+            };
+
+            for (at, plugin) in chain.iter().enumerate() {
+                let descriptor = dsp::descriptor(plugin.kind);
+
                 let mut addresses = vec![(
                     ControlAddress::Plugin {
                         host,
-                        plugin: *plugin,
+                        plugin: plugin.id,
                         control: PluginControl::Enabled,
                     },
                     String::new(),
                 )];
 
-                for param in dsp::descriptor(*kind).params {
+                for param in descriptor.params {
                     let Ok(key) = param.key.parse() else {
                         continue;
                     };
@@ -617,24 +701,138 @@ impl SharedState<'_> {
                     addresses.push((
                         ControlAddress::Param {
                             host,
-                            plugin: *plugin,
+                            plugin: plugin.id,
                             key,
                         },
                         String::new(),
                     ));
                 }
 
-                let name = if name.is_empty() {
-                    let short = kind.short();
-                    short.strip_prefix("builtin:").unwrap_or(short).to_owned()
-                } else {
-                    name.clone()
-                };
+                let audio_inputs = descriptor
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, input)| !input.role.is_midi())
+                    .filter_map(|(index, input)| Some((u8::try_from(index).ok()?, input.name)))
+                    .collect::<Vec<_>>();
+
+                let outputs = descriptor
+                    .outputs
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, output)| Some((u8::try_from(index).ok()?, output.name)))
+                    .collect::<Vec<_>>();
+
+                for (index, input) in &audio_inputs {
+                    addresses.extend(self.crossings(&format!("{strip} to {input}"), |from, to| {
+                        RouteAddress::Chain {
+                            host,
+                            plugin: plugin.id,
+                            side: Direction::Input,
+                            index: *index,
+                            from,
+                            to,
+                        }
+                    }));
+                }
+
+                for (index, output) in &outputs {
+                    addresses.extend(self.crossings(
+                        &format!("{output} to {strip}"),
+                        |from, to| RouteAddress::Chain {
+                            host,
+                            plugin: plugin.id,
+                            side: Direction::Output,
+                            index: *index,
+                            from,
+                            to,
+                        },
+                    ));
+                }
+
+                for (index, input) in &audio_inputs {
+                    for port in ports.iter().filter(|port| {
+                        port.direction == Direction::Input
+                            && host != (ChainHost::Port { id: port.id })
+                    }) {
+                        addresses.extend(self.crossings(
+                            &format!("{} to {input}", port.name),
+                            |from, to| RouteAddress::Key {
+                                host,
+                                plugin: plugin.id,
+                                input: *index,
+                                port: port.id,
+                                from,
+                                to,
+                            },
+                        ));
+                    }
+                }
+
+                for (index, output) in &outputs {
+                    for port in ports.iter().filter(|port| {
+                        port.direction == Direction::Output
+                            && host != (ChainHost::Port { id: port.id })
+                    }) {
+                        addresses.extend(self.crossings(
+                            &format!("{output} to {}", port.name),
+                            |from, to| RouteAddress::Tap {
+                                host,
+                                plugin: plugin.id,
+                                output: *index,
+                                target: api::TapTarget::Port { id: port.id },
+                                from,
+                                to,
+                            },
+                        ));
+                    }
+
+                    if hosted_on_input {
+                        for bus in &buses {
+                            addresses.extend(self.crossings(
+                                &format!("{output} to {}", bus.name),
+                                |from, to| RouteAddress::Tap {
+                                    host,
+                                    plugin: plugin.id,
+                                    output: *index,
+                                    target: api::TapTarget::Bus { id: bus.id },
+                                    from,
+                                    to,
+                                },
+                            ));
+                        }
+                    }
+                }
+
+                for source in chain.iter().take(at) {
+                    let source_outputs = dsp::descriptor(source.kind).outputs;
+
+                    for (output, output_desc) in source_outputs.iter().enumerate() {
+                        let Ok(output) = u8::try_from(output) else {
+                            continue;
+                        };
+
+                        for (index, input) in &audio_inputs {
+                            addresses.extend(self.crossings(
+                                &format!("{} {} to {input}", source.name, output_desc.name),
+                                |from, to| RouteAddress::Feed {
+                                    host,
+                                    source: source.id,
+                                    output,
+                                    plugin: plugin.id,
+                                    input: *index,
+                                    from,
+                                    to,
+                                },
+                            ));
+                        }
+                    }
+                }
 
                 out.push(Skeleton {
-                    id: ControlAddress::effect_head(host, *plugin),
+                    id: ControlAddress::effect_head(host, plugin.id),
                     kind: EntityKind::Effect,
-                    name,
+                    name: plugin.name.clone(),
                     parent: Some(parent.to_owned()),
                     addresses,
                 });
@@ -649,25 +847,61 @@ impl SharedState<'_> {
 
             let id = strip.to_string();
 
-            let (kind, channels) = match port.direction {
-                Direction::Input => (EntityKind::Input, port.channels),
+            let (kind, polarities) = match port.direction {
+                Direction::Input => (EntityKind::Input, port.width),
                 Direction::Output => (EntityKind::Output, 0),
             };
+
+            let mut addresses = strip_controls(strip, polarities);
+
+            let channels = std::iter::once(None)
+                .chain((0..port.width).map(Some))
+                .chain(port.midi_enabled.then_some(Some(port.width)));
+
+            let channels = channels.collect::<Vec<_>>();
+
+            for (direction, row) in &graph {
+                if direction.is_some_and(|direction| direction != port.direction.opposite()) {
+                    continue;
+                }
+
+                for channel in &channels {
+                    let label = match channel {
+                        None => row.label.clone(),
+                        Some(channel) if *channel == port.width => format!("{} (MIDI)", row.label),
+                        Some(channel) => format!("{} (channel {})", row.label, channel + 1),
+                    };
+
+                    let Ok(channel) = channel.map(u32::try_from).transpose() else {
+                        continue;
+                    };
+
+                    addresses.push((
+                        ControlAddress::Route {
+                            route: RouteAddress::Link {
+                                row: row.row,
+                                port: port.id,
+                                channel,
+                            },
+                        },
+                        label,
+                    ));
+                }
+            }
 
             out.push(Skeleton {
                 id: id.clone(),
                 kind,
                 name: port.name.clone(),
                 parent: None,
-                addresses: strip_controls(strip, channels),
+                addresses,
             });
 
             effects(&mut out, ChainHost::Port { id: port.id }, &id);
         }
 
         for bus in &buses {
-            let bus_id = bus.id;
-            let strip = ControlStrip::Bus { bus: bus_id };
+            let strip = ControlStrip::Bus { bus: bus.id };
             let id = strip.to_string();
 
             out.push(Skeleton {
@@ -678,11 +912,11 @@ impl SharedState<'_> {
                 addresses: strip_controls(strip, 0),
             });
 
-            effects(&mut out, ChainHost::Bus { id: bus_id }, &id);
+            effects(&mut out, ChainHost::Bus { id: bus.id }, &id);
 
             for port in ports.iter().filter(|port| bus.inputs.contains(&port.id)) {
                 let send = ControlStrip::Send {
-                    bus: bus_id,
+                    bus: bus.id,
                     port: port.id,
                 };
 
@@ -724,53 +958,46 @@ impl SharedState<'_> {
         let mut routes = Vec::new();
 
         for bus in &buses {
-            let bus_id = bus.id;
-
             for port in &ports {
-                let (route, label) = match port.direction {
-                    Direction::Input => (
-                        RouteAddress::Send {
-                            bus: bus_id,
+                match port.direction {
+                    Direction::Input => routes.extend(self.crossings(
+                        &format!("{} to {}", port.name, bus.name),
+                        |from, to| RouteAddress::Send {
+                            bus: bus.id,
                             port: port.id,
-                            from: None,
-                            to: None,
+                            from,
+                            to,
                         },
-                        format!("{} to {}", port.name, bus.name),
-                    ),
-                    Direction::Output => (
-                        RouteAddress::Deliver {
-                            bus: bus_id,
+                    )),
+                    Direction::Output => routes.extend(self.crossings(
+                        &format!("{} to {}", bus.name, port.name),
+                        |from, to| RouteAddress::Deliver {
+                            bus: bus.id,
                             port: port.id,
-                            from: None,
-                            to: None,
+                            from,
+                            to,
                         },
-                        format!("{} to {}", bus.name, port.name),
-                    ),
-                };
-
-                routes.push((ControlAddress::Route { route }, label));
+                    )),
+                }
             }
         }
 
-        let inputs = ports
+        for source in ports
             .iter()
-            .filter(|port| port.direction == Direction::Input);
-
-        for source in inputs {
+            .filter(|port| port.direction == Direction::Input)
+        {
             for port in ports
                 .iter()
                 .filter(|port| port.direction == Direction::Output)
             {
-                routes.push((
-                    ControlAddress::Route {
-                        route: RouteAddress::Direct {
-                            source: source.id,
-                            port: port.id,
-                            from: None,
-                            to: None,
-                        },
+                routes.extend(self.crossings(
+                    &format!("{} to {}", source.name, port.name),
+                    |from, to| RouteAddress::Direct {
+                        source: source.id,
+                        port: port.id,
+                        from,
+                        to,
                     },
-                    format!("{} to {}", source.name, port.name),
                 ));
             }
         }
@@ -795,6 +1022,57 @@ impl SharedState<'_> {
         });
 
         out
+    }
+
+    /// One assignment crossing, for the whole of both ends and then channel by
+    /// channel on each end wider than one, or nothing where the crossing is not
+    /// there at all.
+    fn crossings(
+        &self,
+        label: &str,
+        make: impl Fn(Option<usize>, Option<usize>) -> RouteAddress,
+    ) -> Vec<(ControlAddress, String)> {
+        let Some((_, (from_width, to_width))) = self.route_delivery(make(None, None)) else {
+            return Vec::new();
+        };
+
+        let ends = |width: usize| {
+            let mut ends = vec![None];
+
+            if width > 1 {
+                ends.extend((0..width).map(Some));
+            }
+
+            ends
+        };
+
+        let mut out = Vec::new();
+
+        for from in ends(from_width) {
+            for to in ends(to_width) {
+                let label = match (from, to) {
+                    (None, None) => label.to_owned(),
+                    _ => format!("{label} ({} to {})", channel_word(from), channel_word(to)),
+                };
+
+                out.push((
+                    ControlAddress::Route {
+                        route: make(from, to),
+                    },
+                    label,
+                ));
+            }
+        }
+
+        out
+    }
+}
+
+/// One end of a crossing as a person counts it.
+fn channel_word(channel: Option<usize>) -> String {
+    match channel {
+        Some(channel) => (channel + 1).to_string(),
+        None => String::from("all"),
     }
 }
 
@@ -1289,5 +1567,541 @@ mod tests {
             .write_param("Ch 1/compressor/enabled", &ParamChange::Toggle)
             .unwrap();
         assert_eq!(enabled.kind, ParamKind::Switch);
+    }
+
+    /// A desk where every kind of address has something to name: effects that
+    /// take a key and feed each other on an input, an effect with extra
+    /// outputs on another input and on the bus, a DCA, a track, and a device
+    /// with ports for the input strips to take from.
+    fn full_desk() -> Shared {
+        let shared = desk();
+        let state = shared.shared();
+
+        let mut inputs = state
+            .ports()
+            .lock()
+            .values()
+            .filter(|port| port.direction == api::Direction::Input)
+            .map(|port| (port.order, port.id))
+            .collect::<Vec<_>>();
+        inputs.sort();
+
+        let bus = *state.buses().lock().keys().next().unwrap();
+
+        let first = api::ChainHost::Port { id: inputs[0].1 };
+        let second = api::ChainHost::Port { id: inputs[1].1 };
+
+        state.add_plugin(
+            first,
+            api::PluginKind::Compressor,
+            api::Insertion::PreFader,
+            0,
+        );
+        state.add_plugin(first, api::PluginKind::Eq, api::Insertion::PreFader, 1);
+        state.add_plugin(second, api::PluginKind::Reverb, api::Insertion::PreFader, 0);
+        state.add_plugin(
+            api::ChainHost::Bus { id: bus },
+            api::PluginKind::Reverb,
+            api::Insertion::PreFader,
+            0,
+        );
+
+        state.add_dca();
+        state.add_track(None, api::Insertion::PostFader);
+
+        let node = api::GlobalId::new(100);
+
+        state.upsert_graph_node(api::GraphNode {
+            id: node,
+            props: [("node.name", "interface")].into_iter().collect(),
+        });
+
+        for (id, name, channel) in [(101, "capture_FL", "FL"), (102, "capture_FR", "FR")] {
+            state.upsert_graph_port(api::GraphPort {
+                id: api::GlobalId::new(id),
+                node,
+                direction: api::Direction::Output,
+                props: [
+                    ("port.name", name),
+                    ("audio.channel", channel),
+                    ("format.dsp", "32 bit float mono audio"),
+                ]
+                .into_iter()
+                .collect(),
+            });
+        }
+
+        shared
+    }
+
+    /// What kind of address this is, at the grain the listing has to cover.
+    /// A match with no fallback, so a new kind of address does not compile
+    /// until it is named here.
+    fn kind_of(address: api::ControlAddress) -> String {
+        use api::{ControlAddress, ControlStrip, Direction, RouteAddress, StripControl, TapTarget};
+
+        match address {
+            ControlAddress::Strip { strip, control } => {
+                let strip = match strip {
+                    ControlStrip::Port {
+                        direction: Direction::Input,
+                        ..
+                    } => "in",
+                    ControlStrip::Port {
+                        direction: Direction::Output,
+                        ..
+                    } => "out",
+                    ControlStrip::Send { .. } => "send",
+                    ControlStrip::Bus { .. } => "bus",
+                    ControlStrip::Dca { .. } => "dca",
+                };
+
+                let control = match control {
+                    StripControl::Polarity { .. } => String::from("polarity"),
+                    control => control.to_string(),
+                };
+
+                format!("{strip}/{control}")
+            }
+            ControlAddress::Param { .. } => String::from("fx/param"),
+            ControlAddress::Plugin { control, .. } => format!("fxs/{control}"),
+            ControlAddress::Track { control, .. } => format!("track/{control}"),
+            ControlAddress::Global { control } => format!("global/{control}"),
+            ControlAddress::Route { route } => String::from(match route {
+                RouteAddress::Send { .. } => "route/send",
+                RouteAddress::Deliver { .. } => "route/deliver",
+                RouteAddress::Direct { .. } => "route/direct",
+                RouteAddress::Key { .. } => "route/key",
+                RouteAddress::Tap {
+                    target: TapTarget::Port { .. },
+                    ..
+                } => "route/tap-port",
+                RouteAddress::Tap {
+                    target: TapTarget::Bus { .. },
+                    ..
+                } => "route/tap-bus",
+                RouteAddress::Chain {
+                    side: Direction::Input,
+                    ..
+                } => "route/chain-in",
+                RouteAddress::Chain {
+                    side: Direction::Output,
+                    ..
+                } => "route/chain-out",
+                RouteAddress::Feed { .. } => "route/feed",
+                RouteAddress::Link {
+                    row: api::Endpoints::Node { .. },
+                    ..
+                } => "route/link-node",
+                RouteAddress::Link {
+                    row: api::Endpoints::Port { .. },
+                    ..
+                } => "route/link-port",
+            }),
+        }
+    }
+
+    /// Every address the server answers for on `state`, built from its own
+    /// maps rather than from the listing, whole ends only.
+    fn live_candidates(state: &crate::shared::SharedState<'_>) -> Vec<api::ControlAddress> {
+        use api::{
+            ControlAddress, ControlStrip, GlobalControl, PluginControl, RouteAddress, StripControl,
+            TapTarget, TrackControl,
+        };
+
+        let ports = state
+            .ports()
+            .lock()
+            .values()
+            .map(|port| (port.id, port.direction))
+            .collect::<Vec<_>>();
+        let buses = state
+            .buses()
+            .lock()
+            .values()
+            .map(|bus| (bus.id, bus.inputs.keys().copied().collect::<Vec<_>>()))
+            .collect::<Vec<_>>();
+        let dcas = state.dcas().lock().keys().copied().collect::<Vec<_>>();
+        let tracks = state.tracks().lock().keys().copied().collect::<Vec<_>>();
+        let plugins = state
+            .plugins()
+            .lock()
+            .iter()
+            .flat_map(|(host, chain)| {
+                chain
+                    .iter()
+                    .map(|p| (*host, p.id, p.kind))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let rows = state
+            .graph_nodes()
+            .lock()
+            .keys()
+            .map(|id| api::Endpoints::Node { id: *id })
+            .chain(
+                state
+                    .graph_ports()
+                    .lock()
+                    .keys()
+                    .map(|id| api::Endpoints::Port { id: *id }),
+            )
+            .collect::<Vec<_>>();
+
+        let mut strips = ports
+            .iter()
+            .map(|(port, direction)| ControlStrip::Port {
+                direction: *direction,
+                port: *port,
+            })
+            .collect::<Vec<_>>();
+
+        for (bus, inputs) in &buses {
+            strips.push(ControlStrip::Bus { bus: *bus });
+            strips.extend(inputs.iter().map(|port| ControlStrip::Send {
+                bus: *bus,
+                port: *port,
+            }));
+        }
+
+        strips.extend(dcas.iter().map(|dca| ControlStrip::Dca { dca: *dca }));
+
+        let mut out = Vec::new();
+
+        for strip in strips {
+            for control in StripControl::ALL
+                .into_iter()
+                .chain([StripControl::Tap, StripControl::Polarity { channel: 0 }])
+            {
+                out.push(ControlAddress::Strip { strip, control });
+            }
+        }
+
+        for track in &tracks {
+            for control in TrackControl::ALL {
+                out.push(ControlAddress::Track {
+                    track: *track,
+                    control,
+                });
+            }
+        }
+
+        for control in GlobalControl::ALL {
+            out.push(ControlAddress::Global { control });
+        }
+
+        for (host, plugin, kind) in &plugins {
+            out.push(ControlAddress::Plugin {
+                host: *host,
+                plugin: *plugin,
+                control: PluginControl::Enabled,
+            });
+
+            for param in dsp::descriptor(*kind).params {
+                out.push(ControlAddress::Param {
+                    host: *host,
+                    plugin: *plugin,
+                    key: param.key.parse().unwrap(),
+                });
+            }
+
+            let descriptor = dsp::descriptor(*kind);
+
+            for index in 0..descriptor.inputs.len() as u8 {
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Chain {
+                        host: *host,
+                        plugin: *plugin,
+                        side: api::Direction::Input,
+                        index,
+                        from: None,
+                        to: None,
+                    },
+                });
+
+                for (port, _) in &ports {
+                    out.push(ControlAddress::Route {
+                        route: RouteAddress::Key {
+                            host: *host,
+                            plugin: *plugin,
+                            input: index,
+                            port: *port,
+                            from: None,
+                            to: None,
+                        },
+                    });
+                }
+
+                for (other, source, source_kind) in &plugins {
+                    if other != host || source == plugin {
+                        continue;
+                    }
+
+                    for output in 0..dsp::descriptor(*source_kind).outputs.len() as u8 {
+                        out.push(ControlAddress::Route {
+                            route: RouteAddress::Feed {
+                                host: *host,
+                                source: *source,
+                                output,
+                                plugin: *plugin,
+                                input: index,
+                                from: None,
+                                to: None,
+                            },
+                        });
+                    }
+                }
+            }
+
+            for output in 0..descriptor.outputs.len() as u8 {
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Chain {
+                        host: *host,
+                        plugin: *plugin,
+                        side: api::Direction::Output,
+                        index: output,
+                        from: None,
+                        to: None,
+                    },
+                });
+
+                let targets = ports
+                    .iter()
+                    .map(|(id, _)| TapTarget::Port { id: *id })
+                    .chain(buses.iter().map(|(id, _)| TapTarget::Bus { id: *id }));
+
+                for target in targets {
+                    out.push(ControlAddress::Route {
+                        route: RouteAddress::Tap {
+                            host: *host,
+                            plugin: *plugin,
+                            output,
+                            target,
+                            from: None,
+                            to: None,
+                        },
+                    });
+                }
+            }
+        }
+
+        for (bus, _) in &buses {
+            for (port, _) in &ports {
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Send {
+                        bus: *bus,
+                        port: *port,
+                        from: None,
+                        to: None,
+                    },
+                });
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Deliver {
+                        bus: *bus,
+                        port: *port,
+                        from: None,
+                        to: None,
+                    },
+                });
+            }
+        }
+
+        for (source, _) in &ports {
+            for (port, _) in &ports {
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Direct {
+                        source: *source,
+                        port: *port,
+                        from: None,
+                        to: None,
+                    },
+                });
+            }
+
+            for row in &rows {
+                out.push(ControlAddress::Route {
+                    route: RouteAddress::Link {
+                        row: *row,
+                        port: *source,
+                        channel: None,
+                    },
+                });
+            }
+        }
+
+        out.retain(|address| state.read_param(&address.to_string()).is_ok());
+        out
+    }
+
+    /// Whether the routing matrix voids this crossing: the server answers for
+    /// it, since it looks only at what each end holds, but no cell offers it
+    /// because it can never carry anything (`Crossing::of` in the browser).
+    fn void(state: &crate::shared::SharedState<'_>, address: api::ControlAddress) -> bool {
+        use api::{ChainHost, ControlAddress, Direction, RouteAddress, TapTarget};
+
+        let ControlAddress::Route { route } = address else {
+            return false;
+        };
+
+        let direction = |id| state.ports().lock().get(&id).map(|port| port.direction);
+        let is = |id, want| direction(id) == Some(want);
+        let input_chain = |host| matches!(host, ChainHost::Port { id } if is(id, Direction::Input));
+
+        let order = |host, plugin| {
+            state
+                .plugins()
+                .lock()
+                .get(&host)
+                .and_then(|chain| chain.iter().find(|p| p.id == plugin).map(|p| p.order))
+        };
+
+        match route {
+            RouteAddress::Send { port, .. } => !is(port, Direction::Input),
+            RouteAddress::Deliver { port, .. } => !is(port, Direction::Output),
+            RouteAddress::Direct { source, port, .. } => {
+                !is(source, Direction::Input) || !is(port, Direction::Output)
+            }
+            RouteAddress::Key { host, port, .. } => {
+                !is(port, Direction::Input) || host == (ChainHost::Port { id: port })
+            }
+            RouteAddress::Tap {
+                host,
+                target: TapTarget::Port { id },
+                ..
+            } => !is(id, Direction::Output) || host == (ChainHost::Port { id }),
+            RouteAddress::Tap {
+                host,
+                target: TapTarget::Bus { .. },
+                ..
+            } => !input_chain(host),
+            RouteAddress::Feed {
+                host,
+                source,
+                plugin,
+                ..
+            } => order(host, source) >= order(host, plugin),
+            RouteAddress::Chain { .. } | RouteAddress::Link { .. } => false,
+        }
+    }
+
+    /// **Every address the listing produces reads back as what was listed**,
+    /// and is written exactly as it parses.
+    #[test]
+    fn every_listed_address_round_trips_through_get() {
+        let shared = full_desk();
+        let state = shared.shared();
+
+        let mut count = 0;
+
+        for entity in state.entities() {
+            let mut names = std::collections::BTreeSet::new();
+
+            for param in &entity.params {
+                count += 1;
+
+                let parsed = param
+                    .address
+                    .parse::<api::ControlAddress>()
+                    .unwrap_or_else(|_| panic!("{} does not parse", param.address));
+                assert_eq!(parsed.to_string(), param.address);
+
+                let mut read = state
+                    .read_param(&param.address)
+                    .unwrap_or_else(|error| panic!("{}: {error}", param.address));
+                read.label.clone_from(&param.label);
+                assert_eq!(&read, param);
+
+                assert!(
+                    names.insert(param.name.clone()),
+                    "{} lists {} twice",
+                    entity.name,
+                    param.name
+                );
+            }
+        }
+
+        assert!(count > 100, "only {count} parameters listed");
+    }
+
+    /// **No kind of address the server answers for is missing from the
+    /// listing**, checked against addresses built from the desk's own state,
+    /// and the desk exercises every kind of crossing there is.
+    #[test]
+    fn no_live_address_kind_is_missing_from_the_listing() {
+        let shared = full_desk();
+        let state = shared.shared();
+
+        let listed = state
+            .entities()
+            .iter()
+            .flat_map(|entity| entity.params.iter())
+            .map(|param| param.address.parse::<api::ControlAddress>().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let listed_kinds = listed
+            .iter()
+            .map(|address| kind_of(*address))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let live = live_candidates(&state);
+
+        let voided = listed
+            .iter()
+            .filter(|address| void(&state, **address))
+            .map(|address| address.to_string())
+            .collect::<Vec<_>>();
+
+        assert!(voided.is_empty(), "listed but void:\n{}", voided.join("\n"));
+
+        let live = live
+            .into_iter()
+            .filter(|address| !void(&state, *address))
+            .collect::<Vec<_>>();
+
+        let missing = live
+            .iter()
+            .filter(|address| !listed.contains(address))
+            .map(|address| format!("{address} {}", kind_of(*address)))
+            .collect::<Vec<_>>();
+
+        assert!(
+            missing.is_empty(),
+            "answers but not listed:\n{}",
+            missing.join("\n")
+        );
+
+        let live_kinds = live
+            .iter()
+            .map(|address| kind_of(*address))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert_eq!(live_kinds, listed_kinds);
+
+        for kind in [
+            "route/send",
+            "route/deliver",
+            "route/direct",
+            "route/key",
+            "route/tap-port",
+            "route/tap-bus",
+            "route/chain-in",
+            "route/chain-out",
+            "route/feed",
+            "route/link-node",
+            "route/link-port",
+            "fx/param",
+            "fxs/enabled",
+            "send/mute",
+            "dca/gain",
+            "track/arm",
+            "in/polarity",
+            "out/monitor",
+            "global/midi-panic",
+        ] {
+            assert!(
+                listed_kinds.contains(kind),
+                "nothing of kind {kind} is listed"
+            );
+        }
     }
 }

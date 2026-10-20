@@ -18,6 +18,11 @@ An address is the thing a control belongs to, a slash, and the control:
 - `Ch 1/compressor/threshold` is a setting of the compressor on Ch 1. An
   effect is named after the strip it sits on.
 - `route/Ch 1 to main` is the routing crossing from Ch 1 into main.
+- Every crossing of the routing matrix has an address too. Sends, bus outputs
+  and direct outs are listed under Routing, a strip's connections to the
+  machine's devices under the strip, and an effect's key, tap and chain
+  connections under the effect. A crossing is listed for the whole strip and
+  channel by channel.
 - `global/play`, `global/stop` and `global/midi-panic` are the transport and
   the MIDI panic button.
 

@@ -374,7 +374,10 @@ impl SharedState<'_> {
 
     /// What one assignment crossing is delivering now, and the two widths its
     /// map runs between.
-    fn route_delivery(&self, route: RouteAddress) -> Option<(ChannelMap, (usize, usize))> {
+    pub(super) fn route_delivery(
+        &self,
+        route: RouteAddress,
+    ) -> Option<(ChannelMap, (usize, usize))> {
         match route {
             RouteAddress::Send { bus, port, .. } => {
                 let ports = self.ports().lock();
