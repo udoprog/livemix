@@ -293,6 +293,7 @@ pub struct Application<F = Pending<Exit>> {
     tracks_override: Option<PathBuf>,
     data_override: Option<PathBuf>,
     peaks_dir: Option<PathBuf>,
+    peaks_override: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
     logging: Arc<dyn crate::logging::Log>,
     deferrable_channels: DeferrableChannels,
@@ -336,6 +337,7 @@ impl Application {
             tracks_override: None,
             data_override: None,
             peaks_dir: None,
+            peaks_override: None,
             storage: Arc::new(storage),
             logging: crate::logging::tracing(),
             deferrable_channels: DeferrableChannels::default(),
@@ -461,8 +463,19 @@ impl Application {
         self
     }
 
+    /// Keep waveforms here when the setting names no folder, the way
+    /// `--data` does. Not public, for the same reason as
+    /// [`Self::with_tracks_dir`].
     pub(crate) fn with_peaks_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.peaks_dir = Some(dir.as_ref().to_owned());
+        self
+    }
+
+    /// Keep waveforms here whatever the setting says, and show the setting as
+    /// locked.
+    #[inline]
+    pub fn with_peaks_override(mut self, dir: impl AsRef<Path>) -> Self {
+        self.peaks_override = Some(dir.as_ref().to_owned());
         self
     }
 
@@ -622,6 +635,7 @@ where
             tracks_override: self.tracks_override,
             data_override: self.data_override,
             peaks_dir: self.peaks_dir,
+            peaks_override: self.peaks_override,
             storage: self.storage,
             logging: self.logging,
             deferrable_channels: self.deferrable_channels,
@@ -657,6 +671,15 @@ where
             self.logging.clone(),
         )
         .context("setting up shared state from config")?;
+
+        if let Some(directory) = self.peaks_override.clone() {
+            shared.shared().pin_peaks(directory);
+        }
+
+        tracing::info!(
+            "Keeping waveforms in {}",
+            shared.shared().peaks_directory().display()
+        );
 
         shared.set_db(db.clone());
         _ = self.library_fixture.0.set(shared.clone());

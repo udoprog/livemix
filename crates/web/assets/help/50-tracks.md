@@ -215,6 +215,12 @@ events separately. All sessions share these recordings. Each file is named
 after a code livemix gives the recording rather than after what the Library
 calls it.
 
+Waveforms are kept apart from the recordings, in the waveforms folder set
+below the recordings folder. They are made from the recordings, so a change
+takes effect at once: the new folder fills again as waveforms are shown, and
+the old folder is left as it was, to remove yourself when you no longer need
+it.
+
 Edits change which parts of a recording play, not the source file. Removing
 a take, a track or a project never removes its recordings: livemix never sets
 a recording aside by itself. A recording stays in the Library until you remove

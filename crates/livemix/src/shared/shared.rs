@@ -151,6 +151,16 @@ impl Shared {
                 .and_then(|config| config.level),
         );
 
+        let stored_tracks = config
+            .config
+            .get(&api::TracksConfig::KEY)
+            .and_then(api::TracksConfig::decode);
+
+        let peaks_folder = crate::tracks::PeaksFolder {
+            pinned: None,
+            fallback: peaks_directory,
+        };
+
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -326,7 +336,8 @@ impl Shared {
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 tracks_pinned: std::sync::atomic::AtomicBool::new(false),
-                peaks_directory,
+                peaks_directory: Mutex::new(peaks_folder.resolve(stored_tracks.as_ref())),
+                peaks_folder: Mutex::new(peaks_folder),
                 storage: Mutex::new(storage),
                 logging,
                 db: Mutex::new(None),
@@ -695,6 +706,8 @@ impl<'a> SharedState<'a> {
     }
 
     fn set_config_inner(&self, key: ConfigKey, value: Value, origin: ChannelId) {
+        let mut moved_peaks = false;
+
         {
             let mut config = self.inner.config.lock();
 
@@ -726,14 +739,27 @@ impl<'a> SharedState<'a> {
                     .set_level(api::ServerConfig::decode(&value).and_then(|config| config.level));
             }
 
+            if key == api::TracksConfig::KEY {
+                moved_peaks = self.resolve_peaks_directory(api::TracksConfig::decode(&value));
+            }
+
             config.insert(key, value);
         }
 
         self.inner.notify(origin, ClientEvent::ConfigChanged(key));
+
+        // Told with no origin: the client that changed the setting cannot
+        // work out the folder by itself, so it must not skip this as its own.
+        if moved_peaks {
+            self.inner
+                .notify(ChannelId::NONE, ClientEvent::TransportChanged);
+        }
     }
 
     /// Forget one application-level configuration value.
     pub(crate) fn remove_config(&self, key: ConfigKey) {
+        let mut moved_peaks = false;
+
         {
             let mut config = self.inner.config.lock();
             if config.remove(&key).is_none() {
@@ -745,9 +771,19 @@ impl<'a> SharedState<'a> {
             if key == api::ServerConfig::KEY {
                 self.inner.logging.set_level(None);
             }
+            if key == api::TracksConfig::KEY {
+                moved_peaks = self.resolve_peaks_directory(None);
+            }
         }
 
         self.notify(ClientEvent::ConfigRemoved(key));
+
+        // Told with no origin: the client that changed the setting cannot
+        // work out the folder by itself, so it must not skip this as its own.
+        if moved_peaks {
+            self.inner
+                .notify(ChannelId::NONE, ClientEvent::TransportChanged);
+        }
     }
 
     /// Replace the set of foreign links, notifying observers if it changed.
@@ -1793,7 +1829,10 @@ pub(super) struct Inner {
     /// Whether the command line fixed `tracks_directory`, so the setting is not
     /// what decides it.
     tracks_pinned: std::sync::atomic::AtomicBool,
-    peaks_directory: std::path::PathBuf,
+    /// Where waveform summaries are kept, resolved from `peaks_folder` and the
+    /// stored tracks settings whenever either changes.
+    peaks_directory: Mutex<std::path::PathBuf>,
+    peaks_folder: Mutex<crate::tracks::PeaksFolder>,
     /// The look through the takes folder for recordings nothing names.
     storage: Mutex<Arc<dyn crate::Storage>>,
     logging: Arc<dyn crate::logging::Log>,

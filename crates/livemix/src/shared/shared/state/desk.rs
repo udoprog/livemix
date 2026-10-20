@@ -47,11 +47,12 @@ fn unique_name(name: &str, taken: &HashSet<String>) -> String {
     name.to_owned()
 }
 
-/// A tracks configuration without the folder recordings are kept in, which
-/// belongs to the machine and not to the desk.
+/// A tracks configuration without the folders recordings and their waveforms
+/// are kept in, which belong to the machine and not to the desk.
 fn without_directory(value: &Value) -> Option<Value> {
     let mut config = TracksConfig::decode(value)?;
     config.directory = None;
+    config.peaks_directory = None;
     config.encode()
 }
 
@@ -1918,16 +1919,17 @@ impl SharedState<'_> {
             }
 
             if key == TracksConfig::KEY {
-                let directory = held
+                let machine = held
                     .get(&key)
                     .and_then(TracksConfig::decode)
-                    .and_then(|config| config.directory);
+                    .unwrap_or_default();
 
                 let Some(mut config) = TracksConfig::decode(value) else {
                     continue;
                 };
 
-                config.directory = directory;
+                config.directory = machine.directory;
+                config.peaks_directory = machine.peaks_directory;
 
                 if let Some(value) = config.encode() {
                     self.set_config(key, value);

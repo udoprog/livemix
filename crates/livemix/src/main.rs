@@ -34,6 +34,9 @@ struct Args {
     /// Keep takes here whatever folder is stored, and lock it in settings.
     #[clap(long, value_name = "DIR")]
     recordings: Option<PathBuf>,
+    /// Keep waveforms here whatever folder is stored, and lock it in settings.
+    #[clap(long, value_name = "DIR")]
+    peaks: Option<PathBuf>,
     /// Keep waveforms here instead of the usual data directory. Recordings and
     /// logs stay where they are.
     #[clap(long, value_name = "DIR")]
@@ -333,6 +336,10 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     if let Some(dir) = &args.recordings {
         app = app.with_tracks_override(dir);
+    }
+
+    if let Some(dir) = &args.peaks {
+        app = app.with_peaks_override(dir);
     }
 
     if let Some(dir) = &args.serve {

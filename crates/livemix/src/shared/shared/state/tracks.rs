@@ -1136,13 +1136,50 @@ impl<'a> SharedState<'a> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Where waveform summaries are kept.
+    #[inline]
+    pub(crate) fn peaks_directory(&self) -> std::path::PathBuf {
+        self.inner.peaks_directory.lock().clone()
+    }
+
+    /// Whether the command line picked where waveform summaries are kept.
+    #[inline]
+    pub(crate) fn peaks_pinned(&self) -> bool {
+        self.inner.peaks_folder.lock().pinned.is_some()
+    }
+
+    /// Keep waveform summaries here whatever the setting says.
+    pub(crate) fn pin_peaks(&self, directory: std::path::PathBuf) {
+        self.inner.peaks_folder.lock().pinned = Some(directory);
+
+        if self.resolve_peaks_directory(Some(self.tracks_config())) {
+            self.notify(ClientEvent::TransportChanged);
+        }
+    }
+
+    /// Work out where waveform summaries go from these stored settings,
+    /// returning whether that moved them. Nothing is copied: they are rebuilt
+    /// in the new folder as they are asked for, and the old one is left as is.
+    pub(crate) fn resolve_peaks_directory(&self, stored: Option<api::TracksConfig>) -> bool {
+        let directory = self.inner.peaks_folder.lock().resolve(stored.as_ref());
+        let mut current = self.inner.peaks_directory.lock();
+
+        if *current == directory {
+            return false;
+        }
+
+        tracing::info!("Keeping waveforms in {}", directory.display());
+        *current = directory;
+        true
+    }
+
     /// Where recordings are kept: the directory a take is named in, and what
     /// that name means.
     #[inline]
     pub(crate) fn track_files(&self) -> crate::tracks::Files {
         crate::tracks::Files {
             directory: self.inner.tracks_directory.lock().clone(),
-            peaks_directory: self.inner.peaks_directory.clone(),
+            peaks_directory: self.inner.peaks_directory.lock().clone(),
             storage: self.inner.storage.lock().clone(),
         }
     }

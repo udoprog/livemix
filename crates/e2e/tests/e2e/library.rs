@@ -2978,6 +2978,118 @@ pub async fn a_missing_waveform_rebuilds_in_activity_and_appears_without_another
     Ok(())
 }
 
+/// **A new waveforms folder is used at once and kept.** Without a restart a
+/// take's waveform is rebuilt in the new folder the next time it is drawn,
+/// the old folder keeps what it had, and the setting survives a restart.
+pub async fn a_moved_waveforms_folder_is_refilled_and_kept(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use super::settings::{SETTINGS_ENTRY, SETTINGS_TAB, TRACKS_PAGE};
+    use livemix::Storage;
+
+    const FIELD: &str = "[data-test='peaks-directory']";
+    const IN_USE: &str = "[data-test='peaks-directory-in-use']";
+    const CANVAS: &str = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
+    const MOVED: &str = "/livemix-moved-peaks";
+
+    async fn drawn(driver: &TestDriver, what: &str) -> Result<()> {
+        driver
+            .wait_until(what, async || {
+                let Some(canvas) = driver.find_all(By::Css(CANVAS)).await?.into_iter().next()
+                else {
+                    return Ok(false);
+                };
+                Ok(canvas.attr("data-peak-count").await?.parse::<usize>()? > 0)
+            })
+            .await
+    }
+
+    async fn in_use(driver: &TestDriver, want: &str) -> Result<()> {
+        let waited = driver
+            .wait_until("the waveforms folder in use", async || {
+                Ok(driver.find_one_by(IN_USE).await?.text().await?.trim() == want)
+            })
+            .await;
+
+        if waited.is_err() {
+            let showing = driver.find_one_by(IN_USE).await?.text().await?;
+            bail!("the waveforms folder in use reads {showing:?}, not {want:?}");
+        }
+
+        Ok(())
+    }
+
+    super::tracks::one_lane(driver).await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("moved-waveform.wav", 48_000, 48_000)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count(ROW, 1).await?;
+    let id: api::RecordingId = driver
+        .find_one_by(ROW)
+        .await?
+        .attr("data-recording-id")
+        .await?
+        .parse()?;
+
+    let recording = driver
+        .find_one_by("[data-test='library-recording-playback']")
+        .await?;
+    let timeline = driver
+        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .await?;
+    driver.drag_onto(&recording, &timeline).await?;
+    driver.wait_count("[data-test='take']", 1).await?;
+    drawn(driver, "the take's waveform from the first folder").await?;
+
+    let old = livemix::testing::peaks_path(id);
+    let moved = livemix::testing::peaks_path_in(std::path::Path::new(MOVED), id);
+    ensure!(
+        session.storage().exists(&old),
+        "no summary in the first folder"
+    );
+    ensure!(
+        !session.storage().exists(&moved),
+        "a summary before the move"
+    );
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+    in_use(driver, livemix::testing::PEAKS).await?;
+
+    let field = driver.find_one_by(FIELD).await?;
+    field.clear().await?;
+    field.send_keys(&format!("{MOVED}\u{e007}")).await?;
+    in_use(driver, MOVED).await?;
+
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    // Every desk in this process rebuilds under one lock, which a neighbouring
+    // test may hold on purpose for longer than the usual wait.
+    driver
+        .wait_until_within(
+            std::time::Duration::from_secs(30),
+            "the waveform to be rebuilt in the new folder",
+            async || Ok(session.storage().exists(&moved)),
+        )
+        .await?;
+    drawn(driver, "the take's waveform after the move").await?;
+    ensure!(session.storage().exists(&old), "the old folder was emptied");
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+    in_use(driver, MOVED).await?;
+    let kept = driver.find_one_by(FIELD).await?.value().await?;
+    ensure!(kept == MOVED, "the field holds {kept:?} after a restart");
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 pub async fn waveform_activity_geometry_stays_stable_through_progress(
     driver: &mut TestDriver,
     session: &mut Session,

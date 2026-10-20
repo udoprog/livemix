@@ -1779,6 +1779,15 @@ tracks-directory-in-use = In use
 tracks-directory-in-use-hint = Recordings folder on the server.
 tracks-directory-pinned-hint = Set by the --recordings command line option, so it cannot be changed here. Start livemix without it to use the folder saved here.
 tracks-directory-none = Unavailable: this machine has no data directory
+peaks-directory = Waveforms folder
+peaks-directory-detail = Leave empty to use the default folder. Waveforms are made from the recordings, so a new folder fills again as they are shown, and the old one is left as it was.
+peaks-directory-default = Chosen by livemix
+peaks-directory-reset = Use the default waveforms folder
+peaks-directory-browse = Choose a folder on the desk's computer
+peaks-directory-in-use = Waveforms in use
+peaks-directory-in-use-hint = Waveforms folder on the server.
+peaks-directory-pinned-hint = Set by the --peaks command line option, so it cannot be changed here. Start livemix without it to use the folder saved here.
+peaks-directory-none = Unavailable: this machine has no data directory
 # The zoom menu, opened by right-clicking the reading that says how much of the
 # timeline is on screen. The zoom itself stays continuous — the wheel moves it by
 # a proportion per notch — and these are the handful worth being able to *ask*

@@ -3062,6 +3062,11 @@ pub struct TransportEvent {
     pub directory: String,
     #[musli(default)]
     pub pinned: bool,
+    /// Where waveform summaries are kept, and whether the command line chose it.
+    #[musli(default)]
+    pub peaks_directory: String,
+    #[musli(default)]
+    pub peaks_pinned: bool,
 }
 
 /// Output samples send.

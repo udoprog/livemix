@@ -43,6 +43,8 @@ pub(crate) struct Cache {
     progress: Mutex<HashMap<RecordingId, Peaks>>,
     repairing: Mutex<HashSet<RecordingId>>,
     automatic_attempts: Mutex<HashSet<RecordingId>>,
+    /// The folder `held` and `automatic_attempts` speak for.
+    directory: Mutex<PathBuf>,
 }
 
 impl Default for Cache {
@@ -56,6 +58,7 @@ impl Default for Cache {
             progress: Mutex::new(HashMap::new()),
             repairing: Mutex::new(HashSet::new()),
             automatic_attempts: Mutex::new(HashSet::new()),
+            directory: Mutex::new(PathBuf::new()),
         }
     }
 }
@@ -65,9 +68,11 @@ impl Cache {
     /// failed attempt stays suppressed until an explicit rebuild succeeds.
     pub(crate) fn begin_automatic(
         &self,
+        files: &Files,
         id: RecordingId,
         after: u64,
     ) -> Option<super::operations::Operation> {
+        self.follow(files);
         let mut attempted = self.automatic_attempts.lock();
         if attempted.contains(&id) || self.take(id).is_some() {
             return None;
@@ -220,7 +225,32 @@ impl Cache {
         self.progress.lock().remove(&recording_id);
     }
 
+    /// **Forget what was read from another waveform folder.** Moving the
+    /// folder must rebuild a summary there rather than keep serving the one
+    /// read from the old folder, and a rebuild that failed there may well work
+    /// here.
+    fn follow(&self, files: &Files) {
+        let mut directory = self.directory.lock();
+
+        if *directory == files.peaks_directory {
+            return;
+        }
+
+        let first = directory.as_os_str().is_empty();
+        *directory = files.peaks_directory.clone();
+        drop(directory);
+
+        if first {
+            return;
+        }
+
+        *self.held.lock() = Held::default();
+        self.automatic_attempts.lock().clear();
+    }
+
     async fn load(&self, files: Files, recording_id: RecordingId) -> Option<Arc<Peaks>> {
+        self.follow(&files);
+
         if let Some(held) = self.take(recording_id) {
             return Some(held);
         }
@@ -259,6 +289,9 @@ impl Cache {
         // A retry after a failed attempt could still be sitting here.
         self.forget_progress(recording_id);
 
+        self.follow(&files);
+        let files_directory = files.peaks_directory.clone();
+
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u32, u8, Vec<f32>, Vec<f32>)>();
 
         let read = {
@@ -295,7 +328,11 @@ impl Cache {
         self.forget_progress(recording_id);
 
         let peaks = outcome??;
-        self.put(recording_id, Arc::new(peaks));
+
+        if *self.directory.lock() == files_directory {
+            self.put(recording_id, Arc::new(peaks));
+        }
+
         self.automatic_attempts.lock().remove(&recording_id);
         Ok(true)
     }
@@ -783,6 +820,7 @@ mod tests {
             progress: Mutex::new(HashMap::new()),
             repairing: Mutex::new(HashSet::new()),
             automatic_attempts: Mutex::new(HashSet::new()),
+            directory: Mutex::new(std::path::PathBuf::new()),
         }
     }
 

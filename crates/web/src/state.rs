@@ -1771,6 +1771,9 @@ pub(crate) struct GlobalTransport {
     seeking: Option<u32>,
     pub(crate) directory: String,
     pub(crate) pinned: bool,
+    /// Where waveforms are kept, and whether the command line chose it.
+    pub(crate) peaks_directory: String,
+    pub(crate) peaks_pinned: bool,
 }
 
 impl GlobalTransport {

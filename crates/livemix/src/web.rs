@@ -2059,6 +2059,8 @@ async fn handler(
             transport: shared.transport().load(),
             directory: shared.tracks_directory().display().to_string(),
             pinned: shared.tracks_pinned(),
+            peaks_directory: shared.peaks_directory().display().to_string(),
+            peaks_pinned: shared.peaks_pinned(),
         })
     }
 
@@ -4681,7 +4683,7 @@ async fn request_snippet_peaks(
         return response;
     }
     let after = recording.history.first().map_or(0, |entry| entry.at);
-    let Some(operation) = cache.begin_automatic(recording.id, after) else {
+    let Some(operation) = cache.begin_automatic(&files, recording.id, after) else {
         return response;
     };
     let server = server.clone();

@@ -127,6 +127,31 @@ pub(crate) fn default_peaks_directory() -> Option<PathBuf> {
     Some(crate::dirs::project()?.data.join("peaks"))
 }
 
+/// What decides where waveform summaries are kept, short of the setting.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PeaksFolder {
+    /// The command line's choice, which the setting cannot change.
+    pub(crate) pinned: Option<PathBuf>,
+    /// Where they go when nothing is chosen: under `--data`, or the platform's
+    /// data directory. Empty when there is neither.
+    pub(crate) fallback: PathBuf,
+}
+
+impl PeaksFolder {
+    /// The command line first, then the setting, then the fallback.
+    pub(crate) fn resolve(&self, stored: Option<&api::TracksConfig>) -> PathBuf {
+        let stored = stored
+            .and_then(|config| config.peaks_directory.as_deref())
+            .filter(|path| !path.as_os_str().is_empty());
+
+        self.pinned
+            .as_deref()
+            .or(stored)
+            .unwrap_or(&self.fallback)
+            .to_owned()
+    }
+}
+
 /// **What one direction of a track was made for**: the rate and width its
 /// samples are in, and which of the two kinds it carries at all. Both can be
 /// true at once, which is a lane on a bus taking a take of each; neither is a
@@ -386,6 +411,76 @@ mod tests {
 
         state.set_tracks_directory(root.path().join("different-audio"));
         assert_eq!(state.track_files().peaks_path(id), Some(expected));
+    }
+
+    #[test]
+    fn the_command_line_outranks_the_setting_which_outranks_the_fallback() {
+        let stored = api::TracksConfig {
+            peaks_directory: Some("/stored".into()),
+            ..Default::default()
+        };
+        let empty = api::TracksConfig {
+            peaks_directory: Some(PathBuf::new()),
+            ..Default::default()
+        };
+
+        let free = PeaksFolder {
+            pinned: None,
+            fallback: "/data/peaks".into(),
+        };
+        let pinned = PeaksFolder {
+            pinned: Some("/flag".into()),
+            ..free.clone()
+        };
+
+        assert_eq!(pinned.resolve(Some(&stored)), PathBuf::from("/flag"));
+        assert_eq!(pinned.resolve(None), PathBuf::from("/flag"));
+        assert_eq!(free.resolve(Some(&stored)), PathBuf::from("/stored"));
+        assert_eq!(free.resolve(Some(&empty)), PathBuf::from("/data/peaks"));
+        assert_eq!(
+            free.resolve(Some(&api::TracksConfig::default())),
+            PathBuf::from("/data/peaks")
+        );
+        assert_eq!(free.resolve(None), PathBuf::from("/data/peaks"));
+    }
+
+    /// Changing the setting moves the summaries at once, and a pin holds
+    /// against it.
+    #[test]
+    fn the_peaks_setting_applies_without_a_restart() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::for_fixture(
+            &config,
+            Arc::new(crate::storage::Memory::new()),
+            "/fallback".into(),
+        )
+        .expect("a fixture desk");
+        let state = shared.shared();
+        let id = RecordingId::new(1);
+        let set = |peaks: Option<&str>| {
+            let config = api::TracksConfig {
+                peaks_directory: peaks.map(PathBuf::from),
+                ..Default::default()
+            };
+            state.set_config(api::TracksConfig::KEY, config.encode().unwrap());
+        };
+
+        assert_eq!(state.peaks_directory(), PathBuf::from("/fallback"));
+
+        set(Some("/moved"));
+        assert_eq!(state.peaks_directory(), PathBuf::from("/moved"));
+        assert_eq!(
+            state.track_files().peaks_path(id),
+            Some(peaks_path(Path::new("/moved"), id))
+        );
+
+        set(None);
+        assert_eq!(state.peaks_directory(), PathBuf::from("/fallback"));
+
+        state.pin_peaks("/flag".into());
+        set(Some("/moved"));
+        assert!(state.peaks_pinned());
+        assert_eq!(state.peaks_directory(), PathBuf::from("/flag"));
     }
 
     #[test]

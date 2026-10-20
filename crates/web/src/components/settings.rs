@@ -202,6 +202,8 @@ pub(crate) enum Msg {
     ClearBind,
     SetTracksDirectory(String),
     BrowseTracksDirectory(bool),
+    SetPeaksDirectory(String),
+    BrowsePeaksDirectory(bool),
     SetZoomFocus(api::ZoomFocus),
     SetReturnOnStop(bool),
     ApplyRestart,
@@ -257,6 +259,8 @@ pub(crate) struct Settings {
     _clock: Listener<()>,
     _autostart: Listener<()>,
     _server: Listener<()>,
+    /// The folders in use are read off the transport.
+    _transport: Listener<()>,
     _peers: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     _graph: Listener<()>,
@@ -271,6 +275,8 @@ pub(crate) struct Settings {
     sizes_anchor: NodeRef,
     /// Whether the recordings folder is being picked.
     browsing_tracks: bool,
+    /// Whether the waveforms folder is being picked.
+    browsing_peaks: bool,
     device: String,
     device_sizes_open: bool,
     device_sizes_anchor: NodeRef,
@@ -346,6 +352,7 @@ impl Component for Settings {
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
         let _server = global.on_server(ctx.link().callback(|()| Msg::Changed));
+        let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
         let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
@@ -367,6 +374,7 @@ impl Component for Settings {
             _clock,
             _autostart,
             _server,
+            _transport,
             _peers,
             _ports,
             _graph,
@@ -380,6 +388,7 @@ impl Component for Settings {
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
             browsing_tracks: false,
+            browsing_peaks: false,
             device: ctx.props().device.as_deref().unwrap_or_default().to_owned(),
             device_sizes_open: false,
             device_sizes_anchor: NodeRef::default(),
@@ -767,6 +776,26 @@ impl Component for Settings {
 
                 let next = api::TracksConfig {
                     directory: (!directory.is_empty()).then(|| std::path::PathBuf::from(directory)),
+                    ..ctx.props().tracks.clone()
+                };
+
+                self.store_tracks(ctx, next);
+                true
+            }
+            Msg::BrowsePeaksDirectory(browsing) => {
+                if self.browsing_peaks == browsing {
+                    return false;
+                }
+
+                self.browsing_peaks = browsing;
+                true
+            }
+            Msg::SetPeaksDirectory(directory) => {
+                let directory = directory.trim();
+
+                let next = api::TracksConfig {
+                    peaks_directory: (!directory.is_empty())
+                        .then(|| std::path::PathBuf::from(directory)),
                     ..ctx.props().tracks.clone()
                 };
 
@@ -2602,30 +2631,56 @@ impl Settings {
 
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let stored = ctx.props().tracks.directory.clone();
+        let tracks = &ctx.props().tracks;
 
-        let value = stored
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-
-        let onchange = link.callback(Msg::SetTracksDirectory);
-        let onreset = link.callback(|()| Msg::SetTracksDirectory(String::new()));
-        let browse_from = if value.is_empty() {
-            self.global.transport().borrow().directory.clone()
-        } else {
-            value.clone()
-        };
-
-        let (in_use, pinned) = {
+        let (in_use, pinned, peaks_in_use, peaks_pinned) = {
             let transport = self.global.transport().borrow();
-            (transport.directory.clone(), transport.pinned)
+            (
+                transport.directory.clone(),
+                transport.pinned,
+                transport.peaks_directory.clone(),
+                transport.peaks_pinned,
+            )
         };
 
         let in_use_hint = if pinned {
             "tracks-directory-pinned-hint"
         } else {
             "tracks-directory-in-use-hint"
+        };
+
+        let peaks_in_use_hint = if peaks_pinned {
+            "peaks-directory-pinned-hint"
+        } else {
+            "peaks-directory-in-use-hint"
+        };
+
+        let recordings = FolderField {
+            label: "tracks-directory",
+            detail: "tracks-directory-detail",
+            placeholder: "tracks-directory-default",
+            reset: "tracks-directory-reset",
+            browse: "tracks-directory-browse",
+            picker_test: "tracks-directory-picker",
+            stored: tracks.directory.as_deref(),
+            in_use: &in_use,
+            browsing: self.browsing_tracks,
+            set: link.callback(Msg::SetTracksDirectory),
+            open: link.callback(Msg::BrowseTracksDirectory),
+        };
+
+        let peaks = FolderField {
+            label: "peaks-directory",
+            detail: "peaks-directory-detail",
+            placeholder: "peaks-directory-default",
+            reset: "peaks-directory-reset",
+            browse: "peaks-directory-browse",
+            picker_test: "peaks-directory-picker",
+            stored: tracks.peaks_directory.as_deref(),
+            in_use: &peaks_in_use,
+            browsing: self.browsing_peaks,
+            set: link.callback(Msg::SetPeaksDirectory),
+            open: link.callback(Msg::BrowsePeaksDirectory),
         };
 
         html! {
@@ -2636,45 +2691,7 @@ impl Settings {
                 />
 
                 if !pinned {
-                    {self.setting(
-                        "tracks-directory",
-                        "tracks-directory-detail",
-                        html! {
-                            <>
-                            <TextInput
-                                test="tracks-directory"
-                                placeholder={self.l10n.text("tracks-directory-default")}
-                                reset_title={self.l10n.text("tracks-directory-reset")}
-                                {value}
-                                {onreset}
-                                {onchange}
-                            >
-                                <button
-                                    type="button"
-                                    class="btn"
-                                    data-test="tracks-directory-browse"
-                                    title={self.l10n.text("tracks-directory-browse")}
-                                    aria-label={self.l10n.text("tracks-directory-browse")}
-                                    aria-haspopup="true"
-                                    aria-expanded={self.browsing_tracks.to_string()}
-                                    onclick={link.callback(|_: MouseEvent| Msg::BrowseTracksDirectory(true))}
-                                >
-                                    <icon name="folder-open" />
-                                </button>
-                            </TextInput>
-                            if self.browsing_tracks {
-                                <FolderPicker
-                                    test="tracks-directory-picker"
-                                    path={browse_from}
-                                    prompt={self.l10n.text("tracks-directory")}
-                                    onchoose={link.callback(Msg::SetTracksDirectory)}
-                                    on_close={link.callback(|()| Msg::BrowseTracksDirectory(false))}
-                                />
-                            }
-                            </>
-                        },
-                        None,
-                    )}
+                    {self.folder_field(recordings)}
                 }
 
                 {self.field("tracks-directory-in-use", in_use_hint, html! {
@@ -2682,7 +2699,21 @@ impl Settings {
                         {if in_use.is_empty() {
                             self.l10n.text("tracks-directory-none").to_string()
                         } else {
-                            in_use
+                            in_use.clone()
+                        }}
+                    </span>
+                })}
+
+                if !peaks_pinned {
+                    {self.folder_field(peaks)}
+                }
+
+                {self.field("peaks-directory-in-use", peaks_in_use_hint, html! {
+                    <span class="form-reading" data-test="peaks-directory-in-use">
+                        {if peaks_in_use.is_empty() {
+                            self.l10n.text("peaks-directory-none").to_string()
+                        } else {
+                            peaks_in_use.clone()
                         }}
                     </span>
                 })}
@@ -2714,6 +2745,66 @@ impl Settings {
                 )}
             </div>
         }
+    }
+
+    /// A folder on the desk's computer: typed, or picked by browsing from the
+    /// stored one, or from the one in use while none is stored.
+    fn folder_field(&self, field: FolderField<'_>) -> Html {
+        let value = field
+            .stored
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+
+        let browse_from = if value.is_empty() {
+            field.in_use.to_owned()
+        } else {
+            value.clone()
+        };
+
+        let set = field.set;
+        let onreset = set.reform(|()| String::new());
+        let open = field.open.reform(|_: MouseEvent| true);
+        let on_close = field.open.reform(|()| false);
+
+        self.setting(
+            field.label,
+            field.detail,
+            html! {
+                <>
+                <TextInput
+                    test={field.label}
+                    placeholder={self.l10n.text(field.placeholder)}
+                    reset_title={self.l10n.text(field.reset)}
+                    {value}
+                    {onreset}
+                    onchange={set.clone()}
+                >
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test={field.browse}
+                        title={self.l10n.text(field.browse)}
+                        aria-label={self.l10n.text(field.browse)}
+                        aria-haspopup="true"
+                        aria-expanded={field.browsing.to_string()}
+                        onclick={open}
+                    >
+                        <icon name="folder-open" />
+                    </button>
+                </TextInput>
+                if field.browsing {
+                    <FolderPicker
+                        test={field.picker_test}
+                        path={browse_from}
+                        prompt={self.l10n.text(field.label)}
+                        onchoose={set}
+                        {on_close}
+                    />
+                }
+                </>
+            },
+            None,
+        )
     }
 
     /// Colours and what the toolbar carries: the two things on this page
@@ -3654,6 +3745,23 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
     let shared = control.is_shared();
 
     (shared, shared && writable && !at_wanted)
+}
+
+/// One folder setting, by the keys its words and test hooks are under.
+struct FolderField<'a> {
+    /// The setting's name and its test hook.
+    label: &'static str,
+    detail: &'static str,
+    placeholder: &'static str,
+    reset: &'static str,
+    /// The browse button's words and its test hook.
+    browse: &'static str,
+    picker_test: &'static str,
+    stored: Option<&'a std::path::Path>,
+    in_use: &'a str,
+    browsing: bool,
+    set: Callback<String>,
+    open: Callback<bool>,
 }
 
 #[cfg(test)]

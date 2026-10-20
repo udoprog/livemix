@@ -13,7 +13,12 @@ pub const TRACKS: &str = "/livemix-takes";
 pub const PEAKS: &str = "/livemix-peaks";
 
 pub fn peaks_path(id: api::RecordingId) -> std::path::PathBuf {
-    crate::tracks::peaks_path(std::path::Path::new(PEAKS), id)
+    peaks_path_in(std::path::Path::new(PEAKS), id)
+}
+
+/// Where a recording's waveform summary is kept under another folder.
+pub fn peaks_path_in(directory: &std::path::Path, id: api::RecordingId) -> std::path::PathBuf {
+    crate::tracks::peaks_path(directory, id)
 }
 
 /// **Start a livemix for a test**, keeping its takes in memory rather than on

@@ -20,6 +20,8 @@ struct Stored {
     #[musli(default, skip_encoding_if = is_default)]
     directory: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
+    peaks_directory: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
     zoom_focus: ZoomFocus,
     #[musli(default, skip_encoding_if = is_default)]
     return_on_stop: bool,
@@ -214,6 +216,9 @@ impl ZoomFocus {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TracksConfig {
     pub directory: Option<PathBuf>,
+    /// Where waveform summaries are kept. They are a cache rebuilt from the
+    /// audio, so a change applies at once and leaves the old folder as it is.
+    pub peaks_directory: Option<PathBuf>,
     pub zoom_focus: ZoomFocus,
     pub snap: bool,
     pub grid: Option<f64>,
@@ -375,6 +380,7 @@ impl TracksConfig {
 
         Some(Self {
             directory: stored.directory.map(PathBuf::from),
+            peaks_directory: stored.peaks_directory.map(PathBuf::from),
             zoom_focus: stored.zoom_focus,
             return_on_stop: stored.return_on_stop,
             snap: stored.snap,
@@ -392,6 +398,10 @@ impl TracksConfig {
             version: VERSION,
             directory: self
                 .directory
+                .as_deref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            peaks_directory: self
+                .peaks_directory
                 .as_deref()
                 .map(|path| path.to_string_lossy().into_owned()),
             zoom_focus: self.zoom_focus,
@@ -465,6 +475,7 @@ mod tests {
     fn a_chosen_directory_survives_the_round_trip() {
         let config = TracksConfig {
             directory: Some(PathBuf::from("/srv/takes")),
+            peaks_directory: Some(PathBuf::from("/srv/peaks")),
             zoom_focus: ZoomFocus::Pointer,
             return_on_stop: true,
             snap: true,
@@ -507,6 +518,7 @@ mod tests {
             TracksConfig::decode(&stored(&payload)),
             Some(TracksConfig {
                 directory: None,
+                peaks_directory: None,
                 zoom_focus: ZoomFocus::Playhead,
                 return_on_stop: false,
                 snap: false,

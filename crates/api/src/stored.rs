@@ -163,6 +163,7 @@ mod tests {
             "TracksConfig",
             TracksConfig {
                 directory: Some("/takes".into()),
+                peaks_directory: Some("/peaks".into()),
                 zoom_focus: ZoomFocus::Pointer,
                 snap: true,
                 grid: Some(0.25),
