@@ -860,9 +860,25 @@ impl api::RouteFacts for Facts<'_, '_> {
         Some(self.0.ports().lock().get(&port)?.direction)
     }
 
-    fn order(&self, host: ChainHost, plugin: api::PluginId) -> Option<u32> {
+    fn feed_holds(
+        &self,
+        host: ChainHost,
+        source: api::PluginId,
+        output: u8,
+        plugin: api::PluginId,
+    ) -> bool {
         let plugins = self.0.plugins().lock();
-        Some(plugins.get(&host)?.iter().find(|p| p.id == plugin)?.order)
+
+        let Some(chain) = plugins.get(&host) else {
+            return false;
+        };
+
+        api::feed_holds(
+            chain,
+            plugin,
+            api::KeySource::from_output(source, output, ChannelMap::AUTO),
+            |p| dsp::descriptor(p.kind).outputs.len(),
+        )
     }
 
     fn notes_input(&self, host: ChainHost, plugin: api::PluginId, input: u8) -> bool {

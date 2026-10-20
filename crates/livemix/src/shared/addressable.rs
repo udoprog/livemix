@@ -2248,17 +2248,6 @@ mod tests {
                 RouteVoid::TapBus,
             ),
             (
-                RouteAddress::Chain {
-                    host: on_bus,
-                    plugin: synth,
-                    side: Direction::Input,
-                    index: notes,
-                    from: None,
-                    to: None,
-                },
-                RouteVoid::Signal,
-            ),
-            (
                 RouteAddress::Feed {
                     host: on_bus,
                     source: bus_reverb,

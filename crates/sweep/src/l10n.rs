@@ -26,12 +26,13 @@ const SUFFIXES: [&str; 3] = ["-hint", "-detail", "-device"];
 /// resolves it. This sweep reads one crate's sources, so those spellings are out
 /// of its reach, and `l10n::tests::every_key_the_wire_contract_names_resolves`
 /// is what stands in for it.
-const FAMILIES: [&str; 5] = [
+const FAMILIES: [&str; 6] = [
     "clock-backend-",
     "direction-",
     "fx-kind-",
     "fx-tag-",
     "insertion-",
+    "routing-void-",
 ];
 
 /// The calls that name a key as a literal.

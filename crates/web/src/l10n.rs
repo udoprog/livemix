@@ -119,7 +119,8 @@ mod tests {
                     .iter()
                     .map(|direction| direction.long()),
             )
-            .chain(api::AudioBackendKind::ALL.iter().map(|kind| kind.title()));
+            .chain(api::AudioBackendKind::ALL.iter().map(|kind| kind.title()))
+            .chain(api::RouteVoid::ALL.iter().map(|void| void.key()));
 
         for key in keys {
             assert!(

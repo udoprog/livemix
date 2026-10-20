@@ -435,13 +435,24 @@ pub enum RouteVoid {
     Tap,
     /// A bus fed from an effect not on an input strip.
     TapBus,
-    /// Audio into an input that takes notes.
+    /// An effect's audio into another's notes input, which only its chain
+    /// feeds.
     Signal,
     /// An effect feeding itself or one before it.
     FeedBack,
 }
 
 impl RouteVoid {
+    pub const ALL: [RouteVoid; 7] = [
+        RouteVoid::Side,
+        RouteVoid::Key,
+        RouteVoid::NotesKey,
+        RouteVoid::Tap,
+        RouteVoid::TapBus,
+        RouteVoid::Signal,
+        RouteVoid::FeedBack,
+    ];
+
     /// The message the matrix shows on such a cell.
     pub fn key(self) -> &'static str {
         match self {
@@ -464,20 +475,22 @@ impl fmt::Display for RouteVoid {
             RouteVoid::NotesKey => "an instrument's notes come only through its chain",
             RouteVoid::Tap => "routing an effect back to its own strip would feed back",
             RouteVoid::TapBus => "only effects on input strips can feed a bus",
-            RouteVoid::Signal => "audio cannot reach an input that takes notes",
+            RouteVoid::Signal => "an effect's audio cannot reach an input that takes notes",
             RouteVoid::FeedBack => "an effect can only feed one after it in the same chain",
         })
     }
 }
 
-/// What [`RouteAddress::void`] needs to know about the desk. Each answers
-/// `None` or `false` for something that is not there, which is left for the
-/// lookup of the crossing itself to refuse.
+/// What [`RouteAddress::void`] needs to know about the desk: the server
+/// answers from what it holds, the routing matrix from the two lines it is
+/// crossing.
 pub trait RouteFacts {
-    /// Which side a strip port is on.
+    /// Which side a strip port is on, or `None` where that is not known. A
+    /// port on no known side routes nowhere.
     fn direction(&self, port: PortId) -> Option<Direction>;
-    /// Where an effect stands in its chain.
-    fn order(&self, host: ChainHost, plugin: PluginId) -> Option<u32>;
+    /// Whether `source`'s `output` can feed `plugin` in `host`'s chain, which
+    /// is [`crate::feed_holds`] asked of that chain.
+    fn feed_holds(&self, host: ChainHost, source: PluginId, output: u8, plugin: PluginId) -> bool;
     /// Whether an effect's input takes notes rather than audio.
     fn notes_input(&self, host: ChainHost, plugin: PluginId, input: u8) -> bool;
 }
@@ -488,11 +501,7 @@ impl RouteAddress {
     /// to work a void one, and the address listing leaves it out. Crossings
     /// with the machine are judged by `crossing::scope` instead.
     pub fn void(self, facts: &impl RouteFacts) -> Option<RouteVoid> {
-        let wrong = |port: PortId, want: Direction| {
-            facts
-                .direction(port)
-                .is_some_and(|direction| direction != want)
-        };
+        let wrong = |port: PortId, want: Direction| facts.direction(port) != Some(want);
 
         match self {
             RouteAddress::Send { port, .. } => {
@@ -542,30 +551,16 @@ impl RouteAddress {
                 ChainHost::Port { id } if !wrong(id, Direction::Input) => None,
                 _ => Some(RouteVoid::TapBus),
             },
-            RouteAddress::Chain {
-                host,
-                plugin,
-                side: Direction::Input,
-                index,
-                ..
-            } => facts
-                .notes_input(host, plugin, index)
-                .then_some(RouteVoid::Signal),
             RouteAddress::Chain { .. } | RouteAddress::Link { .. } => None,
             RouteAddress::Feed {
                 host,
                 source,
+                output,
                 plugin,
                 input,
                 ..
             } => {
-                let backward = source == plugin
-                    || matches!(
-                        (facts.order(host, source), facts.order(host, plugin)),
-                        (Some(source), Some(plugin)) if source >= plugin
-                    );
-
-                if backward {
+                if source == plugin || !facts.feed_holds(host, source, output, plugin) {
                     Some(RouteVoid::FeedBack)
                 } else if facts.notes_input(host, plugin, input) {
                     Some(RouteVoid::Signal)

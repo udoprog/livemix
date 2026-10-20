@@ -246,6 +246,50 @@ struct Run {
     lines: Vec<Line>,
 }
 
+/// What [`api::RouteAddress::void`] is told of a crossing by the two lines
+/// meeting at it, and by `feeds` of the chain they stand in.
+struct LineFacts<'a, F> {
+    lines: [&'a Line; 2],
+    feeds: F,
+}
+
+impl<F> api::RouteFacts for LineFacts<'_, F>
+where
+    F: Fn(ChainHost, PluginId, u8, PluginId) -> bool,
+{
+    /// A port's own line says its side; failing that, an effect's line says
+    /// the side of the strip hosting it.
+    fn direction(&self, port: PortId) -> Option<Direction> {
+        let own = self.lines.iter().find_map(|line| match line.end {
+            End::Port(id) if id == port => Some(line.side),
+            _ => None,
+        });
+
+        if let Some(side) = own {
+            return side;
+        }
+
+        self.lines.iter().find_map(|line| match line.end {
+            End::Out(ChainHost::Port { id }, ..) | End::In(ChainHost::Port { id }, ..)
+                if id == port =>
+            {
+                line.slot.and_then(|slot| slot.hosted_on)
+            }
+            _ => None,
+        })
+    }
+
+    fn feed_holds(&self, host: ChainHost, source: PluginId, output: u8, plugin: PluginId) -> bool {
+        (self.feeds)(host, source, output, plugin)
+    }
+
+    fn notes_input(&self, host: ChainHost, plugin: PluginId, input: u8) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.end == End::In(host, plugin, input) && line.signal.is_midi())
+    }
+}
+
 /// Where one source line meets one destination line.
 enum Crossing {
     Route(Cell),
@@ -264,7 +308,45 @@ impl Crossing {
     /// half a source gives it and hands a destination the half that
     /// destination's wire is. So a send and a bus output cross the signals and
     /// a direct out does not.
+    ///
+    /// Which assignment crossings exist at all is [`api::RouteAddress::void`]'s
+    /// to say, the one rule the server refuses writes by; this only forms the
+    /// cell it is asked of. Every feed is taken to hold here, where no chain is
+    /// at hand; [`Self::fed`] answers that from one.
     fn of(from: &Line, to: &Line) -> Self {
+        Self::fed(from, to, |_, _, _, _| true)
+    }
+
+    /// [`Self::of`], with `feeds` saying whether a feed between two effects in
+    /// one chain holds there.
+    fn fed(
+        from: &Line,
+        to: &Line,
+        feeds: impl Fn(ChainHost, PluginId, u8, PluginId) -> bool,
+    ) -> Self {
+        let crossing = Self::formed(from, to);
+
+        let Crossing::Route(cell) = crossing else {
+            return crossing;
+        };
+
+        if matches!(cell, Cell::Link { .. }) {
+            return crossing;
+        }
+
+        let facts = LineFacts {
+            lines: [from, to],
+            feeds,
+        };
+
+        match cell.address().void(&facts) {
+            Some(void) => Crossing::Void(void.key()),
+            None => crossing,
+        }
+    }
+
+    /// The cell two ends would make, or why they make none at all.
+    fn formed(from: &Line, to: &Line) -> Self {
         let (a, b) = (from.channel, to.channel);
 
         let machine = matches!(from.end, End::Graph(..)) || matches!(to.end, End::Graph(..));
@@ -345,14 +427,6 @@ impl Crossing {
             _ => {}
         }
 
-        if matches!(from.end, End::Port(_)) && from.side != Some(Direction::Input) {
-            return Self::Void("routing-void-side");
-        }
-
-        if matches!(to.end, End::Port(_)) && to.side != Some(Direction::Output) {
-            return Self::Void("routing-void-side");
-        }
-
         match (from.end, to.end) {
             (End::Port(port), End::Bus(bus)) => Self::Route(Cell::Input {
                 bus,
@@ -366,18 +440,6 @@ impl Crossing {
                 from: a,
                 to: b,
             }),
-            // **A notes input is fed by the chain it stands in and by nothing
-            // else.** A detector key is an audio signal captured from another
-            // strip, and there is no such capture for events -- so a port's MIDI
-            // endpoint against a plugin's notes input would be a key that
-            // delivered nothing at all. Notes reach a plugin through the bus its
-            // strip is sent to.
-            (End::Port(_), End::In(..)) if to.signal.is_midi() => {
-                Self::Void("routing-void-notes-key")
-            }
-            (End::Port(port), End::In(host, ..)) if host == (ChainHost::Port { id: port }) => {
-                Self::Void("routing-void-key")
-            }
             (End::Port(port), End::In(host, plugin, input)) => Self::Route(Cell::Key {
                 host,
                 plugin,
@@ -392,9 +454,6 @@ impl Crossing {
                 from: a,
                 to: b,
             }),
-            (End::Out(host, ..), End::Port(port)) if host == (ChainHost::Port { id: port }) => {
-                Self::Void("routing-void-tap")
-            }
             (End::Out(host, plugin, output), End::Port(port)) => Self::Route(Cell::Tap {
                 host,
                 plugin,
@@ -403,25 +462,14 @@ impl Crossing {
                 from: a,
                 to: b,
             }),
-            // A bus takes its sources after the input ports have been read and
-            // at or before every other chain there is, so only an input port's
-            // chain can reach one in the same cycle.
-            (End::Out(host, plugin, output), End::Bus(bus))
-                if from.slot.and_then(|slot| slot.hosted_on) == Some(Direction::Input) =>
-            {
-                Self::Route(Cell::Tap {
-                    host,
-                    plugin,
-                    output,
-                    target: TapTarget::Bus { id: bus },
-                    from: a,
-                    to: b,
-                })
-            }
-            (End::Out(..), End::Bus(_)) => Self::Void("routing-void-tap-bus"),
-            // Which way round two effects stand in their chain is the chain's to
-            // say, so a backward or self feed is voided where the cell is drawn;
-            // see `Routing::tick`.
+            (End::Out(host, plugin, output), End::Bus(bus)) => Self::Route(Cell::Tap {
+                host,
+                plugin,
+                output,
+                target: TapTarget::Bus { id: bus },
+                from: a,
+                to: b,
+            }),
             (End::Out(from_host, ..), End::In(to_host, ..)) if from_host != to_host => {
                 Self::Void("routing-void-feed-across")
             }
@@ -456,7 +504,10 @@ fn probes(kind: RoutingKind) -> Vec<Line> {
         slot: None,
     };
 
-    let own = PortId::new(1);
+    let own = |direction| match direction {
+        Direction::Input => PortId::new(1),
+        Direction::Output => PortId::new(2),
+    };
 
     match kind {
         RoutingKind::Devices => vec![line(
@@ -467,8 +518,12 @@ fn probes(kind: RoutingKind) -> Vec<Line> {
             false,
         )],
         RoutingKind::Buses => vec![line(End::Bus(BusId::new(1)), None, false)],
-        RoutingKind::Ports(direction) => vec![line(End::Port(own), Some(direction), false)],
-        RoutingKind::Control(direction) => vec![line(End::Port(own), Some(direction), true)],
+        RoutingKind::Ports(direction) => {
+            vec![line(End::Port(own(direction)), Some(direction), false)]
+        }
+        RoutingKind::Control(direction) => {
+            vec![line(End::Port(own(direction)), Some(direction), true)]
+        }
     }
 }
 
@@ -2484,18 +2539,9 @@ impl Routing {
         effects: &[Effect],
         graphs: &Graphs<'_>,
     ) -> Html {
-        let crossing = match Crossing::of(from, to) {
-            Crossing::Route(Cell::Feed {
-                host,
-                source,
-                output,
-                plugin,
-                ..
-            }) if !feed_forward(&self.global, host, source, output, plugin) => {
-                Crossing::Void("routing-void-feed-back")
-            }
-            crossing => crossing,
-        };
+        let crossing = Crossing::fed(from, to, |host, source, output, plugin| {
+            feed_forward(&self.global, host, source, output, plugin)
+        });
 
         match crossing {
             Crossing::Route(cell @ Cell::Link { row, port, channel }) => {
