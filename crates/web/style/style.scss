@@ -62,6 +62,7 @@
     @include meta.load-css('latency');
     @include meta.load-css('systray');
     @include meta.load-css('help');
+    @include meta.load-css('figure');
     @include meta.load-css('shortcuts');
     @include meta.load-css('chrome');
 }

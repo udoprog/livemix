@@ -336,6 +336,12 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   where something is wrong; the full explanation goes in help (`Help`, the `?`
   mark), never as a paragraph in the body. A setting locked by a startup option
   says so in its own help.
+- **Manual figures:** a diagram in the help is drawn from the app's own
+  pieces (`components/figure.rs`, named in a `livemix` fence like a demo),
+  never shipped as a picture: strip name chips in their desk colours,
+  `section-label` headings, wires in the hint colour, and the pre/post-fader
+  tints, so it follows the theme and reads at the docked width. It stands in
+  the same frameless `$sunken-color` well as a demo.
 - **Errors:** a card in the place of the content it replaces, with the message
   and its action (Try again) on one line: `.error-card`, with
   `error-card-icon`, `error-card-text` and an `error-card-action` button.

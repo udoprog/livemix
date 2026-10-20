@@ -343,6 +343,8 @@ pub(crate) use self::help::Help;
 mod demo;
 pub(crate) use self::demo::demo;
 
+mod figure;
+
 mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 

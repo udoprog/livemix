@@ -101,6 +101,10 @@ listening mix does not feed back into itself.
 Meters, analyzers, routes, recordings and solo can read different points in a
 strip's signal path:
 
+```livemix
+taps
+```
+
 | Tap | Signal included |
 | --- | --- |
 | Pre-fader | Input before pre-fader effects. |

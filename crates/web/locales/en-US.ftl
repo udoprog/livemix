@@ -2714,6 +2714,12 @@ help-search-hint = Search every page of the manual. Enter goes to the next occur
 help-search-clear = Clear the search
 help-previous = Previous match
 help-forward = Next match
+help-figure-signal-path = Four input channels feed the main bus, which feeds the main output.
+help-figure-taps = A strip's signal path from top to bottom: the input, pre-fader effects, fader and mute, then post-fader effects, with a tap point after each.
+help-figure-input = Input
+help-figure-pre-fx = Pre-fader effects
+help-figure-fader = Fader and mute
+help-figure-post-fx = Post-fader effects
 
 window-close-others = Close other windows
 

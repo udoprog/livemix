@@ -264,7 +264,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                 <span class="joined">
                     <input
                         type="search"
-                        class="input-text fill"
+                        class="input-text soft-field fill"
                         data-test="help-search"
                         placeholder={l10n.text("help-search")}
                         title={l10n.text("help-search-hint")}
@@ -379,8 +379,8 @@ pub(crate) fn Help(props: &Props) -> Html {
                     />
 
                     {col_with(classes!("fill"), [
-                        html! { <h2 data-test="help-title">{page.title.clone()}</h2> },
-                        html! { <p class="form-hint">{l10n.text(page.kind.key())}</p> },
+                        html! { <h2 class="help-title" data-test="help-title">{page.title.clone()}</h2> },
+                        html! { <p class="help-kind">{l10n.text(page.kind.key())}</p> },
                     ])}
 
                     <button

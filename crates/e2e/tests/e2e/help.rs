@@ -19,6 +19,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 /// The windows menu, and the row in it that asks for the introduction back.
 const WINDOWS: &str = "[data-test='toolbar-windows']";
 const SHOW_HELP: &str = "[data-test='toolbar-help']";
+const FIGURE: &str = ".flow-figure[role='img']";
 
 /// **A livemix nobody has answered introduces itself**, and the introduction is
 /// prose with a picture in it rather than a paragraph of chrome.
@@ -33,7 +34,7 @@ pub async fn the_introduction_is_shown_over_the_workspace(
     driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
 
     driver.wait_count(&format!("{BODY} h2"), 3).await?;
-    driver.wait_count(&format!("{BODY} img"), 1).await?;
+    driver.wait_count(&format!("{BODY} {FIGURE}"), 1).await?;
 
     let base = driver.find_one_by("body").await?.css("font-size").await?;
     let base = base.trim_end_matches("px").parse::<f64>()?;
@@ -76,16 +77,21 @@ pub async fn the_introduction_is_shown_over_the_workspace(
         );
     }
 
-    let src = driver
-        .find_one_by(&format!("{BODY} img"))
+    let label = driver
+        .find_one_by(&format!("{BODY} {FIGURE}"))
         .await?
-        .attr("src")
+        .attr("aria-label")
         .await?;
 
-    assert!(
-        src.starts_with("data:image/svg+xml;base64,"),
-        "the picture is bundled rather than fetched: {src}"
+    ensure!(
+        !label.trim().is_empty(),
+        "the signal path figure says what it shows"
     );
+
+    driver
+        .wait_count(&format!("{BODY} {FIGURE} .flow-inputs > .flow-strip"), 4)
+        .await?;
+    driver.wait_count(&format!("{BODY} img"), 0).await?;
 
     driver.wait_count(EDIT, 1).await?;
     let blocked = driver.find_one_by(EDIT).await?.click().await;

@@ -32,14 +32,24 @@ help-overlay {
 
     > header {
         display: flex;
-        align-items: flex-start;
-        gap: $text-gap;
-
-        h2 {
-            margin: 0;
-            color: $heading-color;
-        }
+        align-items: center;
+        gap: $padding-lg;
     }
+}
+
+.help-title {
+    margin: 0;
+    color: $heading-color;
+    font-size: $font-size-headline;
+    font-weight: 600;
+    line-height: $line-height-heading;
+}
+
+.help-kind {
+    @include section-label;
+
+    margin: 0;
+    font-size: $font-size-detail;
 }
 
 .help-answers {
@@ -141,6 +151,17 @@ help-body {
         font-size: $text-xl;
     }
 
+    h2 {
+        padding-top: $padding-xl;
+        border-top: $ring-width solid $border-color;
+        font-weight: 600;
+    }
+
+    > h2:first-child {
+        padding-top: 0;
+        border-top: 0;
+    }
+
     h3 {
         font-size: 1.1em;
         margin-top: $padding-lg;
@@ -236,12 +257,11 @@ help-body {
 
     .help-demo {
         max-height: 22rem;
-        padding: $padding;
-        border-radius: $border-radius;
+        margin: $padding-lg 0;
+        padding: $padding-lg;
+        border-radius: $border-radius-xl;
         background: $sunken-color;
         overflow: auto;
-
-        @include ring($border-color);
     }
 
     .help-demo[data-demo="solo"],

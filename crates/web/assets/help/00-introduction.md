@@ -7,7 +7,9 @@ livemix mixes audio from devices and applications. Use channels to adjust
 individual sources, buses to combine them, and outputs to send the mix to
 speakers, headphones or another application.
 
-![Four input channels feed the main bus, which feeds main out.](signal-path.svg)
+```livemix
+signal-path
+```
 
 A new mixer has four inputs, **Ch 1** to **Ch 4**, feeding the **main** bus.
 That bus feeds **main out**. Connect a source and an output device to hear it.

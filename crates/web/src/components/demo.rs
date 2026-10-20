@@ -69,7 +69,7 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
         "midi-channel" => Some(html! { <MidiBandsDemo /> }),
         "compressor" => Some(html! { <CompressorDemo /> }),
         "related-toolbar" => Some(html! { <RelatedToolbarDemo /> }),
-        _ => None,
+        name => super::figure::figure(name),
     }
 }
 
