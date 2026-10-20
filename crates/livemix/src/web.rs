@@ -1061,6 +1061,9 @@ pub struct Launched {
     /// [`crate::Application::with_pinned_ports`].
     pub pinned: bool,
     pub satellite: bool,
+    /// Addresses offered in place of the machine's interfaces; see
+    /// [`crate::Application::with_interfaces`].
+    pub interfaces: Option<Vec<system::Interface>>,
 }
 
 struct Bound {
@@ -1068,6 +1071,7 @@ struct Bound {
     launched: Option<api::Bind>,
     overridden: bool,
     satellite: bool,
+    interfaces: Option<Vec<system::Interface>>,
 }
 
 /// Says, once it is dropped, that this server is going away.
@@ -1107,6 +1111,7 @@ pub async fn serve(
         launched: launched.bind,
         overridden: launched.overridden,
         satellite: launched.satellite,
+        interfaces: launched.interfaces,
     });
 
     let (closing, closed) = tokio::sync::watch::channel(false);
@@ -2192,7 +2197,12 @@ async fn handler(
         taking: &crate::network::Offer,
         logging: &dyn logging::Log,
     ) -> api::ServerEvent {
-        let mut addresses = system::interfaces()
+        let interfaces = match &bound.interfaces {
+            Some(interfaces) => interfaces.clone(),
+            None => system::interfaces(),
+        };
+
+        let mut addresses = interfaces
             .into_iter()
             .map(|interface| api::ServerAddress {
                 loopback: interface.address.is_loopback(),

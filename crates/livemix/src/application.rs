@@ -288,6 +288,7 @@ pub struct Application<F = Pending<Exit>> {
     listen_override: bool,
     pinned_ports: bool,
     satellite: bool,
+    interfaces: Option<Vec<system::Interface>>,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
     tracks_override: Option<PathBuf>,
@@ -332,6 +333,7 @@ impl Application {
             listen_override: false,
             pinned_ports: false,
             satellite: false,
+            interfaces: None,
             serve_dir: None,
             tracks_dir: None,
             tracks_override: None,
@@ -603,6 +605,13 @@ where
         self
     }
 
+    /// Offer these addresses in place of the machine's own interfaces, so a
+    /// test desk draws the same address menu on every host.
+    pub(crate) fn with_interfaces(mut self, interfaces: Vec<system::Interface>) -> Self {
+        self.interfaces = Some(interfaces);
+        self
+    }
+
     /// Modify the application with a custom shutdown future.
     #[inline]
     pub fn with_shutdown<U>(self, shutdown: U) -> Application<U>
@@ -630,6 +639,7 @@ where
             listen_override: self.listen_override,
             pinned_ports: self.pinned_ports,
             satellite: self.satellite,
+            interfaces: self.interfaces,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
             tracks_override: self.tracks_override,
@@ -832,6 +842,7 @@ where
                 overridden: self.listen_override,
                 pinned: self.pinned_ports,
                 satellite: self.satellite,
+                interfaces: self.interfaces,
             },
             stopping.clone(),
             self.serve_dir,

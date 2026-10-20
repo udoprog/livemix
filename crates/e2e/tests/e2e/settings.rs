@@ -2,6 +2,7 @@
 
 use api::GraphConfig;
 use e2e::prelude::*;
+use livemix::testing::LONG_ADDRESS;
 
 /// The settings row of the toolbar's windows menu, and the picker that opens
 /// the pages.
@@ -2696,8 +2697,72 @@ pub async fn the_network_fields_share_a_right_edge(
     Ok(())
 }
 
-/// An offered IPv6 address longer than a narrow menu is wide.
-const LONG_ADDRESS: &str = "2001:db8:85a3:1234:5678:8a2e:370:7334";
+/// Wait for every one of `items` to fit inside `menu`, and say which did not
+/// if they never do.
+///
+/// An open menu is placed again whenever it re-renders after its size
+/// changed, which the inline width this test forces on it does, and any server
+/// event can be the re-render. A menu that moved while its contents were
+/// measured is therefore measured again rather than read against edges it has
+/// already left.
+async fn menu_holds(
+    driver: &TestDriver,
+    menu: &TestElement,
+    items: &[TestElement],
+    what: &str,
+) -> Result<()> {
+    let mut trouble = None;
+
+    let held = driver
+        .wait_until(
+            format!("the {what} menu to hold what it offers"),
+            async || {
+                trouble = menu_trouble(menu, items).await?;
+                Ok(trouble.is_none())
+            },
+        )
+        .await;
+
+    if let Some(trouble) = trouble {
+        bail!("in the {what} menu, {trouble}");
+    }
+
+    held
+}
+
+/// What keeps `items` from fitting `menu`, if anything: one that reaches past
+/// the menu's edges or has more to show than room for, or the menu moving
+/// while they were measured.
+async fn menu_trouble(menu: &TestElement, items: &[TestElement]) -> Result<Option<String>> {
+    let bounds = menu.rect().await?;
+
+    for item in items {
+        let rect = item.rect().await?;
+        let visible = item.prop("clientWidth").await?.parse::<f64>()?;
+        let content = item.prop("scrollWidth").await?.parse::<f64>()?;
+
+        if rect.x < bounds.x
+            || rect.x + rect.width > bounds.x + bounds.width + 1.0
+            || content > visible + 1.0
+        {
+            return Ok(Some(format!(
+                "{:?} needs horizontal room outside the menu: {rect:?} \
+                 showing {visible} of {content} inside {bounds:?}",
+                item.text().await?
+            )));
+        }
+    }
+
+    let after = menu.rect().await?;
+
+    if (after.x, after.width) != (bounds.x, bounds.width) {
+        return Ok(Some(format!(
+            "the menu moved while measured, from {bounds:?} to {after:?}"
+        )));
+    }
+
+    Ok(None)
+}
 
 #[tracing::instrument(skip_all)]
 pub async fn address_choices_keep_selection_separate_from_custom_input(
@@ -2734,28 +2799,23 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
             let rows = driver
                 .find_all(By::Css(&format!("[data-test='{host}-row']")))
                 .await?;
-            let last = rows.last().context("no offered address rows")?;
-            let cells = last.find_all(By::Css("span")).await?;
-            ensure!(cells.len() == 2);
-            driver.set_text(&cells[1], LONG_ADDRESS).await?;
-            let bounds = menu.rect().await?;
+            let mut items = Vec::new();
+            let mut long = None;
+            for row in rows {
+                let found = row.find_all(By::Css("span")).await?;
+                ensure!(found.len() == 2);
+                if found[1].text().await?.replace(char::is_whitespace, "") == LONG_ADDRESS {
+                    long = Some(items.len() + 1);
+                }
+                items.push(row);
+                items.extend(found);
+            }
+            let cells = long
+                .and_then(|at| items.get(at..at + 2))
+                .with_context(|| format!("the {host} menu offers no {LONG_ADDRESS} row"))?;
             let spill = driver.overflowing(&menu).await?;
             ensure!(spill.is_empty(), "{host} {size} menu overflows: {spill:?}");
-            for row in &rows {
-                for item in std::iter::once(row).chain(&row.find_all(By::Css("span")).await?) {
-                    let rect = item.rect().await?;
-                    let visible = item.prop("clientWidth").await?.parse::<f64>()?;
-                    let content = item.prop("scrollWidth").await?.parse::<f64>()?;
-                    ensure!(
-                        rect.x >= bounds.x
-                            && rect.x + rect.width <= bounds.x + bounds.width + 1.0
-                            && content <= visible + 1.0,
-                        "{:?} needs horizontal room outside the {host} {size} menu",
-                        item.text().await?
-                    );
-                }
-            }
-            ensure!(cells[1].text().await?.replace(char::is_whitespace, "") == LONG_ADDRESS);
+            menu_holds(driver, &menu, &items, &format!("{host} {size}")).await?;
             ensure!(!cells[0].text().await?.trim().is_empty());
             let wrapped = cells[1].rect().await?.height > cells[0].rect().await?.height * 1.5;
             ensure!(
@@ -2811,14 +2871,7 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
                 .snapshot(&format!("{host}-{size}-custom-disabled-style"))
                 .await?;
             driver.set_class(&button, "disabled", false).await?;
-            let bounds = menu.rect().await?;
-            for item in [&button, &field] {
-                let rect = item.rect().await?;
-                ensure!(
-                    rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width,
-                    "custom control escapes {host} {size} menu"
-                );
-            }
+            menu_holds(driver, &menu, &[button, field], &format!("{host} {size}")).await?;
             let offered = format!("[data-test='{host}-row']");
             driver.find_nth(&offered, 0).await?.focus().await?;
             driver.press_key(Key::Enter).await?;

@@ -21,6 +21,38 @@ pub fn peaks_path_in(directory: &std::path::Path, id: api::RecordingId) -> std::
     crate::tracks::peaks_path(directory, id)
 }
 
+/// The longest an IPv6 address is ever written, offered by [`interfaces`] so
+/// a test can see how the address menu lays it out.
+pub const LONG_ADDRESS: &str = "fd12:3456:789a:bcde:f012:3456:789a:bcde";
+
+/// The interfaces a test desk offers in place of the host's own, so what the
+/// address menu shows does not depend on the machine running the suite. The
+/// last carries [`LONG_ADDRESS`] under a name as long as Linux allows.
+pub fn interfaces() -> Vec<system::Interface> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    let interface = |name: &str, address: IpAddr| system::Interface {
+        name: name.to_owned(),
+        address,
+    };
+
+    vec![
+        interface("lo", IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        interface("lo", IpAddr::V6(Ipv6Addr::LOCALHOST)),
+        interface("enp13s0", IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
+        interface(
+            "enp13s0",
+            IpAddr::V6(Ipv6Addr::new(0xfd12, 0x3456, 0x789a, 0, 0, 0, 0, 0x10)),
+        ),
+        interface(
+            "enx0123456789ab",
+            IpAddr::V6(Ipv6Addr::new(
+                0xfd12, 0x3456, 0x789a, 0xbcde, 0xf012, 0x3456, 0x789a, 0xbcde,
+            )),
+        ),
+    ]
+}
+
 /// **Start a livemix for a test**, keeping its takes in memory rather than on
 /// the machine running the suite, and its listener and datagrams off the
 /// machine's real ports.
@@ -65,6 +97,7 @@ pub fn seeded(
             .with_tracks_dir(TRACKS)
             .with_peaks_dir(PEAKS)
             .with_pinned_ports()
+            .with_interfaces(interfaces())
             .without_ctrl_c(),
         storage,
     )
@@ -284,4 +317,18 @@ pub(crate) fn assert_export_json(text: &str) {
     }
 
     visit(&api::value_from_json(text).expect("valid export JSON"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_address_is_offered_as_written() {
+        let offered = super::interfaces()
+            .into_iter()
+            .map(|interface| interface.address.to_string())
+            .collect::<Vec<_>>();
+
+        assert!(offered.iter().any(|address| address == super::LONG_ADDRESS));
+        assert_eq!(super::LONG_ADDRESS.len(), 39);
+    }
 }
