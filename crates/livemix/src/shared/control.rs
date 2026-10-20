@@ -238,8 +238,19 @@ impl SharedState<'_> {
         }
     }
 
-    /// Whether one crossing of the routing matrix is carrying anything.
+    /// Why the routing matrix never offers this crossing, if it does not:
+    /// [`RouteAddress::void`] asked of what this desk holds.
+    pub(crate) fn route_void(&self, route: RouteAddress) -> Option<api::RouteVoid> {
+        route.void(&Facts(self))
+    }
+
+    /// Whether one crossing of the routing matrix is carrying anything. A
+    /// crossing the matrix voids has no position, so nothing reads or maps it.
     fn route_on(&self, route: RouteAddress) -> Option<bool> {
+        if self.route_void(route).is_some() {
+            return None;
+        }
+
         if let RouteAddress::Link { row, port, channel } = route {
             return Some(self.crossing(row, port, channel)?.is_on());
         }
@@ -250,8 +261,14 @@ impl SharedState<'_> {
         Some(map.covers(from, to, widths))
     }
 
-    /// Work one crossing of the routing matrix, on or off.
+    /// Work one crossing of the routing matrix, on or off. One the matrix
+    /// voids is refused, however its address arrived.
     fn apply_route(&self, route: RouteAddress, on: bool) {
+        if let Some(void) = self.route_void(route) {
+            tracing::debug!(%route, %void, "Refused a crossing the matrix voids");
+            return;
+        }
+
         if let RouteAddress::Link { row, port, channel } = route {
             let Some(held) = self.crossing(row, port, channel) else {
                 return;
@@ -831,6 +848,40 @@ impl SharedState<'_> {
             }
             StripControl::Tap => {}
         }
+    }
+}
+
+/// What [`RouteAddress::void`] asks of the desk, each answer under its own
+/// lock.
+struct Facts<'a, 'b>(&'a SharedState<'b>);
+
+impl api::RouteFacts for Facts<'_, '_> {
+    fn direction(&self, port: PortId) -> Option<Direction> {
+        Some(self.0.ports().lock().get(&port)?.direction)
+    }
+
+    fn order(&self, host: ChainHost, plugin: api::PluginId) -> Option<u32> {
+        let plugins = self.0.plugins().lock();
+        Some(plugins.get(&host)?.iter().find(|p| p.id == plugin)?.order)
+    }
+
+    fn notes_input(&self, host: ChainHost, plugin: api::PluginId, input: u8) -> bool {
+        let kind = {
+            let plugins = self.0.plugins().lock();
+
+            let Some(plugin) = plugins
+                .get(&host)
+                .and_then(|chain| chain.iter().find(|p| p.id == plugin))
+            else {
+                return false;
+            };
+
+            plugin.kind
+        };
+
+        dsp::descriptor(kind)
+            .role(usize::from(input))
+            .is_some_and(|role| role.is_midi())
     }
 }
 

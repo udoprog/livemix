@@ -420,7 +420,162 @@ pub enum RouteAddress {
     },
 }
 
+/// Why the routing matrix never offers a crossing: it names two ends that
+/// exist, but could never carry anything between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteVoid {
+    /// A port on the wrong side: a send or key from an output, a delivery,
+    /// direct out or tap to an input.
+    Side,
+    /// A detector keyed from the strip it already reads.
+    Key,
+    /// A key into an instrument's notes input, which only its chain feeds.
+    NotesKey,
+    /// An effect routed back to the strip that hosts it.
+    Tap,
+    /// A bus fed from an effect not on an input strip.
+    TapBus,
+    /// Audio into an input that takes notes.
+    Signal,
+    /// An effect feeding itself or one before it.
+    FeedBack,
+}
+
+impl RouteVoid {
+    /// The message the matrix shows on such a cell.
+    pub fn key(self) -> &'static str {
+        match self {
+            RouteVoid::Side => "routing-void-side",
+            RouteVoid::Key => "routing-void-key",
+            RouteVoid::NotesKey => "routing-void-notes-key",
+            RouteVoid::Tap => "routing-void-tap",
+            RouteVoid::TapBus => "routing-void-tap-bus",
+            RouteVoid::Signal => "routing-void-signal",
+            RouteVoid::FeedBack => "routing-void-feed-back",
+        }
+    }
+}
+
+impl fmt::Display for RouteVoid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RouteVoid::Side => "this port routes in the opposite direction",
+            RouteVoid::Key => "this detector already reads its own strip",
+            RouteVoid::NotesKey => "an instrument's notes come only through its chain",
+            RouteVoid::Tap => "routing an effect back to its own strip would feed back",
+            RouteVoid::TapBus => "only effects on input strips can feed a bus",
+            RouteVoid::Signal => "audio cannot reach an input that takes notes",
+            RouteVoid::FeedBack => "an effect can only feed one after it in the same chain",
+        })
+    }
+}
+
+/// What [`RouteAddress::void`] needs to know about the desk. Each answers
+/// `None` or `false` for something that is not there, which is left for the
+/// lookup of the crossing itself to refuse.
+pub trait RouteFacts {
+    /// Which side a strip port is on.
+    fn direction(&self, port: PortId) -> Option<Direction>;
+    /// Where an effect stands in its chain.
+    fn order(&self, host: ChainHost, plugin: PluginId) -> Option<u32>;
+    /// Whether an effect's input takes notes rather than audio.
+    fn notes_input(&self, host: ChainHost, plugin: PluginId, input: u8) -> bool;
+}
+
 impl RouteAddress {
+    /// **Why the routing matrix never offers this crossing, if it does not.**
+    /// The one rule for which assignment crossings exist: the server refuses
+    /// to work a void one, and the address listing leaves it out. Crossings
+    /// with the machine are judged by `crossing::scope` instead.
+    pub fn void(self, facts: &impl RouteFacts) -> Option<RouteVoid> {
+        let wrong = |port: PortId, want: Direction| {
+            facts
+                .direction(port)
+                .is_some_and(|direction| direction != want)
+        };
+
+        match self {
+            RouteAddress::Send { port, .. } => {
+                wrong(port, Direction::Input).then_some(RouteVoid::Side)
+            }
+            RouteAddress::Deliver { port, .. } => {
+                wrong(port, Direction::Output).then_some(RouteVoid::Side)
+            }
+            RouteAddress::Direct { source, port, .. } => (wrong(source, Direction::Input)
+                || wrong(port, Direction::Output))
+            .then_some(RouteVoid::Side),
+            RouteAddress::Key {
+                host,
+                plugin,
+                input,
+                port,
+                ..
+            } => {
+                if wrong(port, Direction::Input) {
+                    Some(RouteVoid::Side)
+                } else if facts.notes_input(host, plugin, input) {
+                    Some(RouteVoid::NotesKey)
+                } else if host == (ChainHost::Port { id: port }) {
+                    Some(RouteVoid::Key)
+                } else {
+                    None
+                }
+            }
+            RouteAddress::Tap {
+                host,
+                target: TapTarget::Port { id },
+                ..
+            } => {
+                if wrong(id, Direction::Output) {
+                    Some(RouteVoid::Side)
+                } else if host == (ChainHost::Port { id }) {
+                    Some(RouteVoid::Tap)
+                } else {
+                    None
+                }
+            }
+            RouteAddress::Tap {
+                host,
+                target: TapTarget::Bus { .. },
+                ..
+            } => match host {
+                ChainHost::Port { id } if !wrong(id, Direction::Input) => None,
+                _ => Some(RouteVoid::TapBus),
+            },
+            RouteAddress::Chain {
+                host,
+                plugin,
+                side: Direction::Input,
+                index,
+                ..
+            } => facts
+                .notes_input(host, plugin, index)
+                .then_some(RouteVoid::Signal),
+            RouteAddress::Chain { .. } | RouteAddress::Link { .. } => None,
+            RouteAddress::Feed {
+                host,
+                source,
+                plugin,
+                input,
+                ..
+            } => {
+                let backward = source == plugin
+                    || matches!(
+                        (facts.order(host, source), facts.order(host, plugin)),
+                        (Some(source), Some(plugin)) if source >= plugin
+                    );
+
+                if backward {
+                    Some(RouteVoid::FeedBack)
+                } else if facts.notes_input(host, plugin, input) {
+                    Some(RouteVoid::Signal)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     /// Which channel of each end this crossing covers.
     #[inline]
     pub fn channels(self) -> (Option<usize>, Option<usize>) {

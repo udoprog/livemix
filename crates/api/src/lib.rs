@@ -99,7 +99,7 @@ pub use self::graph_link::{GraphLinkConfig, Layout, LinkTarget};
 mod control;
 pub use self::control::{
     ControlAddress, ControlStrip, GlobalControl, ParseControlError, PluginControl, RouteAddress,
-    StripControl, TrackControl,
+    RouteFacts, RouteVoid, StripControl, TrackControl,
 };
 
 pub use midi::display as mcu_display;
