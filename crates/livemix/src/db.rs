@@ -357,6 +357,8 @@ struct Write {
     #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
+    #[sql = "DELETE FROM port_plugin_config WHERE plugin_id = ? AND key = ?"]
+    delete_port_plugin_setting: TypedStatement<(PluginId, String), ()>,
 
     #[sql = "INSERT INTO bus_plugins (id, bus_id, kind) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind"]
@@ -388,6 +390,8 @@ struct Write {
     #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
+    #[sql = "DELETE FROM bus_plugin_config WHERE plugin_id = ? AND key = ?"]
+    delete_bus_plugin_setting: TypedStatement<(PluginId, String), ()>,
 
     #[sql = "INSERT INTO tracks (id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
@@ -423,6 +427,8 @@ struct Write {
     #[sql = "INSERT INTO snippet_config (snippet_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(snippet_id, key) DO UPDATE SET value = excluded.value"]
     upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, String), ()>,
+    #[sql = "DELETE FROM snippet_config WHERE snippet_id = ? AND key = ?"]
+    delete_snippet_config: TypedStatement<(SnippetId, ConfigKey), ()>,
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
     #[sql = "INSERT INTO recordings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
@@ -430,6 +436,8 @@ struct Write {
     #[sql = "INSERT INTO recording_config (recording_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(recording_id, key) DO UPDATE SET value = excluded.value"]
     upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, String), ()>,
+    #[sql = "DELETE FROM recording_config WHERE recording_id = ? AND key = ?"]
+    delete_recording_config: TypedStatement<(RecordingId, ConfigKey), ()>,
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "DELETE FROM recording_history WHERE recording_id = ?"]
@@ -443,6 +451,8 @@ struct Write {
     #[sql = "INSERT INTO project_config (project_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(project_id, key) DO UPDATE SET value = excluded.value"]
     upsert_project_config: TypedStatement<(ProjectId, ConfigKey, String), ()>,
+    #[sql = "DELETE FROM project_config WHERE project_id = ? AND key = ?"]
+    delete_project_config: TypedStatement<(ProjectId, ConfigKey), ()>,
     #[sql = "DELETE FROM projects WHERE id = ?"]
     delete_project: TypedStatement<(ProjectId,), ()>,
     #[sql = "INSERT INTO project_folders (name) VALUES (?) ON CONFLICT(name) DO NOTHING"]
@@ -2058,6 +2068,9 @@ fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 fn apply_one(w: &mut Write, op: Op) -> Result<()> {
     {
         match op {
+            Op::UpsertConfig { key, value } if blank(&value) => {
+                w.delete_config.execute((key,))?;
+            }
             Op::UpsertConfig { key, value } => {
                 w.upsert_config.execute((key, json_value(&value)))?;
             }
@@ -2066,6 +2079,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             }
             Op::UpsertSession(id) => {
                 w.upsert_session.execute((id,))?;
+            }
+            Op::UpsertSessionConfig { id, key, value } if blank(&value) => {
+                w.delete_session_setting.execute((id, key))?;
             }
             Op::UpsertSessionConfig { id, key, value } => {
                 w.upsert_session_config
@@ -2083,9 +2099,15 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::UpsertPort { id, direction } => {
                 w.upsert_port.execute((id, direction))?;
             }
+            Op::UpsertPortConfig { id, key, value } if blank(&value) => {
+                w.delete_port_config.execute((id, key))?;
+            }
             Op::UpsertPortConfig { id, key, value } => {
                 w.upsert_port_config
                     .execute((id, key, json_value(&value)))?;
+            }
+            Op::UpsertBusConfig { id, key, value } if blank(&value) => {
+                w.delete_bus_config.execute((id, key))?;
             }
             Op::UpsertBusConfig { id, key, value } => {
                 w.upsert_bus_config.execute((id, key, json_value(&value)))?;
@@ -2103,6 +2125,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             }
             Op::UpsertDca { id } => {
                 w.upsert_dca.execute((id,))?;
+            }
+            Op::UpsertDcaConfig { id, key, value } if blank(&value) => {
+                w.delete_dca_config.execute((id, key))?;
             }
             Op::UpsertDcaConfig { id, key, value } => {
                 w.upsert_dca_config.execute((id, key, json_value(&value)))?;
@@ -2308,6 +2333,19 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 id,
                 key,
                 value,
+            } if blank(&value) => match host {
+                ChainHost::Port { .. } => {
+                    w.delete_port_plugin_setting.execute((id, key))?;
+                }
+                ChainHost::Bus { .. } => {
+                    w.delete_bus_plugin_setting.execute((id, key))?;
+                }
+            },
+            Op::UpsertPluginSetting {
+                host,
+                id,
+                key,
+                value,
             } => match host {
                 ChainHost::Port { .. } => {
                     w.upsert_port_plugin_setting
@@ -2333,6 +2371,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                     feed_bus_id,
                 ))?;
             }
+            Op::UpsertTrackConfig { id, key, value } if blank(&value) => {
+                w.delete_track_config.execute((id, key))?;
+            }
             Op::UpsertTrackConfig { id, key, value } => {
                 w.upsert_track_config
                     .execute((id, key, json_value(&value)))?;
@@ -2347,6 +2388,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             } => {
                 w.upsert_snippet.execute((id, track_id, recording_id))?;
             }
+            Op::UpsertSnippetConfig { id, key, value } if blank(&value) => {
+                w.delete_snippet_config.execute((id, key))?;
+            }
             Op::UpsertSnippetConfig { id, key, value } => {
                 w.upsert_snippet_config
                     .execute((id, key, json_value(&value)))?;
@@ -2357,6 +2401,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::UpsertRecording { id } => {
                 w.upsert_recording.execute((id,))?;
             }
+            Op::UpsertRecordingConfig { id, key, value } if blank(&value) => {
+                w.delete_recording_config.execute((id, key))?;
+            }
             Op::UpsertRecordingConfig { id, key, value } => {
                 w.upsert_recording_config
                     .execute((id, key, json_value(&value)))?;
@@ -2366,6 +2413,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             }
             Op::UpsertProject { id } => {
                 w.upsert_project.execute((id,))?;
+            }
+            Op::UpsertProjectConfig { id, key, value } if blank(&value) => {
+                w.delete_project_config.execute((id, key))?;
             }
             Op::UpsertProjectConfig { id, key, value } => {
                 w.upsert_project_config
@@ -2510,6 +2560,14 @@ fn op_name(op: &Op) -> &'static str {
         Op::RemoveRecording(..) => "RemoveRecording",
         Op::ReplaceRecordingHistory { .. } => "ReplaceRecordingHistory",
     }
+}
+
+/// **Whether a value is an empty string, which is never stored.** Every
+/// string setting reads an absent row as empty, so writing one deletes the row
+/// instead, and the setting reads back as unset rather than as something
+/// stored that could be reset.
+pub(crate) fn blank(value: &Value) -> bool {
+    value.as_string().is_some_and(|text| text.is_empty())
 }
 
 /// A value as the JSON one row of a `*_config` table holds.
@@ -5158,6 +5216,57 @@ mod tests {
         while let Some((port, field, _)) = rows.next()? {
             assert!(port != id || field != key, "the override survived");
         }
+
+        Ok(())
+    }
+
+    /// **Clearing a name takes its row off disk** rather than storing an
+    /// empty string, so the stored settings list it as unset, with nothing to
+    /// delete or reset.
+    #[tokio::test]
+    async fn an_empty_name_is_not_stored() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let id = PortId::new(10);
+        let key = ConfigField::Name.key();
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPort {
+                        id,
+                        direction: Direction::Input,
+                    },
+                    port_config(10, ConfigField::Name, Value::from("Kick".to_owned())),
+                ],
+            )?;
+        }
+
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        assert_eq!(state.ports().lock()[&id].name, "Kick");
+
+        state.set_port_config(id, key, Value::from(String::new()));
+        assert!(db.drain(&client), "the cleared name was not written back");
+        db.flush(&client).await?;
+
+        let mut r = db.pool.clone().shared().await?;
+        let mut rows = r.select_port_config.query()?;
+        while let Some((port, field, _)) = rows.next()? {
+            assert!(port != id || field != key, "an empty name was stored");
+        }
+
+        let listed = crate::raw::entries(&state, None, api::RawTarget::Port { id })
+            .expect("the port is listed");
+        assert!(
+            listed.iter().all(|entry| entry.key != key),
+            "an empty name is listed as stored"
+        );
 
         Ok(())
     }

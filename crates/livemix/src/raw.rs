@@ -429,6 +429,12 @@ fn reset_fader(state: &SharedState<'_>, target: ControlTarget, field: ConfigFiel
     true
 }
 
+/// List one row, unless it is an empty string: that is never stored (see
+/// [`db::blank`]), so it reads as unset and has nothing to delete or reset.
 fn push(out: &mut Vec<RawEntry>, key: ConfigKey, value: Value) {
+    if db::blank(&value) {
+        return;
+    }
+
     out.push(RawEntry { key, value });
 }

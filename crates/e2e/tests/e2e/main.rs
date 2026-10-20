@@ -222,6 +222,7 @@ e2e::harness! {
         a_stored_setting_can_be_forgotten,
         a_strips_stored_settings_are_reached_from_its_menu(desk),
         a_strips_colour_is_deleted_from_its_stored_rows_after_asking(desk),
+        an_empty_name_is_not_kept_as_a_stored_setting(desk),
         a_controllers_ports_are_reached_from_its_own_menu(controllers),
         a_controllers_windows_narrow_from_its_menu_and_come_back(controllers, mapped),
         an_open_controller_menu_follows_feedback_port_changes(controllers),

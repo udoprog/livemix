@@ -81,6 +81,21 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
     driver.find_one_by(SLOT).await?.click().await?;
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
     driver
+        .find_one_by("[data-test='plugin-name']")
+        .await?
+        .send_keys(&format!("Raw EQ{ENTER}"))
+        .await?;
+    driver
+        .wait_until("the effect to take its name", async || {
+            Ok(driver
+                .find_one_by("[data-test='plugin-slot'] .chain-name")
+                .await?
+                .text()
+                .await?
+                == "Raw EQ")
+        })
+        .await?;
+    driver
         .find_one_by_xpath(
             "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='plugin-related-raw']",
         )
@@ -1356,5 +1371,52 @@ pub async fn a_stored_controls_address_is_copied_from_its_row(
     driver.capture_clipboard().await?;
     driver.press_nth(COPY, 0).await?;
     driver.wait_copied(&address).await?;
+    Ok(())
+}
+
+/// **A name stored as an empty string is not stored at all.** Saving `""` in a
+/// strip's `name` row takes the row away, and with it the press that would
+/// reset it to its default, since there is nothing left to reset; a reload
+/// reads it the same way.
+#[tracing::instrument(skip_all)]
+pub async fn an_empty_name_is_not_kept_as_a_stored_setting(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NAME: &str = "name";
+
+    driver.wait_page("page-mix").await?;
+    open_strip_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, NAME).await?;
+
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-remove")), 1)
+        .await?;
+
+    driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, NAME, "raw-value"))
+        .await?
+        .send_keys(&retype("\"\""))
+        .await?;
+    driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, NAME, "raw-save"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-value")), 0)
+        .await?;
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-remove")), 0)
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, MIDI_KEY, "raw-value")), 1)
+        .await?;
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-value")), 0)
+        .await?;
     Ok(())
 }
