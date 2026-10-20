@@ -213,6 +213,7 @@ fields! {
     Explorer = "explorer",
     Library = "library",
     Saved = "saved",
+    Systray = "systray",
 }
 
 /// A field name no [`ConfigField`] answers to.

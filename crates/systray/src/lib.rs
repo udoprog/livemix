@@ -65,6 +65,10 @@ mod control;
 pub use self::device::Device;
 mod device;
 
+#[doc(inline)]
+pub use self::widget::{Widget, WidgetKind};
+mod widget;
+
 mod platform;
 
 /// How many commands are held for a caller that is not draining them.
@@ -140,6 +144,7 @@ impl Systray {
         let (sender, mut receiver) = watch::channel(Status::default());
         let (controls, mut controls_rx) = watch::channel(Vec::new());
         let (devices, mut devices_rx) = watch::channel(Vec::new());
+        let (widgets, mut widgets_rx) = watch::channel(Vec::new());
         let (commands, commands_rx) = mpsc::channel(COMMAND_QUEUE);
         let shutdown = Arc::new(watch::Sender::new(None));
 
@@ -159,6 +164,7 @@ impl Systray {
                 &mut receiver,
                 &mut controls_rx,
                 &mut devices_rx,
+                &mut widgets_rx,
                 &mut closing,
             );
 
@@ -172,6 +178,7 @@ impl Systray {
             status: Arc::new(sender),
             controls: Arc::new(controls),
             devices: Arc::new(devices),
+            widgets: Arc::new(widgets),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
             closing: Arc::new(closing),
@@ -187,6 +194,7 @@ pub struct Handle {
     status: Arc<watch::Sender<Status>>,
     controls: Arc<watch::Sender<Vec<Control>>>,
     devices: Arc<watch::Sender<Vec<Device>>>,
+    widgets: Arc<watch::Sender<Vec<Widget>>>,
     commands: Arc<tokio::sync::Mutex<mpsc::Receiver<Command>>>,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
     closing: Arc<watch::Sender<bool>>,
@@ -226,6 +234,19 @@ impl Handle {
             }
 
             *current = devices;
+            true
+        });
+    }
+
+    /// Publish the controls pinned to the tray, in the order the menu lists
+    /// them.
+    pub fn set_widgets(&self, widgets: Vec<Widget>) {
+        self.widgets.send_if_modified(|current| {
+            if *current == widgets {
+                return false;
+            }
+
+            *current = widgets;
             true
         });
     }
@@ -373,6 +394,7 @@ mod tests {
             status: Arc::new(watch::Sender::new(Status::default())),
             controls: Arc::new(watch::Sender::new(Vec::new())),
             devices: Arc::new(watch::Sender::new(Vec::new())),
+            widgets: Arc::new(watch::Sender::new(Vec::new())),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
             closing: Arc::new(watch::Sender::new(false)),

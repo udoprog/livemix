@@ -915,6 +915,164 @@ fn ordered_links(
     out
 }
 
+impl SharedState<'_> {
+    /// What one control is called where nothing around it says, such as a
+    /// line of the tray menu. Plain English: tray text is not localized.
+    pub(crate) fn control_label(&self, address: ControlAddress) -> Option<String> {
+        Some(match address {
+            ControlAddress::Global { control } => String::from(match control {
+                GlobalControl::MidiPanic => "MIDI panic",
+                GlobalControl::Play => "Play",
+                GlobalControl::Stop => "Stop",
+                GlobalControl::Record => "Record",
+                GlobalControl::Rewind => "Rewind",
+                GlobalControl::ReturnOnStop => "Return on stop",
+            }),
+            ControlAddress::Track { track, control } => {
+                let name = self.tracks().lock().get(&track)?.name.clone();
+
+                let word = match control {
+                    TrackControl::Arm => "arm",
+                    TrackControl::Mute => "mute",
+                    TrackControl::Solo => "solo",
+                    TrackControl::Gain => "gain",
+                };
+
+                format!("{name} {word}")
+            }
+            ControlAddress::Strip { strip, control } => {
+                let name = self.control_name(strip.target())?;
+
+                let word = match control {
+                    StripControl::Gain => String::from("fader"),
+                    StripControl::Mute => String::from("mute"),
+                    StripControl::Solo => String::from("solo"),
+                    StripControl::Trim => String::from("trim"),
+                    StripControl::OutputGain => String::from("output gain"),
+                    StripControl::Balance => String::from("balance"),
+                    StripControl::Polarity { channel } => format!("polarity {}", channel + 1),
+                    StripControl::Analyze => String::from("analyzer"),
+                    StripControl::Tap => String::from("meter tap"),
+                    StripControl::Monitor => String::from("monitor"),
+                    StripControl::Record => String::from("record arm"),
+                };
+
+                format!("{name} {word}")
+            }
+            ControlAddress::Plugin { host, plugin, .. } => {
+                let kind = self.plugin_kind(host, plugin)?;
+                format!("{} {}", self.host_name(host)?, words(&kind.to_string()))
+            }
+            ControlAddress::Param { host, plugin, key } => {
+                let kind = self.plugin_kind(host, plugin)?;
+                let param = param_of(kind, key)?;
+
+                format!(
+                    "{} {} {}",
+                    self.host_name(host)?,
+                    words(&kind.to_string()),
+                    words(param.key).to_lowercase()
+                )
+            }
+            ControlAddress::Route { route } => format!("Route {route}"),
+        })
+    }
+
+    /// The names of a control's stops, where it is a choice between named
+    /// things rather than a travel.
+    pub(crate) fn control_choices(&self, address: ControlAddress) -> Option<Vec<String>> {
+        let ControlAddress::Param { host, plugin, key } = address else {
+            return None;
+        };
+
+        let dsp::Unit::Choice(names) = param_of(self.plugin_kind(host, plugin)?, key)?.unit else {
+            return None;
+        };
+
+        Some(names.iter().map(|name| words(name)).collect())
+    }
+
+    /// What a control at `position` reads as, in the units it is set in.
+    pub(crate) fn control_reading(&self, address: ControlAddress, position: i32) -> String {
+        let decibels = |db: f32| {
+            if db <= api::fader::FADER_SILENCE_DB {
+                String::from("-inf dB")
+            } else {
+                format!("{db:.1} dB")
+            }
+        };
+
+        match address {
+            ControlAddress::Strip {
+                control: StripControl::Gain,
+                ..
+            }
+            | ControlAddress::Track {
+                control: TrackControl::Gain,
+                ..
+            } => decibels(20.0 * gain_at(position).log10()),
+            ControlAddress::Strip {
+                control: StripControl::Trim | StripControl::OutputGain,
+                ..
+            } => decibels(position as f32 / TRIM_PER_DB),
+            ControlAddress::Strip {
+                control: StripControl::Balance,
+                ..
+            } => match position {
+                0 => String::from("C"),
+                p if p < 0 => format!("L{}", -p),
+                p => format!("R{p}"),
+            },
+            ControlAddress::Param { host, plugin, key } => {
+                let Some(param) = self
+                    .plugin_kind(host, plugin)
+                    .and_then(|kind| param_of(kind, key))
+                else {
+                    return position.to_string();
+                };
+
+                let value = dsp::travel::value_at(param, position);
+
+                if param.unit.is_discrete() {
+                    format!("{value:.0}{}", param.unit.suffix())
+                } else if value.abs() >= 100.0 {
+                    format!("{value:.0}{}", param.unit.suffix())
+                } else {
+                    format!("{value:.1}{}", param.unit.suffix())
+                }
+            }
+            _ => position.to_string(),
+        }
+    }
+
+    fn plugin_kind(&self, host: ChainHost, plugin: api::PluginId) -> Option<PluginKind> {
+        let plugins = self.plugins().lock();
+        Some(plugins.get(&host)?.iter().find(|p| p.id == plugin)?.kind)
+    }
+
+    fn host_name(&self, host: ChainHost) -> Option<String> {
+        match host {
+            ChainHost::Port { id } => self.control_name(ControlTarget::Port { id }),
+            ChainHost::Bus { id } => self.control_name(ControlTarget::Bus { id }),
+        }
+    }
+}
+
+/// A token as words: `builtin:low-shelf` reads `Low shelf`.
+fn words(token: &str) -> String {
+    let token = token
+        .rsplit(':')
+        .next()
+        .unwrap_or(token)
+        .replace(['-', '_'], " ");
+    let mut chars = token.chars();
+
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// The decibels a linear gain is, for tests that care where a fader ended up.
 #[cfg(test)]
 fn db_of(gain: f32) -> f32 {

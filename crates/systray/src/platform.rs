@@ -10,6 +10,7 @@
 //!     status: &mut watch::Receiver<Status>,
 //!     controls: &mut watch::Receiver<Vec<Control>>,
 //!     devices: &mut watch::Receiver<Vec<Device>>,
+//!     widgets: &mut watch::Receiver<Vec<Widget>>,
 //!     closing: &mut watch::Receiver<bool>,
 //! ) -> anyhow::Result<()>;
 //! ```
@@ -27,6 +28,10 @@
 //!
 //! `devices` is the same for the latency devices a menu offers as checkable
 //! items, a check passed back as `Command::SetDeviceActive`.
+//!
+//! `widgets` are the controls pinned to the tray, each drawn by its
+//! `WidgetKind`, a press passed back as `Command::SetWidget` with the position
+//! it asks for (`Widget::nudged` decides a nudge once for every backend).
 //!
 //! Everything else is already decided for it: `Tray::open` opens the web UI,
 //! `Tray::quit` asks the application to stop, `Status` renders itself to a

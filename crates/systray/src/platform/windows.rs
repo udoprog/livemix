@@ -29,7 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::windows_menu::{self, Action, Line};
 use crate::status::Level;
-use crate::{Command, Control, Device, Pixmap, Status, Tray};
+use crate::{Command, Control, Device, Pixmap, Status, Tray, Widget};
 
 /// The message the shell posts to say something happened to the icon.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -278,7 +278,7 @@ struct Menu {
 }
 
 impl Menu {
-    fn new(logs: bool, devices: &[Device]) -> AnyResult<Self> {
+    fn new(logs: bool, devices: &[Device], widgets: &[Widget]) -> AnyResult<Self> {
         let handle = unsafe { CreatePopupMenu() };
 
         if handle.is_null() {
@@ -287,7 +287,7 @@ impl Menu {
 
         let menu = Self {
             handle,
-            lines: windows_menu::lines(logs, devices),
+            lines: windows_menu::lines(logs, devices, widgets),
         };
 
         let info = MENUINFO {
@@ -396,6 +396,7 @@ fn serve(
     first: Status,
     statuses: std::sync::mpsc::Receiver<Status>,
     mut devices: watch::Receiver<Vec<Device>>,
+    mut widgets: watch::Receiver<Vec<Widget>>,
     actions: tokio::sync::mpsc::Sender<Action>,
     ready: tokio::sync::oneshot::Sender<isize>,
 ) -> AnyResult<()> {
@@ -417,7 +418,8 @@ fn serve(
     }
 
     let shown = devices.borrow_and_update().clone();
-    let mut menu = Menu::new(owned.logs, &shown)?;
+    let pinned = widgets.borrow_and_update().clone();
+    let mut menu = Menu::new(owned.logs, &shown, &pinned)?;
 
     tracing::debug!("Tray icon added");
 
@@ -450,10 +452,13 @@ fn serve(
             let pressed = match said {
                 WM_LBUTTONUP => Some(Action::Open),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    if devices.has_changed().unwrap_or(false) {
+                    if devices.has_changed().unwrap_or(false)
+                        || widgets.has_changed().unwrap_or(false)
+                    {
                         let shown = devices.borrow_and_update().clone();
+                        let pinned = widgets.borrow_and_update().clone();
 
-                        match Menu::new(owned.logs, &shown) {
+                        match Menu::new(owned.logs, &shown, &pinned) {
                             Ok(fresh) => menu = fresh,
                             Err(error) => {
                                 tracing::warn!("Could not rebuild the tray menu: {error:#}");
@@ -530,6 +535,7 @@ pub(crate) async fn run(
     status: &mut watch::Receiver<Status>,
     _: &mut watch::Receiver<Vec<Control>>,
     devices: &mut watch::Receiver<Vec<Device>>,
+    widgets: &mut watch::Receiver<Vec<Widget>>,
     closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let owned = Owned {
@@ -546,10 +552,21 @@ pub(crate) async fn run(
     let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
     let (send_window, window) = tokio::sync::oneshot::channel();
     let devices = devices.clone();
+    let widgets = widgets.clone();
 
     let thread = std::thread::Builder::new()
         .name("systray".to_owned())
-        .spawn(move || serve(owned, first, statuses, devices, send_action, send_window))
+        .spawn(move || {
+            serve(
+                owned,
+                first,
+                statuses,
+                devices,
+                widgets,
+                send_action,
+                send_window,
+            )
+        })
         .context("spawning the tray thread")?;
 
     let window = window.await.ok();
@@ -575,6 +592,9 @@ pub(crate) async fn run(
                     Some(Action::Quit) => tray.quit(),
                     Some(Action::Device { id, active }) => {
                         tray.command(Command::SetDeviceActive { id, active });
+                    }
+                    Some(Action::Widget { id, position }) => {
+                        tray.command(Command::SetWidget { id, position });
                     }
                     None => break,
                 }
@@ -641,7 +661,7 @@ mod tests {
             },
         ];
 
-        let menu = Menu::new(false, &devices).expect("a menu");
+        let menu = Menu::new(false, &devices, &[]).expect("a menu");
 
         assert_eq!(
             unsafe { GetMenuItemCount(menu.handle) },
@@ -732,6 +752,7 @@ mod serve_tests {
         let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
         let (send_window, window) = tokio::sync::oneshot::channel();
         let (_devices, devices) = tokio::sync::watch::channel(Vec::new());
+        let (_widgets, widgets) = tokio::sync::watch::channel(Vec::new());
 
         let thread = std::thread::spawn(move || {
             serve(
@@ -742,6 +763,7 @@ mod serve_tests {
                 Status::default(),
                 statuses,
                 devices,
+                widgets,
                 send_action,
                 send_window,
             )

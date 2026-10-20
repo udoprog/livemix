@@ -1094,6 +1094,7 @@ where
                         systray.set_status(systray_status(&client));
                         systray.set_controls(systray_controls(&client));
                         systray.set_devices(systray_devices(&client));
+                        systray.set_widgets(systray_widgets(&client));
                     }
                 }
                 command = maybe_command(systray.as_ref()) => {
@@ -1385,8 +1386,63 @@ fn systray_devices(client: &SharedClient) -> Vec<systray::Device> {
         .collect()
 }
 
+/// The controls pinned under Settings > Systray, each drawn by what it is. One
+/// that names nothing on the desk now is left out until it does again.
+fn systray_widgets(client: &SharedClient) -> Vec<systray::Widget> {
+    let shared = client.shared();
+
+    let config = shared
+        .config()
+        .lock()
+        .get(&api::SystrayConfig::KEY)
+        .and_then(api::SystrayConfig::decode)
+        .unwrap_or_default();
+
+    config
+        .pinned()
+        .iter()
+        .filter_map(|&address| systray_widget(&shared, address))
+        .collect()
+}
+
+fn systray_widget(
+    shared: &crate::shared::SharedState<'_>,
+    address: api::ControlAddress,
+) -> Option<systray::Widget> {
+    let (position, (min, max)) = shared.control_position(address)?;
+    let name = shared.control_label(address)?;
+
+    let kind = if let Some(choices) = shared.control_choices(address) {
+        systray::WidgetKind::Choice { position, choices }
+    } else if (min, max) == (0, 1) {
+        systray::WidgetKind::Toggle { on: position != 0 }
+    } else {
+        systray::WidgetKind::Range {
+            position,
+            min,
+            max,
+            reading: shared.control_reading(address, position),
+        }
+    };
+
+    Some(systray::Widget {
+        id: address.to_string(),
+        name,
+        kind,
+    })
+}
+
 /// Act on what the desktop asked of a control or a latency device.
 fn systray_command(client: &SharedClient, command: systray::Command) {
+    if let systray::Command::SetWidget { id, position } = &command {
+        match id.parse::<api::ControlAddress>() {
+            Ok(address) => client.shared().apply_control(address, *position),
+            Err(_) => tracing::debug!("Tray named a control that does not parse: {id}"),
+        }
+
+        return;
+    }
+
     if let systray::Command::SetDeviceActive { id, active } = &command {
         let shared = client.shared();
         let mut config = shared.latency_config();
@@ -1430,7 +1486,9 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
                 state.gain = api::fader::slider_to_gain(volume);
             }
             systray::Command::SetMute { mute, .. } => state.mute = mute,
-            systray::Command::SetConnected { .. } | systray::Command::SetDeviceActive { .. } => {}
+            systray::Command::SetConnected { .. }
+            | systray::Command::SetDeviceActive { .. }
+            | systray::Command::SetWidget { .. } => {}
         });
 }
 
@@ -1542,6 +1600,83 @@ mod tests {
                 (String::from("bt"), systray::Group::Input, false),
                 (String::from("bt"), systray::Group::Output, true),
             ]
+        );
+    }
+
+    /// **A pinned control is drawn by what it is, in pinned order, and a press
+    /// moves it through the same door a MIDI mapping does.** One naming
+    /// nothing on the desk is left out.
+    #[test]
+    fn the_tray_draws_and_moves_pinned_controls() {
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let client = shared.notify_client();
+
+        let port = client
+            .shared()
+            .add_port(api::Direction::Input, api::Kind::Mono, false);
+        let name = client
+            .shared()
+            .control_name(api::ControlTarget::Port { id: port })
+            .unwrap();
+
+        let strip = |control| api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control,
+        };
+
+        let gone = api::ControlAddress::Track {
+            track: api::TrackId::new(404),
+            control: api::TrackControl::Arm,
+        };
+
+        let mut config = api::SystrayConfig::default();
+        config.pin(strip(api::StripControl::Mute));
+        config.pin(gone);
+        config.pin(strip(api::StripControl::Gain));
+        client
+            .shared()
+            .set_config(api::SystrayConfig::KEY, config.encode().unwrap());
+
+        let widgets = systray_widgets(&client);
+        assert_eq!(
+            widgets,
+            [
+                systray::Widget {
+                    id: strip(api::StripControl::Mute).to_string(),
+                    name: format!("{name} mute"),
+                    kind: systray::WidgetKind::Toggle { on: false },
+                },
+                systray::Widget {
+                    id: strip(api::StripControl::Gain).to_string(),
+                    name: format!("{name} fader"),
+                    kind: systray::WidgetKind::Range {
+                        position: api::fader::FADER_UNITY as i32,
+                        min: 0,
+                        max: api::fader::FADER_MAX as i32,
+                        reading: String::from("0.0 dB"),
+                    },
+                },
+            ]
+        );
+
+        systray_command(
+            &client,
+            systray::Command::SetWidget {
+                id: widgets[0].id.clone(),
+                position: 1,
+            },
+        );
+
+        assert_eq!(
+            systray_widgets(&client)[0].kind,
+            systray::WidgetKind::Toggle { on: true }
         );
     }
 

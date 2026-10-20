@@ -64,6 +64,12 @@ pub enum Command {
         id: String,
         active: bool,
     },
+    /// Move a pinned control to `position` along its travel, by its
+    /// [`Widget::id`][crate::Widget::id].
+    SetWidget {
+        id: String,
+        position: i32,
+    },
 }
 
 impl Command {
@@ -73,7 +79,8 @@ impl Command {
             Command::SetVolume { id, .. }
             | Command::SetMute { id, .. }
             | Command::SetConnected { id, .. }
-            | Command::SetDeviceActive { id, .. } => id,
+            | Command::SetDeviceActive { id, .. }
+            | Command::SetWidget { id, .. } => id,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! What the Windows tray menu says, line by line, kept apart from the calls
 //! that draw it so it can be checked on any platform.
 
-use crate::Device;
+use crate::{Device, Widget, WidgetKind};
 
 /// What the user pressed, on its way back to the async side.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,11 @@ pub(crate) enum Action {
     Device {
         id: String,
         active: bool,
+    },
+    /// A pinned control, with the position it is to be moved to.
+    Widget {
+        id: String,
+        position: i32,
     },
 }
 
@@ -43,8 +48,16 @@ impl Line {
 
 /// The menu's lines, in order. A press is reported by position, so
 /// [`action_at`] must be read against the same lines the menu was built from.
-pub(crate) fn lines(logs: bool, devices: &[Device]) -> Vec<Line> {
+pub(crate) fn lines(logs: bool, devices: &[Device], widgets: &[Widget]) -> Vec<Line> {
     let mut lines = vec![Line::item("Open livemix", Action::Open), Line::Separator];
+
+    if !widgets.is_empty() {
+        for widget in widgets {
+            widget_lines(&mut lines, widget);
+        }
+
+        lines.push(Line::Separator);
+    }
 
     if !devices.is_empty() {
         lines.push(Line::Heading(String::from("Used devices")));
@@ -73,6 +86,45 @@ pub(crate) fn lines(logs: bool, devices: &[Device]) -> Vec<Line> {
     lines
 }
 
+/// A Windows tray menu here is one flat list, so a pinned control is a
+/// checkmark, or a heading saying where it stands followed by its presses.
+fn widget_lines(lines: &mut Vec<Line>, widget: &Widget) {
+    let press = |position| Action::Widget {
+        id: widget.id.clone(),
+        position,
+    };
+
+    match &widget.kind {
+        WidgetKind::Toggle { on } => lines.push(Line::Item {
+            text: label(&widget.name),
+            action: press(i32::from(!on)),
+            checked: Some(*on),
+        }),
+        WidgetKind::Range { .. } => {
+            lines.push(Line::Heading(label(&widget.label())));
+
+            for (text, toward) in [("Raise", 1), ("Lower", -1)] {
+                if let Some(position) = widget.nudged(toward) {
+                    lines.push(Line::item(text, press(position)));
+                }
+            }
+        }
+        WidgetKind::Choice { position, choices } => {
+            lines.push(Line::Heading(label(&widget.name)));
+
+            for (at, choice) in choices.iter().enumerate() {
+                let at = at as i32;
+
+                lines.push(Line::Item {
+                    text: label(choice),
+                    action: press(at),
+                    checked: Some(at == *position),
+                });
+            }
+        }
+    }
+}
+
 /// What pressing the line at `at` does, or `None` for a heading, a separator
 /// or a position the menu does not have.
 pub(crate) fn action_at(lines: &[Line], at: usize) -> Option<&Action> {
@@ -91,7 +143,7 @@ fn label(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Action, Line, action_at, lines};
-    use crate::Device;
+    use crate::{Device, Widget, WidgetKind};
 
     fn device(id: &str, name: &str, active: bool) -> Device {
         Device {
@@ -109,7 +161,7 @@ mod tests {
     /// menu.**
     #[test]
     fn a_menu_says_what_each_of_its_positions_does() {
-        let plain = lines(false, &[]);
+        let plain = lines(false, &[], &[]);
 
         assert_eq!(
             actions(&plain),
@@ -121,7 +173,7 @@ mod tests {
             ]
         );
 
-        let with_logs = lines(true, &[]);
+        let with_logs = lines(true, &[], &[]);
 
         assert_eq!(
             actions(&with_logs),
@@ -147,7 +199,7 @@ mod tests {
         ];
 
         assert_eq!(
-            lines(true, &devices),
+            lines(true, &devices, &[]),
             [
                 Line::item("Open livemix", Action::Open),
                 Line::Separator,
@@ -187,6 +239,7 @@ mod tests {
                 device("hdmi", "HDMI speakers", true),
                 device("headset", "Headset", false),
             ],
+            &[],
         );
 
         assert_eq!(action_at(&menu, 2), None);
@@ -215,7 +268,7 @@ mod tests {
     /// next letter, and the id handed back is untouched.
     #[test]
     fn an_ampersand_in_a_device_name_is_shown() {
-        let menu = lines(false, &[device("a&b", "Tom & Jerry", false)]);
+        let menu = lines(false, &[device("a&b", "Tom & Jerry", false)], &[]);
 
         assert_eq!(
             menu[3],
@@ -227,6 +280,72 @@ mod tests {
                 },
                 checked: Some(false),
             }
+        );
+    }
+
+    /// Pinned controls stand under Open, before the devices: a toggle is a
+    /// checkmark, a range its reading and the presses that would move it, and
+    /// a choice its name over one checked line per choice.
+    #[test]
+    fn pinned_controls_are_flat_lines_that_say_where_they_move_to() {
+        let widget = |id: &str, kind| Widget {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind,
+        };
+
+        let menu = lines(
+            false,
+            &[],
+            &[
+                widget("play", WidgetKind::Toggle { on: false }),
+                widget(
+                    "fader",
+                    WidgetKind::Range {
+                        position: 100,
+                        min: 0,
+                        max: 100,
+                        reading: String::from("100%"),
+                    },
+                ),
+                widget(
+                    "mode",
+                    WidgetKind::Choice {
+                        position: 1,
+                        choices: vec![String::from("Low"), String::from("High")],
+                    },
+                ),
+            ],
+        );
+
+        let press = |id: &str, position| Action::Widget {
+            id: id.to_owned(),
+            position,
+        };
+
+        assert_eq!(
+            menu[2..9],
+            [
+                Line::Item {
+                    text: String::from("play"),
+                    action: press("play", 1),
+                    checked: Some(false),
+                },
+                Line::Heading(String::from("fader  100%")),
+                Line::item("Lower", press("fader", 95)),
+                Line::Heading(String::from("mode")),
+                Line::Item {
+                    text: String::from("Low"),
+                    action: press("mode", 0),
+                    checked: Some(false),
+                },
+                Line::Item {
+                    text: String::from("High"),
+                    action: press("mode", 1),
+                    checked: Some(true),
+                },
+                Line::Separator,
+            ]
         );
     }
 }

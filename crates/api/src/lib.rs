@@ -150,6 +150,9 @@ pub use self::peer_config::{KEY_BYTES, PeerConfig};
 mod peer;
 pub use self::peer::Peer;
 
+mod systray_config;
+pub use self::systray_config::SystrayConfig;
+
 /// The application wire protocol spoken by this build.
 ///
 /// Increment this when a request or broadcast changes meaning or its wire

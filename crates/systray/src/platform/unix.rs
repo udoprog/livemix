@@ -11,7 +11,7 @@ use tokio_dbus::{ObjectPath, Signature};
 use tokio_dbus_runtime::{Connection, Error, Incoming, NameOwnerChanged, Result, Value};
 
 use crate::status::{Level, Status};
-use crate::{Command, Control, Device, Pixmap, Tray};
+use crate::{Command, Control, Device, Pixmap, Tray, Widget, WidgetKind};
 
 /// The generated bindings, in a module of their own so that the one thing they
 /// warn about can be scoped to them.
@@ -52,10 +52,16 @@ const QUIT: i32 = 8;
 const LOGS: i32 = 9;
 const DEVICE_HEAD: i32 = 10;
 const DEVICE_TITLE: i32 = 11;
+const WIDGET_HEAD: i32 = 12;
 
 /// Where the per-control entries begin, and how many each takes.
 const CONTROL_BASE: i32 = 100;
 const CONTROL_STRIDE: i32 = 3;
+
+/// Where the pinned controls begin, each with room for its submenu, between the
+/// strip controls and the devices.
+const WIDGET_BASE: i32 = 1 << 20;
+const WIDGET_STRIDE: i32 = 1 << 8;
 
 /// Where the latency device entries begin, one each, far past any control.
 const DEVICE_BASE: i32 = 1 << 24;
@@ -69,6 +75,7 @@ pub(crate) async fn run(
     status: &mut watch::Receiver<Status>,
     controls: &mut watch::Receiver<Vec<Control>>,
     devices: &mut watch::Receiver<Vec<Device>>,
+    widgets: &mut watch::Receiver<Vec<Widget>>,
     closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
@@ -80,6 +87,8 @@ pub(crate) async fn run(
         controls.borrow_and_update().clone(),
         devices.borrow_and_update().clone(),
     );
+
+    item.widgets = widgets.borrow_and_update().clone();
 
     let mut sni = Sni {
         name: format!("org.kde.StatusNotifierItem-{}-1", std::process::id()),
@@ -122,6 +131,13 @@ pub(crate) async fn run(
                 }
 
                 Wake::Devices
+            }
+            result = widgets.changed() => {
+                if result.is_err() {
+                    break;
+                }
+
+                Wake::Widgets
             }
             _ = closing.changed() => break,
         };
@@ -173,6 +189,7 @@ pub(crate) async fn run(
             Wake::Status => item.set_status(*status.borrow_and_update()),
             Wake::Controls => item.set_controls(controls.borrow_and_update().clone()),
             Wake::Devices => item.set_devices(devices.borrow_and_update().clone()),
+            Wake::Widgets => item.set_widgets(widgets.borrow_and_update().clone()),
         }
 
         item.flush(&mut conn).await?;
@@ -196,6 +213,7 @@ enum Wake {
     Status,
     Controls,
     Devices,
+    Widgets,
 }
 
 /// The StatusNotifierItem's own bus name, held only while no panel is attached:
@@ -272,6 +290,7 @@ struct Item<'a> {
     status: Status,
     controls: Vec<Control>,
     devices: Vec<Device>,
+    widgets: Vec<Widget>,
     revision: u32,
     pending: Vec<Emit>,
     running: bool,
@@ -324,6 +343,7 @@ impl<'a> Item<'a> {
             status,
             controls,
             devices,
+            widgets: Vec::new(),
             revision: 1,
             pending: Vec::new(),
             running: true,
@@ -427,6 +447,50 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// Take a new set of pinned controls: one coming, going or changing kind
+    /// reshapes the menu, and one moved in place updates its own lines.
+    fn set_widgets(&mut self, widgets: Vec<Widget>) {
+        let previous = mem::replace(&mut self.widgets, widgets);
+
+        let reshaped = previous.len() != self.widgets.len()
+            || previous
+                .iter()
+                .zip(&self.widgets)
+                .any(|(a, b)| !a.same_shape(b));
+
+        if reshaped {
+            self.revision = self.revision.wrapping_add(1);
+            self.pending.push(Emit::Layout);
+            return;
+        }
+
+        let updated = self
+            .widgets
+            .iter()
+            .zip(&previous)
+            .enumerate()
+            .filter(|(_, (now, before))| now != before)
+            .flat_map(|(index, (now, _))| widget_entry(index, now).ids())
+            .collect::<Vec<_>>();
+
+        if !updated.is_empty() {
+            self.pending.push(Emit::Updated(updated));
+        }
+    }
+
+    /// The pinned control one menu identifier belongs to, and which of its
+    /// lines it is: 0 for its own line, then its submenu's lines from 1.
+    fn widget_at(&self, id: i32) -> Option<(&Widget, i32)> {
+        let offset = id.checked_sub(WIDGET_BASE).filter(|o| *o >= 0)?;
+
+        if id >= DEVICE_BASE {
+            return None;
+        }
+
+        let widget = self.widgets.get((offset / WIDGET_STRIDE) as usize)?;
+        Some((widget, offset % WIDGET_STRIDE))
+    }
+
     /// The latency device one menu identifier belongs to.
     fn device_at(&self, id: i32) -> Option<&Device> {
         let offset = id.checked_sub(DEVICE_BASE).filter(|o| *o >= 0)?;
@@ -509,7 +573,7 @@ impl<'a> Item<'a> {
                 }
                 Emit::Updated(ids) => {
                     let updated_props = self
-                        .entries()
+                        .flat()
                         .into_iter()
                         .filter(|entry| ids.contains(&entry.id))
                         .map(|entry| (entry.id, entry.properties(&[])))
@@ -568,6 +632,14 @@ impl<'a> Item<'a> {
             entries.push(Entry::check(mute, String::from("Mute"), control.mute));
         }
 
+        if !self.widgets.is_empty() {
+            entries.push(Entry::separator(WIDGET_HEAD));
+
+            for (index, widget) in self.widgets.iter().enumerate() {
+                entries.push(widget_entry(index, widget));
+            }
+        }
+
         if !self.devices.is_empty() {
             entries.push(Entry::separator(DEVICE_HEAD));
             entries.push(Entry::readout(DEVICE_TITLE, String::from("Used devices")));
@@ -592,11 +664,44 @@ impl<'a> Item<'a> {
         entries
     }
 
+    /// Every line of the menu, submenus included, for looking one up by id.
+    fn flat(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+
+        for entry in self.entries() {
+            entry.flatten_into(&mut out);
+        }
+
+        out
+    }
+
     fn entry(&self, id: i32) -> Option<Entry> {
-        self.entries().into_iter().find(|entry| entry.id == id)
+        self.flat().into_iter().find(|entry| entry.id == id)
     }
 
     fn clicked(&mut self, id: i32) {
+        if let Some((widget, line)) = self.widget_at(id) {
+            let position = match (&widget.kind, line) {
+                (WidgetKind::Toggle { .. }, 0) => widget.nudged(1),
+                (WidgetKind::Range { .. }, RANGE_RAISE) => widget.nudged(1),
+                (WidgetKind::Range { .. }, RANGE_LOWER) => widget.nudged(-1),
+                (WidgetKind::Choice { position, choices }, line) if line > 0 => {
+                    let chosen = line - 1;
+                    (chosen != *position && (chosen as usize) < choices.len()).then_some(chosen)
+                }
+                _ => None,
+            };
+
+            if let Some(position) = position {
+                self.tray.command(Command::SetWidget {
+                    id: widget.id.clone(),
+                    position,
+                });
+            }
+
+            return;
+        }
+
         if let Some(device) = self.device_at(id) {
             self.tray.command(Command::SetDeviceActive {
                 id: device.id.clone(),
@@ -871,15 +976,7 @@ impl DbusmenuServer for Item<'_> {
         property_names: Vec<String>,
     ) -> Result<(u32, (i32, HashMap<String, Value>, Vec<Value>))> {
         let layout = if parent_id == ROOT {
-            let children = if recursion_depth == 0 {
-                Vec::new()
-            } else {
-                self.entries()
-                    .into_iter()
-                    .map(|entry| node(entry.id, entry.properties(&property_names)))
-                    .collect()
-            };
-
+            let children = nodes(&self.entries(), recursion_depth, &property_names);
             (ROOT, root_properties(&property_names), children)
         } else {
             let Some(entry) = self.entry(parent_id) else {
@@ -889,7 +986,8 @@ impl DbusmenuServer for Item<'_> {
                 ));
             };
 
-            (entry.id, entry.properties(&property_names), Vec::new())
+            let children = nodes(&entry.children, recursion_depth, &property_names);
+            (entry.id, entry.properties(&property_names), children)
         };
 
         Ok((self.revision, layout))
@@ -901,7 +999,7 @@ impl DbusmenuServer for Item<'_> {
         property_names: Vec<String>,
     ) -> Result<Vec<(i32, HashMap<String, Value>)>> {
         Ok(self
-            .entries()
+            .flat()
             .into_iter()
             .filter(|entry| ids.contains(&entry.id))
             .map(|entry| (entry.id, entry.properties(&property_names)))
@@ -990,6 +1088,35 @@ fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
     ]
 }
 
+/// Which line of a range's submenu an identifier is, as an offset from its base.
+const RANGE_RAISE: i32 = 1;
+const RANGE_LOWER: i32 = 2;
+
+/// The line one pinned control is drawn as: a checkmark for a toggle, and a
+/// submenu holding its presses for a range or a choice.
+fn widget_entry(index: usize, widget: &Widget) -> Entry {
+    let id = WIDGET_BASE + index as i32 * WIDGET_STRIDE;
+
+    match &widget.kind {
+        WidgetKind::Toggle { on } => Entry::check(id, widget.name.clone(), *on),
+        WidgetKind::Range { .. } => Entry::new(id, widget.label()).with_children(vec![
+            Entry::new(id + RANGE_RAISE, String::from("Raise")).enabled(widget.nudged(1).is_some()),
+            Entry::new(id + RANGE_LOWER, String::from("Lower"))
+                .enabled(widget.nudged(-1).is_some()),
+        ]),
+        WidgetKind::Choice { position, choices } => Entry::new(id, widget.label()).with_children(
+            choices
+                .iter()
+                .take((WIDGET_STRIDE - 1) as usize)
+                .enumerate()
+                .map(|(at, choice)| {
+                    Entry::radio(id + 1 + at as i32, choice.clone(), at as i32 == *position)
+                })
+                .collect(),
+        ),
+    }
+}
+
 /// The menu identifier of the latency device at `index`.
 fn device_id(index: usize) -> i32 {
     DEVICE_BASE + index as i32
@@ -1003,51 +1130,108 @@ impl Control {
     }
 }
 
-/// One line of the menu.
+/// One line of the menu, and the submenu it opens if it opens one.
 struct Entry {
     id: i32,
     label: String,
     kind: Kind,
+    children: Vec<Entry>,
 }
 
+#[derive(Clone, Copy)]
 enum Kind {
     Standard,
+    Disabled,
     Separator,
     Readout,
     Check(bool),
+    Radio(bool),
 }
 
 impl Entry {
-    fn new(id: i32, label: String) -> Self {
+    fn of(id: i32, label: String, kind: Kind) -> Self {
         Self {
             id,
             label,
-            kind: Kind::Standard,
+            kind,
+            children: Vec::new(),
         }
+    }
+
+    fn new(id: i32, label: String) -> Self {
+        Self::of(id, label, Kind::Standard)
     }
 
     fn readout(id: i32, label: String) -> Self {
-        Self {
-            id,
-            label,
-            kind: Kind::Readout,
-        }
+        Self::of(id, label, Kind::Readout)
     }
 
     fn check(id: i32, label: String, checked: bool) -> Self {
-        Self {
-            id,
-            label,
-            kind: Kind::Check(checked),
-        }
+        Self::of(id, label, Kind::Check(checked))
+    }
+
+    fn radio(id: i32, label: String, checked: bool) -> Self {
+        Self::of(id, label, Kind::Radio(checked))
     }
 
     fn separator(id: i32) -> Self {
-        Self {
-            id,
-            label: String::new(),
-            kind: Kind::Separator,
+        Self::of(id, String::new(), Kind::Separator)
+    }
+
+    /// A press greyed out where it would do nothing.
+    fn enabled(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.kind = Kind::Disabled;
         }
+
+        self
+    }
+
+    fn with_children(mut self, children: Vec<Entry>) -> Self {
+        self.children = children;
+        self
+    }
+
+    /// This line's identifier and every one under it.
+    fn ids(&self) -> Vec<i32> {
+        let mut out = Vec::new();
+        self.flatten_ids(&mut out);
+        out
+    }
+
+    fn flatten_ids(&self, out: &mut Vec<i32>) {
+        out.push(self.id);
+
+        for child in &self.children {
+            child.flatten_ids(out);
+        }
+    }
+
+    fn flatten_into(self, out: &mut Vec<Entry>) {
+        let Entry {
+            id,
+            label,
+            kind,
+            children,
+        } = self;
+
+        let parent = !children.is_empty();
+        let mut entry = Entry::of(id, label, kind);
+
+        if parent {
+            entry.children = children.iter().map(Entry::shallow).collect();
+        }
+
+        out.push(entry);
+
+        for child in children {
+            child.flatten_into(out);
+        }
+    }
+
+    /// A copy without grandchildren, enough to say it has a submenu.
+    fn shallow(&self) -> Entry {
+        Entry::of(self.id, self.label.clone(), self.kind)
     }
 
     /// The properties a host reads to render this line.
@@ -1067,10 +1251,18 @@ impl Entry {
 
         insert("label", Value::String(self.label.clone()));
 
+        if !self.children.is_empty() {
+            insert("children-display", Value::String(String::from("submenu")));
+        }
+
         match self.kind {
-            Kind::Readout => insert("enabled", Value::Bool(false)),
+            Kind::Readout | Kind::Disabled => insert("enabled", Value::Bool(false)),
             Kind::Check(checked) => {
                 insert("toggle-type", Value::String(String::from("checkmark")));
+                insert("toggle-state", Value::I32(i32::from(checked)));
+            }
+            Kind::Radio(checked) => {
+                insert("toggle-type", Value::String(String::from("radio")));
                 insert("toggle-state", Value::I32(i32::from(checked)));
             }
             Kind::Standard | Kind::Separator => {}
@@ -1093,8 +1285,24 @@ fn root_properties(filter: &[String]) -> HashMap<String, Value> {
     out
 }
 
+/// The layout nodes for `entries`, descending into submenus while `depth`
+/// allows: `-1` is all the way down, `0` is none.
+fn nodes(entries: &[Entry], depth: i32, filter: &[String]) -> Vec<Value> {
+    if depth == 0 {
+        return Vec::new();
+    }
+
+    entries
+        .iter()
+        .map(|entry| {
+            let children = nodes(&entry.children, depth.saturating_sub(1), filter);
+            node(entry.id, entry.properties(filter), children)
+        })
+        .collect()
+}
+
 /// One node of the menu layout.
-fn node(id: i32, properties: HashMap<String, Value>) -> Value {
+fn node(id: i32, properties: HashMap<String, Value>, children: Vec<Value>) -> Value {
     Value::Struct(vec![
         Value::I32(id),
         Value::Dict {
@@ -1107,7 +1315,10 @@ fn node(id: i32, properties: HashMap<String, Value>) -> Value {
         },
         Value::Array {
             element: Signature::VARIANT.to_owned(),
-            values: Vec::new(),
+            values: children
+                .into_iter()
+                .map(|child| Value::Variant(Box::new(child)))
+                .collect(),
         },
     ])
 }
@@ -1261,6 +1472,159 @@ mod tests {
 
         item.set_devices(vec![hdmi]);
         assert!(item.pending.is_empty());
+    }
+
+    fn widget(id: &str, kind: WidgetKind) -> Widget {
+        Widget {
+            id: id.to_owned(),
+            name: id.to_uppercase(),
+            kind,
+        }
+    }
+
+    fn fader(position: i32) -> Widget {
+        widget(
+            "fader",
+            WidgetKind::Range {
+                position,
+                min: 0,
+                max: 100,
+                reading: format!("{position}%"),
+            },
+        )
+    }
+
+    fn mode(position: i32) -> Widget {
+        widget(
+            "mode",
+            WidgetKind::Choice {
+                position,
+                choices: vec![String::from("Low"), String::from("High")],
+            },
+        )
+    }
+
+    /// The identifiers of a layout node's children.
+    fn child_ids(node: &Value) -> Vec<i32> {
+        let Value::Struct(fields) = node else {
+            panic!("a node is a struct");
+        };
+
+        let Value::Array { values, .. } = &fields[2] else {
+            panic!("a node's children are an array");
+        };
+
+        values
+            .iter()
+            .map(|child| match child {
+                Value::Variant(inner) => match &**inner {
+                    Value::Struct(fields) => match fields[0] {
+                        Value::I32(id) => id,
+                        _ => panic!("a node starts with its id"),
+                    },
+                    _ => panic!("a child is a struct"),
+                },
+                _ => panic!("a child is a variant"),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn pinned_controls_are_a_checkmark_and_submenus_of_presses() {
+        let (tray, mut commands) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+        item.set_widgets(vec![
+            widget("play", WidgetKind::Toggle { on: true }),
+            fader(100),
+            mode(0),
+        ]);
+
+        let play = WIDGET_BASE;
+        let fader_id = WIDGET_BASE + WIDGET_STRIDE;
+        let mode_id = WIDGET_BASE + 2 * WIDGET_STRIDE;
+
+        let toggle = item.entry(play).unwrap();
+        assert!(matches!(toggle.kind, Kind::Check(true)));
+        assert_eq!(toggle.label, "PLAY");
+
+        let range = item.entry(fader_id).unwrap();
+        assert_eq!(range.label, "FADER  100%");
+        assert_eq!(
+            range.properties(&[]).get("children-display"),
+            Some(&Value::String(String::from("submenu")))
+        );
+
+        assert!(matches!(
+            item.entry(fader_id + RANGE_RAISE).unwrap().kind,
+            Kind::Disabled
+        ));
+        assert!(matches!(
+            item.entry(fader_id + RANGE_LOWER).unwrap().kind,
+            Kind::Standard
+        ));
+
+        let (_, (_, _, root)) = item.get_layout(ROOT, -1, Vec::new()).await.unwrap();
+        let fader_node = root
+            .iter()
+            .find(|node| matches!(node, Value::Struct(fields) if fields[0] == Value::I32(fader_id)))
+            .unwrap();
+        assert_eq!(
+            child_ids(fader_node),
+            [fader_id + RANGE_RAISE, fader_id + RANGE_LOWER]
+        );
+
+        let (_, (parent, _, children)) = item.get_layout(mode_id, 1, Vec::new()).await.unwrap();
+        assert_eq!(parent, mode_id);
+        assert_eq!(children.len(), 2);
+        assert!(matches!(
+            item.entry(mode_id + 1).unwrap().kind,
+            Kind::Radio(true)
+        ));
+        assert!(matches!(
+            item.entry(mode_id + 2).unwrap().kind,
+            Kind::Radio(false)
+        ));
+
+        item.clicked(play);
+        item.clicked(fader_id + RANGE_RAISE);
+        item.clicked(fader_id + RANGE_LOWER);
+        item.clicked(fader_id);
+        item.clicked(mode_id + 1);
+        item.clicked(mode_id + 2);
+
+        let set = |id: &str, position| {
+            Some(Command::SetWidget {
+                id: id.to_owned(),
+                position,
+            })
+        };
+
+        assert_eq!(commands.try_recv().ok(), set("play", 0));
+        assert_eq!(commands.try_recv().ok(), set("fader", 95));
+        assert_eq!(commands.try_recv().ok(), set("mode", 1));
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_moved_pinned_control_updates_its_lines_and_a_new_one_reshapes_the_menu() {
+        let (tray, _) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+        item.set_widgets(vec![fader(10), mode(0)]);
+        item.pending.clear();
+        let revision = item.revision;
+
+        item.set_widgets(vec![fader(10), mode(1)]);
+        let mode_id = WIDGET_BASE + WIDGET_STRIDE;
+        let pending = mem::take(&mut item.pending);
+        assert!(
+            matches!(&pending[..], [Emit::Updated(ids)] if *ids == [mode_id, mode_id + 1, mode_id + 2]),
+            "a moved choice did not update only its own lines"
+        );
+        assert_eq!(item.revision, revision);
+
+        item.set_widgets(vec![mode(1)]);
+        assert!(matches!(&item.pending[..], [Emit::Layout]));
+        assert_ne!(item.revision, revision);
     }
 
     #[tokio::test]
