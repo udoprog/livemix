@@ -26,8 +26,8 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
     Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
     LayoutEditor, Note, Number, NumberField, PageMenu, RelatedItem, RelatedToolbar, Select,
-    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, Switch, TapSelect, TemplateView,
-    TextInput, Toggle, form, include_current,
+    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, Switch, SystrayList, TapSelect,
+    TemplateView, TextInput, Toggle, form, include_current,
 };
 
 use crate::l10n::{Phrases, args};
@@ -53,11 +53,12 @@ pub(crate) enum SettingsTab {
     Appearance,
     Strips,
     Network,
+    Systray,
     Shortcuts,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Meters,
         Self::Analyzer,
         Self::Solo,
@@ -67,6 +68,7 @@ impl SettingsTab {
         Self::Server,
         Self::Network,
         Self::Startup,
+        Self::Systray,
         Self::Appearance,
         Self::Strips,
         Self::Shortcuts,
@@ -87,6 +89,7 @@ impl SettingsTab {
             Self::Tracks => "tracks-title",
             Self::Appearance => "appearance-title",
             Self::Strips => "strip-templates-title",
+            Self::Systray => "systray-title",
             Self::Shortcuts => "shortcuts-title",
         }
     }
@@ -105,6 +108,7 @@ impl SettingsTab {
             Self::Tracks => "tracks",
             Self::Appearance => "appearance",
             Self::Strips => "strip-templates",
+            Self::Systray => "systray",
             Self::Shortcuts => "shortcuts",
         }
     }
@@ -124,6 +128,7 @@ impl SettingsTab {
             Self::Tracks => "film",
             Self::Appearance => "swatch",
             Self::Strips => "view-columns",
+            Self::Systray => "computer-desktop",
             Self::Shortcuts => "cursor-arrow-rays",
         }
     }
@@ -1064,6 +1069,7 @@ impl Component for Settings {
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Appearance => self.appearance_page(ctx),
             SettingsTab::Strips => self.strip_templates_page(ctx),
+            SettingsTab::Systray => self.systray_page(),
             SettingsTab::Shortcuts => html! { <Shortcuts narrow={self.narrow} /> },
         };
 
@@ -1670,6 +1676,21 @@ impl Settings {
                 )}
 
                 <LatencyList compensates={on} />
+            </div>
+        }
+    }
+
+    /// **The controls the tray menu offers beside its own lines**, in the
+    /// order it lists them.
+    fn systray_page(&self) -> Html {
+        html! {
+            <div class={self.form_class()}>
+                <Note
+                    text={self.l10n.text("systray-hint")}
+                    detail={self.l10n.text("systray-hint-detail")}
+                />
+
+                <SystrayList />
             </div>
         }
     }

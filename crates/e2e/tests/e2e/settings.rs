@@ -59,7 +59,7 @@ pub(crate) const STRIP_TEMPLATES_PAGE: &str = "strip-templates";
 /// import. This is the one place the suite says which pages it believes in,
 /// and [`the_rail_offers_exactly_the_pages_the_suite_presses`] is where the
 /// frontend has to agree.
-pub(crate) const ALL_PAGES: [&str; 12] = [
+pub(crate) const ALL_PAGES: [&str; 13] = [
     METERS_PAGE,
     ANALYZER_PAGE,
     SOLO_PAGE,
@@ -72,6 +72,7 @@ pub(crate) const ALL_PAGES: [&str; 12] = [
     APPEARANCE_PAGE,
     STRIP_TEMPLATES_PAGE,
     SHORTCUTS_PAGE,
+    crate::systray::SYSTRAY_PAGE,
 ];
 
 /// The backend chooser, and the line under the buffer section's heading which

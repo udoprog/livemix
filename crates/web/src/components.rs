@@ -196,6 +196,9 @@ pub(crate) use self::clock::ToolbarClock;
 mod latency;
 pub(crate) use self::latency::LatencyList;
 
+mod systray_list;
+pub(crate) use self::systray_list::SystrayList;
+
 mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
 

@@ -39,6 +39,7 @@ pub(crate) enum Msg {
     SetWidget(Option<Widget>),
     Reset,
     Copy,
+    Pin(bool),
     Learn(bool),
     EditRange(Option<api::MidiBindingId>),
     OpenMapping(api::MidiBindingId),
@@ -263,6 +264,17 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
+            Msg::Pin(pin) => {
+                if let Some(address) = aimed {
+                    self.global.update_systray_config(|config| match pin {
+                        true => config.pin(address),
+                        false => config.unpin(address),
+                    });
+                }
+
+                self.aim = None;
+                true
+            }
             Msg::ArmClear(armed) => {
                 self.arm_clear = armed;
                 true
@@ -314,6 +326,7 @@ impl ControlMenu {
         let holders = self.view.holding(address);
 
         let armed = *self.global.midi_learn().borrow() == Some(address);
+        let pinned = self.global.systray_config().contains(address);
         let editing = crate::components::range_strip::editing_of(&self.global, address);
 
         let ranged = reading
@@ -478,6 +491,25 @@ impl ControlMenu {
                         <icon name="squares-plus" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("control-add-to-new")}</span>
                     </MenuItem>
+
+                    if reading.is_some() || pinned {
+                        <MenuItem
+                            test="control-systray"
+                            title={self.l10n.text(if pinned {
+                                "control-systray-remove-hint"
+                            } else {
+                                "control-systray-add-hint"
+                            })}
+                            onclick={link.callback(move |_: MouseEvent| Msg::Pin(!pinned))}
+                        >
+                            <icon name="map-pin" class="menu-glyph" aria-hidden="true" />
+                            <span>{self.l10n.text(if pinned {
+                                "control-systray-remove"
+                            } else {
+                                "control-systray-add"
+                            })}</span>
+                        </MenuItem>
+                    }
 
                     {for remove}
                 </menu-group>

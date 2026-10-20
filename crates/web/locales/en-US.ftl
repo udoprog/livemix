@@ -381,6 +381,10 @@ control-remove-from = Remove from { $name }
 control-reset = Reset to default
 control-reset-hint = Restore this control's default value.
 control-copy-address = Copy address
+control-systray-add = Add to system tray
+control-systray-add-hint = Show this control in the system tray menu.
+control-systray-remove = Remove from system tray
+control-systray-remove-hint = Stop showing this control in the system tray menu.
 # Arming, and the same button once it is armed. Learning waits for a controller
 # to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
@@ -1044,6 +1048,21 @@ startup-hint = Manage livemix in your desktop's startup applications.
 startup-hint-detail = Changes made in your desktop's startup settings appear here too.
 startup-unsupported = Automatic startup is unavailable on this system.
 startup-unsupported-detail = Configure it through your desktop's startup settings.
+
+## System tray (systray_list.rs)
+
+systray-title = System tray
+systray-hint = Show controls in the system tray menu.
+systray-hint-detail = Switches appear as check marks, levels with Raise and Lower, and choices as a list. You can also add a control from its right-click menu.
+systray-none = No controls are shown in the system tray.
+systray-missing = Not on the desk
+systray-up = Move up
+systray-down = Move down
+systray-remove = Remove { $name } from the system tray
+systray-add = Add a control
+systray-add-hint = Choose a control to show in the system tray menu.
+systray-pin = Add this control
+systray-pin-cancel = Cancel
 
 ## Network (settings.rs)
 

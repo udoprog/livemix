@@ -8395,6 +8395,34 @@ impl Global {
         }
     }
 
+    /// The controls pinned to the system tray. Changes are told through
+    /// [`Global::on_config`].
+    pub(crate) fn systray_config(&self) -> api::SystrayConfig {
+        self.state
+            .configs
+            .borrow()
+            .get(&api::SystrayConfig::KEY)
+            .and_then(api::SystrayConfig::decode)
+            .unwrap_or_default()
+    }
+
+    /// Change which controls are pinned to the system tray, writing only where
+    /// the change did something.
+    pub(crate) fn update_systray_config(
+        &self,
+        update: impl FnOnce(&mut api::SystrayConfig) -> bool,
+    ) {
+        let mut config = self.systray_config();
+
+        if !update(&mut config) {
+            return;
+        }
+
+        if let Some(value) = config.encode() {
+            self.set_config(api::SystrayConfig::KEY, value, api::SystrayConfig::SCOPE);
+        }
+    }
+
     /// Every device the desk's outputs are linked to, with its state. Changes
     /// are told through [`Global::on_clock`] and [`Global::on_config`].
     pub(crate) fn latency_devices(&self) -> Vec<api::LatencySwitch> {

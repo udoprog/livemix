@@ -37,6 +37,7 @@ mod sessions;
 mod settings;
 mod surface;
 mod synth;
+mod systray;
 mod tracks;
 mod voice;
 
@@ -414,6 +415,10 @@ e2e::harness! {
     pitch::{
         a_mode_offers_the_controls_it_reads,
         a_chosen_mode_is_stored_and_comes_back,
+    },
+    systray::{
+        a_control_is_pinned_to_the_tray_from_its_menu,
+        the_systray_page_adds_orders_and_keeps_controls,
     },
     synth::{
         the_synths_expression_controls_are_named_in_its_window,
