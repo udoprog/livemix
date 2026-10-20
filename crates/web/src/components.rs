@@ -147,7 +147,7 @@ mod projects;
 pub(crate) use self::projects::Projects;
 
 mod moment;
-pub(crate) use self::moment::when;
+pub(crate) use self::moment::{when, when_short};
 
 mod seam;
 
@@ -332,7 +332,7 @@ mod shortcuts;
 pub(crate) use self::shortcuts::Shortcuts;
 
 mod sort_order;
-pub(crate) use self::sort_order::{SortMenu, SortOrder};
+pub(crate) use self::sort_order::{Sort, SortHeader};
 
 mod note;
 pub(crate) use self::note::Note;

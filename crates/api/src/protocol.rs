@@ -3572,6 +3572,10 @@ pub struct LibraryRecording {
     pub format: SampleFormat,
     pub frames: u64,
     pub started: u64,
+    /// When what the recording holds last changed, in epoch milliseconds:
+    /// recorded into, repaired or relinked. Renaming or moving it does not
+    /// count. Zero when that is not known.
+    pub modified: u64,
     pub uses: Vec<LibraryUse>,
 }
 

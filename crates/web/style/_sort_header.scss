@@ -1,0 +1,83 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+$sort-modified-width: 5rem;
+$sort-size-width: 3.75rem;
+$sort-gap: $padding + $padding-xs;
+
+.sort-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: $sort-gap;
+    min-height: $bar-control;
+    padding: 0 calc(#{$window-inset} + var(--sort-trail, 0px)) 0 $window-inset;
+    background: $input-background-color;
+
+    @include section-label;
+}
+
+.sort-heading {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: $padding-xs;
+    min-width: 0;
+    height: $bar-control;
+    padding: 0;
+    border: 0;
+    border-radius: $border-radius-md;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    font-variant-caps: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+
+    --icon-color: currentColor;
+
+    &:hover {
+        background: $raised-color;
+        color: $text-color;
+    }
+
+    &.active {
+        color: $text-color;
+    }
+}
+
+.sort-arrow {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+}
+
+.sort-heading-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sort-heading-name {
+    flex: 1;
+    justify-content: flex-start;
+    padding-inline-start: var(--sort-lead, 0px);
+}
+
+.sort-heading-modified, .sort-cell-modified { flex: 0 0 $sort-modified-width; }
+.sort-heading-size, .sort-cell-size { flex: 0 0 $sort-size-width; }
+
+.sort-cell {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    overflow: hidden;
+    color: $hint-color;
+    font-size: $font-size-detail;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

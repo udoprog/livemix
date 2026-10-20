@@ -1025,25 +1025,27 @@ pub async fn an_open_recording_holds_all_of_its_details(
     Ok(())
 }
 
-/// **The Library lists its recordings in the order chosen on its Sort
-/// menu**: newest recorded first until another order is chosen, then by name
-/// either way or oldest first. The order chosen is still in force after a
-/// reload.
+/// **The Library lists its recordings in the order chosen on its column
+/// headings**: newest modified first until a heading is pressed, then by that
+/// column, a second press turning it round, with an arrow on the heading in
+/// force. Each row shows when it was modified and how long it is, and the
+/// order chosen is still in force after a reload.
 #[tracing::instrument(skip_all)]
-pub async fn the_library_sorts_by_name_or_when_recorded(
+pub async fn the_library_sorts_by_its_column_headings(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     const TITLES: &str = "[data-test='library-row'] [data-test='library-recording-title']";
+    const ACTIVE: &str = "[data-test='library-sort-header'] .sort-heading.active";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
 
-    for (n, name) in ["beta.wav", "alpha.wav", "Gamma.wav"]
+    for (n, (name, frames)) in [("beta.wav", 300), ("alpha.wav", 100), ("Gamma.wav", 200)]
         .into_iter()
         .enumerate()
     {
-        let wav = session.write_wav(name, 44_100, 32)?;
+        let wav = session.write_wav(name, 44_100, frames)?;
         driver.library_import(&wav.display().to_string()).await?;
         driver.wait_count(ROW, n + 1).await?;
     }
@@ -1051,25 +1053,49 @@ pub async fn the_library_sorts_by_name_or_when_recorded(
     driver
         .wait_texts(TITLES, ["Gamma", "alpha", "beta"])
         .await?;
+    driver
+        .wait_count(
+            "[data-test='library-sort-modified'].active[data-direction='descending']",
+            1,
+        )
+        .await?;
+    driver.wait_count(ACTIVE, 1).await?;
+    driver
+        .wait_count("[data-test='library-modified']", 3)
+        .await?;
+    driver.wait_count("[data-test='library-length']", 3).await?;
+    driver.snapshot("library-sort-columns").await?;
 
-    for (row, expected) in [
-        ("sort-name", ["alpha", "beta", "Gamma"]),
-        ("sort-name-descending", ["Gamma", "beta", "alpha"]),
-        ("sort-newest", ["Gamma", "alpha", "beta"]),
-        ("sort-oldest", ["beta", "alpha", "Gamma"]),
+    for (heading, direction, expected) in [
+        ("name", "ascending", ["alpha", "beta", "Gamma"]),
+        ("name", "descending", ["Gamma", "beta", "alpha"]),
+        ("modified", "descending", ["Gamma", "alpha", "beta"]),
+        ("modified", "ascending", ["beta", "alpha", "Gamma"]),
+        ("size", "descending", ["beta", "Gamma", "alpha"]),
+        ("size", "ascending", ["alpha", "Gamma", "beta"]),
     ] {
-        driver.press_nth("[data-test='library-sort']", 0).await?;
-        let row = format!("menu [data-test='{row}']");
-        driver.wait_count(&row, 1).await?;
-        driver.find_one_by(&row).await?.click().await?;
-        driver.wait_count("[data-test='sort-menu']", 0).await?;
+        let heading = format!("[data-test='library-sort-{heading}']");
+        driver.find_one_by(&heading).await?.click().await?;
+        driver
+            .wait_count(
+                &format!("{heading}.active[data-direction='{direction}']"),
+                1,
+            )
+            .await?;
+        driver.wait_count(ACTIVE, 1).await?;
         driver.wait_texts(TITLES, expected).await?;
     }
 
     driver.reload().await?;
     driver.wait_window("library").await?;
     driver
-        .wait_texts(TITLES, ["beta", "alpha", "Gamma"])
+        .wait_texts(TITLES, ["alpha", "Gamma", "beta"])
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-sort-size'].active[data-direction='ascending']",
+            1,
+        )
         .await?;
     Ok(())
 }

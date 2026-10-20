@@ -52,6 +52,7 @@
     @include meta.load-css('logs');
     @include meta.load-css('control_list');
     @include meta.load-css('folders');
+    @include meta.load-css('sort_header');
     @include meta.load-css('library');
     @include meta.load-css('dialog');
     @include meta.load-css('projects');

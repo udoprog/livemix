@@ -62,6 +62,74 @@ pub async fn a_set_aside_take_returns_to_the_library_without_adding_a_lane(
     Ok(())
 }
 
+/// **Trash lists what was removed in the order chosen on its column
+/// headings**: most recently removed first until a heading is pressed, then
+/// by name or by size either way. Each row says when it was removed and how
+/// big its file is.
+#[tracing::instrument(skip_all)]
+pub async fn trash_sorts_by_its_column_headings(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const NAMES: &str = "[data-test='library-removed-name'] .library-recording-name";
+
+    let ids = [
+        session.add_take("one.wav", 44_100, 2_205)?,
+        session.add_take("two.wav", 44_100, 4_410)?,
+        session.add_take("three.wav", 44_100, 441)?,
+    ];
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 3).await?;
+
+    for id in ids {
+        driver
+            .context_press_nth(&format!("{LIBRARY_ROW}[data-recording-id='{id}']"), 0)
+            .await?;
+        driver.press_nth("[data-test='library-remove']", 0).await?;
+        driver
+            .press_nth("[data-test='library-remove-confirm']", 0)
+            .await?;
+    }
+
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 3).await?;
+    driver
+        .wait_count(
+            "[data-test='library-removed-sort-modified'].active[data-direction='descending']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed-at']", 3)
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed-size']", 3)
+        .await?;
+    driver.snapshot("library-removed-sort-columns").await?;
+
+    for (heading, direction, expected) in [
+        ("size", "descending", ["two", "one", "three"]),
+        ("size", "ascending", ["three", "one", "two"]),
+        ("name", "ascending", ["one", "three", "two"]),
+        ("name", "descending", ["two", "three", "one"]),
+    ] {
+        let heading = format!("[data-test='library-removed-sort-{heading}']");
+        driver.find_one_by(&heading).await?.click().await?;
+        driver
+            .wait_count(
+                &format!("{heading}.active[data-direction='{direction}']"),
+                1,
+            )
+            .await?;
+        driver.wait_texts(NAMES, expected).await?;
+    }
+
+    Ok(())
+}
+
 /// **Delete from disk works from a recording's own menu and from Removed**:
 /// a recording goes straight from the Library to deleted once confirmed, and
 /// removed ones picked together are deleted together, their files gone from

@@ -3546,7 +3546,9 @@ const PROJECTS: &str = "[data-test='projects']";
 const PROJECTS_CLOSE: &str = "[data-test='projects-close']";
 const PROJECT_CARD: &str = "[data-test='project']";
 const PROJECT_NAME: &str = "[data-test='project-name']";
-const PROJECT_SUMMARY: &str = "[data-test='project-summary']";
+/// A project's lane count; its tooltip says everything it holds.
+const PROJECT_LANES: &str = "[data-test='project-lanes']";
+const PROJECT_MODIFIED: &str = "[data-test='project-modified']";
 const PROJECT_NONE: &str = "[data-test='projects-none']";
 const PROJECT_OPEN: &str = "[data-test='project-open']";
 const PROJECT_OPEN_CONFIRM: &str = "[data-test='project-open-confirm']";
@@ -3576,19 +3578,31 @@ async fn arm_project_remove(driver: &TestDriver, row: &str, index: usize) -> Res
     Ok(())
 }
 
-/// **The Open project dialog lists projects in the order chosen on its Sort
-/// press**: newest save first until another order is chosen, then by name
-/// either way or oldest first, and the order chosen holds when the dialog is
-/// opened again.
+/// **The Open project dialog lists projects in the order chosen on its
+/// column headings**: newest save first until a heading is pressed, then by
+/// that column, a second press turning it round. Each row shows when it was
+/// saved and how many lanes it has, and the order chosen holds when the
+/// dialog is opened again.
 #[tracing::instrument(skip_all)]
-pub async fn the_open_project_dialog_sorts_by_name_or_when_saved(
+pub async fn the_open_project_dialog_sorts_by_its_column_headings(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    const LANES: &str = "[data-test='project-lanes']";
+
     import_take(driver, session).await?;
     driver.wait_count(TAKE, 1).await?;
 
-    for name in ["Beta", "alpha", "Gamma"] {
+    let mut have = 1;
+
+    for (name, lanes) in [("Beta", 1), ("alpha", 2), ("Gamma", 2)] {
+        while have < lanes {
+            driver.find_one_by(ADD_TRACK).await?.click().await?;
+            driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+            have += 1;
+            driver.wait_count(LANE_HEAD, have).await?;
+        }
+
         save_project_as(driver, name).await?;
         wait_project_bar(driver, name).await?;
     }
@@ -3597,18 +3611,30 @@ pub async fn the_open_project_dialog_sorts_by_name_or_when_saved(
     driver
         .wait_texts(PROJECT_NAME, ["Gamma", "alpha", "Beta"])
         .await?;
+    driver.wait_texts(LANES, ["2", "2", "1"]).await?;
+    driver
+        .wait_count(
+            "[data-test='projects-sort-modified'].active[data-direction='descending']",
+            1,
+        )
+        .await?;
+    driver.snapshot("projects-sort-columns").await?;
 
-    for (row, expected) in [
-        ("sort-name", ["alpha", "Beta", "Gamma"]),
-        ("sort-name-descending", ["Gamma", "Beta", "alpha"]),
-        ("sort-newest", ["Gamma", "alpha", "Beta"]),
-        ("sort-oldest", ["Beta", "alpha", "Gamma"]),
+    for (heading, direction, expected) in [
+        ("name", "ascending", ["alpha", "Beta", "Gamma"]),
+        ("name", "descending", ["Gamma", "Beta", "alpha"]),
+        ("size", "descending", ["alpha", "Gamma", "Beta"]),
+        ("modified", "descending", ["Gamma", "alpha", "Beta"]),
+        ("modified", "ascending", ["Beta", "alpha", "Gamma"]),
     ] {
-        driver.press_nth("[data-test='projects-sort']", 0).await?;
-        let row = format!("menu [data-test='{row}']");
-        driver.wait_count(&row, 1).await?;
-        driver.find_one_by(&row).await?.click().await?;
-        driver.wait_count("[data-test='sort-menu']", 0).await?;
+        let heading = format!("[data-test='projects-sort-{heading}']");
+        driver.find_one_by(&heading).await?.click().await?;
+        driver
+            .wait_count(
+                &format!("{heading}.active[data-direction='{direction}']"),
+                1,
+            )
+            .await?;
         driver.wait_count(PROJECTS, 1).await?;
         driver.wait_texts(PROJECT_NAME, expected).await?;
     }
@@ -3663,7 +3689,11 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
         "the project row is named {saved_name:?}"
     );
 
-    let summary = driver.find_one_by(PROJECT_SUMMARY).await?.text().await?;
+    let summary = driver
+        .find_one_by(PROJECT_LANES)
+        .await?
+        .attr("title")
+        .await?;
     ensure!(
         summary.contains("1 lane") && summary.contains("1 take"),
         "the row does not say what the project holds: {summary:?}"
@@ -4435,13 +4465,13 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
-/// **A project's name has first claim on its row**, and the summary beside it
-/// gives way. At the width a window docks at, a name of ordinary length shows
-/// whole while its summary is cut short, and a name too long for the row is
-/// cut short itself but still takes more of the row than its summary. Wide,
-/// both show whole with the summary after the name. See `E2E_SHOTS`.
+/// **A project's name has first claim on its row**, and its columns keep
+/// their own room after it. At the width a window docks at, a name of
+/// ordinary length shows whole beside when it was saved and its lanes, and a
+/// name too long for the row is cut short itself but still takes more of the
+/// row than either column. See `E2E_SHOTS`.
 #[tracing::instrument(skip_all)]
-pub async fn project_names_come_before_their_summaries_when_narrow(
+pub async fn project_names_come_before_their_columns_when_narrow(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -4466,34 +4496,37 @@ pub async fn project_names_come_before_their_summaries_when_narrow(
 
         let row = project_row(driver, SHORT).await?;
         let name = TextSpan::measure(&driver.find_nth(PROJECT_NAME, row).await?).await?;
-        let summary = TextSpan::measure(&driver.find_nth(PROJECT_SUMMARY, row).await?).await?;
         ensure!(
             name.shown >= name.whole,
             "at {width}px {SHORT:?} shows {}px of its {}px",
             name.shown,
             name.whole
         );
-        ensure!(
-            summary.left >= name.right,
-            "at {width}px the summary starts at {} inside the name ending at {}",
-            summary.left,
-            name.right
-        );
-        ensure!(
-            narrow || summary.shown >= summary.whole,
-            "at {width}px the summary of {SHORT:?} shows {}px of its {}px",
-            summary.shown,
-            summary.whole
-        );
+
+        for column in [PROJECT_MODIFIED, PROJECT_LANES] {
+            let cell = TextSpan::measure(&driver.find_nth(column, row).await?).await?;
+            ensure!(
+                cell.left >= name.right,
+                "at {width}px {column} starts at {} inside the name ending at {}",
+                cell.left,
+                name.right
+            );
+            ensure!(
+                cell.shown >= cell.whole,
+                "at {width}px {column} of {SHORT:?} shows {}px of its {}px",
+                cell.shown,
+                cell.whole
+            );
+        }
 
         let row = project_row(driver, LONG).await?;
         let name = TextSpan::measure(&driver.find_nth(PROJECT_NAME, row).await?).await?;
-        let summary = TextSpan::measure(&driver.find_nth(PROJECT_SUMMARY, row).await?).await?;
+        let modified = TextSpan::measure(&driver.find_nth(PROJECT_MODIFIED, row).await?).await?;
         ensure!(
-            name.shown > summary.shown,
-            "at {width}px the long name has {}px beside a summary of {}px",
+            name.shown > modified.shown,
+            "at {width}px the long name has {}px beside a date of {}px",
             name.shown,
-            summary.shown
+            modified.shown
         );
         ensure!(
             !narrow || name.shown < name.whole,
@@ -5162,7 +5195,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .find_all_attrs(PROJECT_CARD, "data-project-id")
         .await?;
     let row = |n: usize| format!("[data-project-id='{}']", ids[n]);
-    let summary = |n: usize| format!("{} {PROJECT_SUMMARY}", row(n));
+    let summary = |n: usize| format!("{} {PROJECT_LANES}", row(n));
 
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
@@ -13145,7 +13178,7 @@ async fn project_row(driver: &TestDriver, name: &str) -> Result<usize> {
 /// What the projects window says the project called `name` holds.
 async fn project_summary(driver: &TestDriver, name: &str) -> Result<String> {
     let row = project_row(driver, name).await?;
-    let summaries = driver.find_all_texts(PROJECT_SUMMARY).await?;
+    let summaries = driver.find_all_attrs(PROJECT_LANES, "title").await?;
 
     summaries
         .get(row)
@@ -13633,12 +13666,12 @@ async fn check_breadcrumb_filing(
         (
             "[data-test='library-row']",
             "[data-test='library-recording-playback']",
-            PROJECT_SUMMARY,
+            PROJECT_NAME,
         )
     } else {
         (
             PROJECT_CARD,
-            PROJECT_SUMMARY,
+            PROJECT_NAME,
             "[data-test='library-recording-playback']",
         )
     };

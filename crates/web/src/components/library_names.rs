@@ -312,6 +312,7 @@ mod tests {
             format: api::SampleFormat::default(),
             frames: 0,
             started: 0,
+            modified: 0,
             uses: Vec::new(),
         };
 

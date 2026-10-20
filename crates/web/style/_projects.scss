@@ -67,15 +67,9 @@
     white-space: nowrap;
 }
 
-.project-summary {
-    flex: 1 1 0;
-    min-width: 0;
-    text-align: end;
-    color: $hint-color;
-    font-size: $font-size-detail;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.projects-sort-header {
+    --sort-lead: #{14px + $padding + $padding-xs};
+    --sort-trail: #{$row-press-height + $padding + $padding-xs};
 }
 
 .btn.quiet.project-open {

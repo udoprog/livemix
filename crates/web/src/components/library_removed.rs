@@ -12,10 +12,10 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Confirm;
 use crate::components::library_names::{file_stem, synced_recording_name};
-use crate::components::moment::when;
+use crate::components::moment::{when, when_short};
 use crate::components::settings::size;
+use crate::components::{Confirm, Sort, SortHeader};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
@@ -49,6 +49,7 @@ pub(crate) enum Msg {
     RecordingsChanged,
     /// A burst of those has passed; look once at what is in Trash now.
     CheckTrashed,
+    Sort(Sort),
 }
 
 pub(crate) struct LibraryRemoved {
@@ -57,6 +58,7 @@ pub(crate) struct LibraryRemoved {
     l10n: Phrases,
     _l10n_handle: Option<ContextHandle<Phrases>>,
     takes: Option<Rc<Vec<api::RetiredTake>>>,
+    order: Sort,
     picked: HashSet<String>,
     deleting: Option<Deleting>,
     problems: HashMap<String, &'static str>,
@@ -110,6 +112,20 @@ impl LibraryRemoved {
             )
     }
 
+    /// Every removed recording, in the order the reader chose.
+    fn ordered<'a>(&self, takes: &'a [api::RetiredTake]) -> Vec<&'a api::RetiredTake> {
+        let mut ordered = takes.iter().collect::<Vec<_>>();
+
+        self.order.sort(
+            &mut ordered,
+            |take| self.shown(&take.file),
+            |take| take.at,
+            |take| if take.missing { 0 } else { take.bytes },
+        );
+
+        ordered
+    }
+
     /// The files an action on `file` reaches: every picked one when it is
     /// among them, and that one alone when it is not.
     fn acting_on(&self, file: &str) -> Vec<String> {
@@ -146,6 +162,7 @@ impl Component for LibraryRemoved {
             l10n,
             _l10n_handle,
             takes: None,
+            order: Sort::load("library-removed"),
             picked: HashSet::new(),
             deleting: None,
             problems: HashMap::new(),
@@ -216,6 +233,11 @@ impl Component for LibraryRemoved {
                     self.deleting = None;
                 }
                 self.takes = Some(takes);
+                true
+            }
+            Msg::Sort(order) => {
+                self.order = order;
+                order.store("library-removed");
                 true
             }
             Msg::Pick(file, toggle) => {
@@ -344,7 +366,7 @@ impl Component for LibraryRemoved {
             })
         });
 
-        let rows = takes.iter().map(|take| {
+        let rows = self.ordered(&takes).into_iter().map(|take| {
             let file = take.file.clone();
             let picked = self.picked.contains(&file);
 
@@ -384,30 +406,32 @@ impl Component for LibraryRemoved {
                 <div key={file.clone()} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class="library-recording-name">{self.shown(&file)}</span>
-                        <span class="library-removed-meta">
-                            {pass}{" \u{b7} "}{when(take.at * 1000, self.l10n.text("retired-when-unknown"))}{" \u{b7} "}
-                            if take.missing {
-                                <span class="library-removed-missing" data-test="library-removed-missing" title={self.l10n.text("retired-audio-missing-hint")}>{self.l10n.text("retired-audio-missing")}</span>
-                            } else {
-                                {size(take.bytes)}
-                            }
-                        </span>
                     </button>
                     if let Some(key) = self.problems.get(&file) {
                         <ProblemMark message={self.l10n.text(key)} test="library-removed-problem" />
                     }
-                    <TakeLocation
-                        path={AttrValue::from(take.path.clone())}
-                        folder={TakeFolder::Retired}
-                        copy_test="library-removed-copy-path"
-                        reveal_test="library-removed-reveal"
-                    />
-                    <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
-                        <icon name="arrow-uturn-left" />
-                    </button>
-                    <button type="button" tabindex="0" ref={self.row_anchors.get(&file).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
-                        <icon name="x-circle" />
-                    </button>
+                    <span class="sort-cell sort-cell-modified" data-test="library-removed-at" title={format!("{pass} \u{b7} {}", when(take.at * 1000, self.l10n.text("retired-when-unknown")))}>{when_short(take.at * 1000, &self.l10n)}</span>
+                    if take.missing {
+                        <span class="sort-cell sort-cell-size" data-test="library-removed-missing" title={format!("{}. {}", self.l10n.text("retired-audio-missing"), self.l10n.text("retired-audio-missing-hint"))}>
+                            <icon name="exclamation-triangle" class="warning" />
+                        </span>
+                    } else {
+                        <span class="sort-cell sort-cell-size" data-test="library-removed-size">{size(take.bytes)}</span>
+                    }
+                    <span class="library-removed-actions">
+                        <TakeLocation
+                            path={AttrValue::from(take.path.clone())}
+                            folder={TakeFolder::Retired}
+                            copy_test="library-removed-copy-path"
+                            reveal_test="library-removed-reveal"
+                        />
+                        <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
+                            <icon name="arrow-uturn-left" />
+                        </button>
+                        <button type="button" tabindex="0" ref={self.row_anchors.get(&file).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                            <icon name="x-circle" />
+                        </button>
+                    </span>
                 </div>
             }
         });
@@ -435,6 +459,14 @@ impl Component for LibraryRemoved {
                         <p class="folder-empty" data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
                     }
                 } else {
+                    <SortHeader
+                        test="library-removed"
+                        class="library-removed-sort-header"
+                        sort={self.order}
+                        modified={self.l10n.text("retired-column-removed")}
+                        size={self.l10n.text("retired-column-size")}
+                        onsort={link.callback(Msg::Sort)}
+                    />
                     <div class="library-removed-list">{for rows}</div>
                 }
             </section>

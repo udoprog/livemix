@@ -258,6 +258,79 @@ mod outcome_tests {
         assert_eq!(after_undo.revision, before.revision);
         assert_eq!(after_undo.history, before.history);
     }
+
+    /// **A recording counts as modified when what it holds changes**: when
+    /// its take ends, and when a repair or relink goes through. Renaming,
+    /// filing, checking, rebuilding and refused repairs leave it alone.
+    #[test]
+    fn a_recording_is_modified_by_its_content_alone() {
+        use api::RecordingHistoryAction as Action;
+        use api::RecordingHistoryOutcome as Outcome;
+
+        let shared = desk();
+        let state = shared.shared();
+        let recording = api::RecordingId::random();
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 96_000,
+            signal: api::Signal::Audio,
+        };
+        state.add_library_recording(recording, &imported, 1_000);
+        state.name_recording(recording, "take.wav".into());
+
+        let modified = || {
+            state
+                .library_recordings()
+                .into_iter()
+                .find(|listed| listed.recording_id == recording)
+                .map(|listed| listed.modified)
+        };
+
+        assert_eq!(modified(), Some(3_000));
+
+        state
+            .recordings()
+            .lock()
+            .get_mut(&recording)
+            .unwrap()
+            .folder = "Drums".into();
+
+        for (at, action, outcome) in [
+            (10_000, Action::Renamed, Outcome::Succeeded),
+            (11_000, Action::Checked, Outcome::Succeeded),
+            (12_000, Action::Rebuilt, Outcome::Succeeded),
+            (13_000, Action::Repaired, Outcome::Failed),
+            (
+                14_000,
+                Action::Relinked,
+                Outcome::Refused(api::ActionRefusal::Missing),
+            ),
+        ] {
+            let said = format!("{action:?}");
+            state.add_recording_history_at(recording, at, action, outcome, None);
+            assert_eq!(modified(), Some(3_000), "{said} counted");
+        }
+
+        state.add_recording_history_at(
+            recording,
+            20_000,
+            Action::Repaired,
+            Outcome::Succeeded,
+            None,
+        );
+        assert_eq!(modified(), Some(20_000));
+
+        state.add_recording_history_at(
+            recording,
+            30_000,
+            Action::Relinked,
+            Outcome::Succeeded,
+            None,
+        );
+        assert_eq!(modified(), Some(30_000));
+    }
 }
 
 impl Auditioned {
@@ -897,6 +970,32 @@ impl Recording {
     /// The Library folder it is filed in.
     pub(crate) fn library_folder(&self) -> &str {
         &self.folder
+    }
+
+    /// **When what this recording holds last changed**: the end of its take
+    /// (an import counts as recorded over its own length from when it came
+    /// in), or a later repair or relink that went through. Renames, moves,
+    /// checks and waveform rebuilds leave the audio as it was and do not
+    /// count.
+    pub(crate) fn modified(&self) -> u64 {
+        let length = (self.rate != 0)
+            .then(|| self.frames.saturating_mul(1000) / u64::from(self.rate))
+            .unwrap_or_default();
+        let recorded = match self.started {
+            0 => 0,
+            started => started.saturating_add(length),
+        };
+
+        self.history
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.action,
+                    api::RecordingHistoryAction::Repaired | api::RecordingHistoryAction::Relinked
+                ) && entry.outcome == api::RecordingHistoryOutcome::Succeeded
+            })
+            .map(|entry| entry.at)
+            .fold(recorded, u64::max)
     }
 
     /// Apply one of the library's own configuration values. Everything else a
@@ -4998,6 +5097,7 @@ impl<'a> SharedState<'a> {
                 format: r.format,
                 frames: r.frames,
                 started: r.started,
+                modified: r.modified(),
                 uses: uses.remove(&r.id).unwrap_or_default(),
             })
             .collect()

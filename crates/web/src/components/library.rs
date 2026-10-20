@@ -30,8 +30,8 @@ use crate::components::library_names::{
 use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
 use crate::components::{
-    BarHost, Confirm, Dialog, LibraryActivity, RelatedItem, RelatedToolbar, SortMenu, SortOrder,
-    track_name, when,
+    BarHost, Confirm, Dialog, LibraryActivity, RelatedItem, RelatedToolbar, Sort, SortHeader,
+    track_name, when, when_short,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -101,8 +101,7 @@ pub(crate) enum Msg {
     ToggleRecording(RecordingId),
     /// Open or close the details dialog.
     Details(bool),
-    SortMenu(bool),
-    Sort(SortOrder),
+    Sort(Sort),
     AddToPlaylist(RecordingId),
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
@@ -219,15 +218,24 @@ struct HistoryRow {
     detail: Option<api::RecordingHistoryDetail>,
 }
 
-/// **When audio was last recorded into `recording`**: the end of its take.
-/// An imported file starts when it came in, so it counts as recorded over its
-/// own length from then. Renaming, moving or rebuilding its waveform changes
-/// the file on the disk but not this.
-fn recorded_until(recording: &api::LibraryRecording) -> u64 {
-    let length = (recording.rate != 0)
+/// How long `recording` plays, in milliseconds.
+fn length_ms(recording: &api::LibraryRecording) -> u64 {
+    (recording.rate != 0)
         .then(|| recording.frames.saturating_mul(1000) / u64::from(recording.rate))
-        .unwrap_or_default();
-    recording.started.saturating_add(length)
+        .unwrap_or_default()
+}
+
+/// **A length as short as a list column can hold it**: minutes and seconds,
+/// with the hours before them once there are any. The exact length is in
+/// the row's tooltip.
+fn short_length(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
 }
 
 fn history_rows(
@@ -336,9 +344,7 @@ pub(crate) struct Library {
     completed_operations: HashMap<RecordingId, u64>,
     /// Whether the details dialog is open.
     details: bool,
-    order: SortOrder,
-    sort_menu: bool,
-    sort_anchor: NodeRef,
+    order: Sort,
     /// The details dialog's menu press, which the recording's menu hangs from
     /// while the dialog covers its row.
     details_menu: NodeRef,
@@ -647,14 +653,14 @@ impl Library {
         format!("{}/{}", directory.trim_end_matches('/'), file)
     }
 
-    /// Every recording in the current folder, in selection order.
     /// Every recording, in the order the reader chose.
     fn ordered(&self) -> Vec<&api::LibraryRecording> {
         let mut recordings = self.recordings.iter().collect::<Vec<_>>();
         self.order.sort(
             &mut recordings,
             |recording| recording_name(&self.l10n, recording),
-            |recording| recorded_until(recording),
+            |recording| recording.modified,
+            |recording| length_ms(recording),
         );
         recordings
     }
@@ -1397,12 +1403,13 @@ impl Library {
                             if self.settling.contains(&id) {
                                 <icon name="arrow-path" class="library-spinner" data-test="library-settling" title={self.l10n.text("library-settling")} />
                             }
-                            <span class="library-duration">{duration}</span>
                         </div>
                     }
                     if let Some(problem) = problem.clone() {
                         <ProblemMark class={classes!("quiet", "row-press")} message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
+                    <span class="sort-cell sort-cell-modified" data-test="library-modified" title={when(recording.modified, self.l10n.text("library-when-unknown"))}>{when_short(recording.modified, &self.l10n)}</span>
+                    <span class="sort-cell sort-cell-size" data-test="library-length" title={duration}>{short_length(length_ms(recording))}</span>
                 </div>
                 <RecordingProgress recording_id={id} />
                 {confirm}
@@ -1687,15 +1694,6 @@ impl Library {
                 onpress: link.callback(|_: MouseEvent| Msg::Details(true)),
                 ..Default::default()
             },
-            RelatedItem {
-                test: "library-sort",
-                icon: "bars-arrow-down",
-                tooltip: self.l10n.text("library-sort-hint").into(),
-                opens: true,
-                node_ref: self.sort_anchor.clone(),
-                onpress: link.callback(|_: MouseEvent| Msg::SortMenu(true)),
-                ..Default::default()
-            },
         ];
 
         html! {
@@ -1707,15 +1705,6 @@ impl Library {
                 />
                 <LibraryActivity host={ctx.props().menus.clone()} names={self.activity_names()} imports={self.activity_imports()} />
                 {self.file_menu(ctx)}
-                if self.sort_menu {
-                    <SortMenu
-                        anchor={self.sort_anchor.clone()}
-                        order={self.order}
-                        when_hint={self.l10n.text("library-sort-when")}
-                        onchoose={link.callback(Msg::Sort)}
-                        on_close={link.callback(|()| Msg::SortMenu(false))}
-                    />
-                }
             </>
         }
     }
@@ -2514,9 +2503,7 @@ impl Component for Library {
             dirty_history: HashSet::new(),
             completed_operations: HashMap::new(),
             details: false,
-            order: SortOrder::load("library"),
-            sort_menu: false,
-            sort_anchor: NodeRef::default(),
+            order: Sort::load("library"),
             details_menu: NodeRef::default(),
             expanded_history: HashSet::new(),
             selected_history: None,
@@ -2677,12 +2664,7 @@ impl Component for Library {
                 self.open_windows.add_recording_to_playlist(id);
                 true
             }
-            Msg::SortMenu(open) => {
-                self.sort_menu = open;
-                true
-            }
             Msg::Sort(order) => {
-                self.sort_menu = false;
                 self.order = order;
                 order.store("library");
                 true
@@ -3623,6 +3605,16 @@ impl Component for Library {
                         <div class="library-import-alert" role="alert" data-test="library-move-problem">
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </div>
+                    }
+                    if !self.showing_removed && !self.recordings.is_empty() {
+                        <SortHeader
+                            test="library"
+                            class="library-sort-header"
+                            sort={self.order}
+                            modified={self.l10n.text("library-column-modified")}
+                            size={self.l10n.text("library-column-length")}
+                            onsort={link.callback(Msg::Sort)}
+                        />
                     }
                     <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.showing_removed {

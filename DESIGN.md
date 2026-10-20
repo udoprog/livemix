@@ -115,11 +115,17 @@ rows merge into one tinted block, and actions on them stand in the
 (`$row-hover-color`), selected tint and merged selection; a row's own presses
 are `.quiet.row-press`. Delete, rename and move are on the row's
 context menu, not on per-row buttons.
-A browsing list's order is chosen on a Sort press opening `SortMenu`:
-newest or oldest first, or by name either way, with folders still above what
-they hold. "Newest" goes by when the thing was made (audio recorded into a
-recording, a project saved), never by when its file changed on the disk. Each
-list remembers its own order in this browser.
+A browsing list's order is chosen on its column headings (`SortHeader`):
+Name, Modified and one measure of the thing (a recording's length, a
+project's lanes, a removed file's size), each row showing the last two as
+right-aligned `sort-cell`s under them. A press orders by that column, a second
+turns it round, and an arrow marks the heading in force; folders stay above
+what they hold. A list starts newest modified first and remembers its own
+order in this browser. "Modified" goes by when what the thing holds last
+changed (audio recorded into a recording, repaired or relinked; a project
+saved), never by a rename, a move or when its file changed on the disk. Row
+presses that would crowd the columns at the docked width stand over them
+while the row is hovered, focused or picked, as Trash's do.
 
 **Expression lists** hold things written as text, such as connection
 rules. Each is one line: the expression field fills it, then a count press

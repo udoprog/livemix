@@ -25,7 +25,7 @@ use crate::components::folders::{
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
-use crate::components::{Confirm, SortMenu, SortOrder, when};
+use crate::components::{Confirm, Sort, SortHeader, when, when_short};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::file_io;
@@ -54,8 +54,7 @@ pub(crate) enum Msg {
     SetL10n(Phrases),
     Refresh,
     Projects(Option<api::ProjectsResponse>),
-    SortMenu(bool),
-    Sort(SortOrder),
+    Sort(Sort),
     TracksChanged,
     /// A project's menu, at the pointer or, from the keyboard, at the row's
     /// menu button.
@@ -117,9 +116,7 @@ pub(crate) struct Projects {
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     panel: NodeRef,
     projects: Rc<Vec<api::LibraryProject>>,
-    order: SortOrder,
-    sort_menu: bool,
-    sort_anchor: NodeRef,
+    order: Sort,
     loading: bool,
     failed: bool,
     editing: Option<ProjectId>,
@@ -276,7 +273,6 @@ impl Projects {
             && self.folder_menu.is_none()
             && self.editing.is_none()
             && !self.creating_folder
-            && !self.sort_menu
     }
 
     /// Put the list in the order the reader chose.
@@ -293,6 +289,7 @@ impl Projects {
                 }
             },
             |project| project.saved,
+            |project| u64::from(project.tracks),
         );
     }
 
@@ -583,11 +580,12 @@ impl Projects {
                     } else {
                         <span ref={remove_anchor.clone()} class="project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
-                            <span class="project-summary" data-test="project-summary" title={detail.clone()}>{detail}</span>
                         </span>
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }
+                        <span class="sort-cell sort-cell-modified" data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
+                        <span class="sort-cell sort-cell-size" data-test="project-lanes" title={detail}>{project.tracks}</span>
                         <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "row-press", "project-open", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
@@ -956,9 +954,7 @@ impl Component for Projects {
             _errors_handle,
             panel: NodeRef::default(),
             projects: Rc::new(Vec::new()),
-            order: SortOrder::load("projects"),
-            sort_menu: false,
-            sort_anchor: NodeRef::default(),
+            order: Sort::load("projects"),
             loading: false,
             failed: false,
             editing: None,
@@ -1357,12 +1353,7 @@ impl Component for Projects {
                 self.imported_project(response);
                 true
             }
-            Msg::SortMenu(open) => {
-                self.sort_menu = open;
-                true
-            }
             Msg::Sort(order) => {
-                self.sort_menu = false;
                 self.order = order;
                 order.store("projects");
                 self.reorder();
@@ -1475,26 +1466,24 @@ impl Component for Projects {
                     <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
                         <icon name="folder-plus" />
                     </button>
-                    <button ref={self.sort_anchor.clone()} type="button" class="btn" data-test="projects-sort" title={self.l10n.text("projects-sort-hint")} aria-label={self.l10n.text("sort-menu")} aria-haspopup="menu" aria-expanded={self.sort_menu.to_string()} onclick={link.callback(|_: MouseEvent| Msg::SortMenu(true))}>
-                        <icon name="bars-arrow-down" />
-                    </button>
                     </>
                 }}
                 on_close={ctx.props().on_close.clone()}
             >
                     <input ref={self.import_input.clone()} type="file" class="offscreen" accept=".json,application/json" data-test="projects-import-file" onchange={link.callback(|_: Event| Msg::ImportPicked)} />
                     {self.import_problem_card(ctx)}
-                    if self.sort_menu {
-                        <SortMenu
-                            anchor={self.sort_anchor.clone()}
-                            order={self.order}
-                            when_hint={self.l10n.text("projects-sort-when")}
-                            onchoose={link.callback(Msg::Sort)}
-                            on_close={link.callback(|()| Msg::SortMenu(false))}
-                        />
-                    }
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
+                        if !self.failed && !self.projects.is_empty() {
+                            <SortHeader
+                                test="projects"
+                                class="projects-sort-header"
+                                sort={self.order}
+                                modified={self.l10n.text("projects-column-modified")}
+                                size={self.l10n.text("projects-column-lanes")}
+                                onsort={link.callback(Msg::Sort)}
+                            />
+                        }
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {

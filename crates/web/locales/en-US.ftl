@@ -2735,6 +2735,8 @@ retired-pass-after-recording = After recording
 retired-pass-forgotten = Too old to undo
 retired-pass-library-removed = Removed from the library
 retired-when-unknown = Unknown
+retired-column-removed = Removed
+retired-column-size = Size
 retired-audio-missing = Audio missing
 retired-audio-missing-hint = Its audio file was already gone when it was removed. Restoring it brings back its name and history, still without audio.
 retired-restore-action = Restore to new track
@@ -2796,8 +2798,8 @@ library-fix-action = Fix
 library-menu = Recording actions
 library-menus-label = Library menus
 library-file = File
-library-sort-hint = Change the order the recordings are listed in.
-library-sort-when = By when audio was last recorded into each recording.
+library-column-modified = Modified
+library-column-length = Length
 library-file-hint = Import audio or MIDI, make a folder, open Trash, and reread what the desk holds.
 library-import = Import audio or MIDI into { $folder }
 library-import-label = Import
@@ -2960,8 +2962,8 @@ selection-count = { $count } selected
 projects-title = Open project
 projects-unfiled = /
 projects-new-folder = New folder
-projects-sort-hint = Change the order the projects are listed in.
-projects-sort-when = By when each project was last saved.
+projects-column-modified = Modified
+projects-column-lanes = Lanes
 projects-new-folder-hint = Make a folder to file projects into.
 projects-drag-hint = Drag this project onto a folder to file it there.
 projects-selection-drag-hint = Drag a selected project onto a folder to move the selection.
@@ -3317,8 +3319,40 @@ latency-auto-delay-unavailable = Automatic delay needs one connected device with
 latency-auto-added = auto +{ $time } ms
 latency-auto-added-short = +{ $time } ms
 latency-reading-unavailable = -
-sort-menu = Sort
 sort-newest = Newest first
 sort-oldest = Oldest first
 sort-name = Name, A to Z
 sort-name-descending = Name, Z to A
+sort-largest = Largest first
+sort-smallest = Smallest first
+sort-column-name = Name
+sort-column-hint = Sort by this column.
+sort-column-active = Sorted { $direction }. Press again to turn the order around.
+moment-day = { $month ->
+        [1] Jan
+        [2] Feb
+        [3] Mar
+        [4] Apr
+        [5] May
+        [6] Jun
+        [7] Jul
+        [8] Aug
+        [9] Sep
+        [10] Oct
+        [11] Nov
+       *[12] Dec
+    } { $day }
+moment-month = { $month ->
+        [1] Jan
+        [2] Feb
+        [3] Mar
+        [4] Apr
+        [5] May
+        [6] Jun
+        [7] Jul
+        [8] Aug
+        [9] Sep
+        [10] Oct
+        [11] Nov
+       *[12] Dec
+    } { $year }

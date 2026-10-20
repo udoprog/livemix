@@ -99,8 +99,8 @@
 }
 
 
+.library-sort-header { --sort-lead: #{$row-press-height + $padding + $padding-xs + $padding-sm}; }
 .library-recording-name { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: $font-size-detail; }
 .library-recording-playback[draggable=true] { cursor: grab; }
 .library-details-panel {
     width: min(40rem, 100%);
@@ -283,15 +283,40 @@
 .library-removed > .folder-empty { padding: $padding-lg; font-size: $font-size-detail; }
 .library-removed-list { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .library-removed-row {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: $padding-sm;
+    gap: $padding + $padding-xs;
     min-width: 0;
     min-height: $browse-row-height;
     padding: 0 $padding-sm 0 $padding-lg;
     border-radius: $border-radius-xl;
 
     @include browse-row;
+
+    &:hover,
+    &:focus-within {
+        --removed-actions-opacity: 1;
+        --removed-actions-tint: #{$row-hover-color};
+    }
+
+    &.selected {
+        --removed-actions-tint: #{$row-selected-color};
+    }
+}
+.library-removed-actions {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+    padding: 0 $padding-sm 0 $padding;
+    border-radius: 0 $border-radius-xl $border-radius-xl 0;
+    background:
+        linear-gradient(var(--removed-actions-tint, transparent), var(--removed-actions-tint, transparent)),
+        $input-background-color;
+    opacity: var(--removed-actions-opacity, 0);
 }
 .library-removed-name {
     display: flex;
@@ -306,5 +331,4 @@
     text-align: start;
     cursor: pointer;
 }
-.library-removed-meta { color: $hint-color; font-size: $font-size-detail; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.library-removed-missing { color: $warning-color; }
+.library-removed-sort-header { --sort-lead: #{$padding-lg - $window-inset}; --sort-trail: #{$padding-sm - $window-inset}; }
