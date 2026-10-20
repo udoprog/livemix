@@ -1599,6 +1599,67 @@ async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
         .await
 }
 
+const HTTP_API: &str = "[data-test='server-http-api']";
+
+/// **The HTTP API answers only while its switch is on**, at once and without
+/// a restart, and its help mark opens the manual page that describes it.
+#[tracing::instrument(skip_all)]
+pub async fn the_http_api_answers_only_while_it_is_on(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
+
+    wait_http_api(driver, false, 404).await?;
+
+    driver.find_one_by(HTTP_API).await?.click().await?;
+    wait_http_api(driver, true, 200).await?;
+    driver.wait_count(SERVER_APPLY, 0).await?;
+    driver.snapshot("http-api-on").await?;
+
+    driver
+        .press_nth("[data-test='setting-server-http-api'] .form-help-manual", 0)
+        .await?;
+    driver
+        .wait_texts("[data-test='help-title']", ["Command line and HTTP API"])
+        .await?;
+    driver.press_nth("[data-test='help-close']", 0).await?;
+
+    driver.find_one_by(HTTP_API).await?.click().await?;
+    wait_http_api(driver, false, 404).await?;
+
+    Ok(())
+}
+
+/// Wait until the HTTP API switch reads `pressed` and a request below `/api/`
+/// made from the page answers `status`.
+async fn wait_http_api(driver: &TestDriver, pressed: bool, status: u64) -> Result<()> {
+    driver
+        .wait_until(
+            format_args!("the HTTP API to read {pressed} and answer {status}"),
+            async || {
+                let button = driver.find_one_by(HTTP_API).await?;
+
+                if button.attr("aria-pressed").await? != pressed.to_string() {
+                    return Ok(false);
+                }
+
+                let answered = driver
+                    .webdriver()
+                    .execute(
+                        "return fetch('/api/entities').then(response => response.status);",
+                        Vec::new(),
+                    )
+                    .await?;
+
+                Ok(answered.json().as_u64() == Some(status))
+            },
+        )
+        .await
+}
+
 /// **What the settings pages look like in the dock they actually live in.**
 #[tracing::instrument(skip_all)]
 pub async fn every_settings_page_is_read_in_a_dock(

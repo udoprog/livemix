@@ -350,6 +350,7 @@ e2e::harness! {
         server_port_modes_are_distinct_and_keep_bind_semantics,
         a_number_press_stops_at_the_range,
         a_satellite_is_stored_and_waits_for_a_restart,
+        the_http_api_answers_only_while_it_is_on,
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,
         every_page_draws_the_same_switch,

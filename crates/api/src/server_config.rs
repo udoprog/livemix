@@ -25,6 +25,8 @@ struct Stored {
     satellite: bool,
     #[musli(default, skip_encoding_if = is_default)]
     level: Option<LogLevel>,
+    #[musli(default, skip_encoding_if = is_default)]
+    http_api: bool,
 }
 
 /// Where livemix listens.
@@ -33,6 +35,9 @@ pub struct ServerConfig {
     pub bind: Option<Bind>,
     pub satellite: bool,
     pub level: Option<LogLevel>,
+    /// Whether `/api/` answers. Absent is off: the routes write to the desk
+    /// with no authentication, so they are only there when asked for.
+    pub http_api: bool,
 }
 
 impl ServerConfig {
@@ -58,6 +63,7 @@ impl ServerConfig {
             bind: stored.bind,
             satellite: stored.satellite,
             level: stored.level,
+            http_api: stored.http_api,
         })
     }
 
@@ -67,6 +73,7 @@ impl ServerConfig {
             bind: self.bind.clone(),
             satellite: self.satellite,
             level: self.level,
+            http_api: self.http_api,
         })
     }
 }
@@ -181,6 +188,7 @@ mod tests {
             }),
             satellite: true,
             level: Some(LogLevel::Debug),
+            http_api: true,
         };
 
         let payload = config.encode().unwrap();
@@ -222,6 +230,7 @@ mod tests {
                 bind: None,
                 satellite: false,
                 level: None,
+                http_api: false,
             })
         );
 

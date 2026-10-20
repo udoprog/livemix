@@ -153,6 +153,7 @@ mod tests {
                 }),
                 satellite: true,
                 level: Some(LogLevel::Debug),
+                http_api: true,
             },
             ServerConfig::encode,
             ServerConfig::decode,

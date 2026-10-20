@@ -35,7 +35,7 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{ContextMenu, Help, MenuRow, OpenWindows, SizeWatch, WindowKind};
+use crate::ui::{ContextMenu, Help, ManualHelp, MenuRow, OpenWindows, SizeWatch, WindowKind};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -201,6 +201,7 @@ pub(crate) enum Msg {
     SetReturnOnStop(bool),
     ApplyRestart,
     SetSatellite(bool),
+    SetHttpApi(bool),
     OpenLogs,
     FileMenu(bool),
     ResetLayout,
@@ -915,6 +916,21 @@ impl Component for Settings {
                     ctx,
                     api::ServerConfig {
                         satellite,
+                        ..ctx.props().server.clone()
+                    },
+                );
+
+                true
+            }
+            Msg::SetHttpApi(http_api) => {
+                if ctx.props().server.http_api == http_api {
+                    return false;
+                }
+
+                self.store_server(
+                    ctx,
+                    api::ServerConfig {
+                        http_api,
                         ..ctx.props().server.clone()
                     },
                 );
@@ -2267,6 +2283,22 @@ impl Settings {
             )
         };
 
+        let http_api = {
+            let on = ctx.props().server.http_api;
+
+            form::setting_with_mark(
+                &self.l10n,
+                "server-http-api",
+                Some(html! {
+                    <ManualHelp text={self.l10n.text("server-http-api-hint")} page="remote-control" />
+                }),
+                html! {
+                    <Switch {on} test="server-http-api" onchange={link.callback(Msg::SetHttpApi)} />
+                },
+                None,
+            )
+        };
+
         let action = match &self.restarting {
             Some(Restarting::Following(origin)) => Some(html! {
                 <span class="form-value" data-test="server-restarting">
@@ -2389,6 +2421,7 @@ impl Settings {
 
                 {logs}
 
+                {http_api}
                 {satellite}
                 {pending_field}
             </div>

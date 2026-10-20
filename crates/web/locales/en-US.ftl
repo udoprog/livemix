@@ -1142,6 +1142,8 @@ server-logs-hint = Open log files on the server's machine. The current run is in
 server-logs-copy = Copy
 server-logs-open = Open
 # The one setting that changes what somebody opening this machine is shown.
+server-http-api = HTTP API
+server-http-api-hint = Let scripts and other programs read and change the mixer's controls over HTTP, at /api/ on this address. Applies immediately. Like the browser interface, it has no password.
 server-satellite = Satellite mode
 server-satellite-hint = Open on Routing to share this machine's devices with another livemix. Takes effect after restart.
 server-pending = Not yet applied

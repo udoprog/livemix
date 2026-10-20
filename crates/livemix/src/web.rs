@@ -25,6 +25,7 @@ use crate::shared::{self, ClientEvent};
 use crate::storage::Storage;
 use crate::{Shared, SharedClient, SpectraFrame};
 
+mod http_api;
 mod moving;
 mod origin;
 
@@ -399,8 +400,9 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
         )
         .route(
             "/tracks/import",
-            axum::routing::post(import).with_state(state),
+            axum::routing::post(import).with_state(state.clone()),
         )
+        .route("/api/{*rest}", any(http_api::handler).with_state(state))
 }
 
 /// What an import was aimed at: a lane and a place on the timeline. Neither
