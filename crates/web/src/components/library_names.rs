@@ -6,7 +6,7 @@
 use wasm_bindgen::JsValue;
 use yew::AttrValue;
 
-use crate::l10n::{Phrases, Value, args};
+use crate::l10n::{Phrases, args};
 
 /// Why `name` cannot be a recording's name, or `None` when it can.
 pub(crate) fn name_refusal(name: &str) -> Option<api::LibraryRefusal> {
@@ -63,13 +63,15 @@ const WRITTEN_TAPS: [(&str, api::Insertion); 4] = [
     (" at Post-fader + FX", api::Insertion::PostFaderEffects),
 ];
 
-/// A moment on the reader's own clock, to the minute.
+/// A moment on the reader's own clock, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Clock {
+    pub(crate) year: u32,
     pub(crate) month: u32,
     pub(crate) day: u32,
     pub(crate) hour: u32,
     pub(crate) minute: u32,
+    pub(crate) second: u32,
 }
 
 impl Clock {
@@ -78,11 +80,21 @@ impl Clock {
         let date = js_sys::Date::new(&JsValue::from_f64(epoch_ms as f64));
 
         Self {
+            year: date.get_full_year(),
             month: date.get_month() + 1,
             day: date.get_date(),
             hour: date.get_hours(),
             minute: date.get_minutes(),
+            second: date.get_seconds(),
         }
+    }
+
+    /// `YYYY-MM-DD HH:MM:SS`, the same in every language.
+    fn iso(self) -> String {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
     }
 }
 
@@ -157,17 +169,7 @@ pub(crate) fn reading(
         return name.to_owned();
     }
 
-    let when = l10n.msg(
-        "library-recording-when",
-        &args::<Value<'_>>([
-            ("month", started.month.into()),
-            ("day", started.day.into()),
-            (
-                "time",
-                format!("{:02}:{:02}", started.hour, started.minute).into(),
-            ),
-        ]),
-    );
+    let when = started.iso();
 
     if source.is_empty() {
         return when;
@@ -238,14 +240,17 @@ mod tests {
     }
 
     const CLOCK: Clock = Clock {
+        year: 2026,
         month: 9,
         day: 21,
         hour: 5,
         minute: 6,
+        second: 7,
     };
 
     /// **An unnamed recording reads as its strip and when it was started**,
-    /// and one somebody renamed keeps its name.
+    /// the moment written `YYYY-MM-DD HH:MM:SS`, and one somebody renamed
+    /// keeps its name.
     #[test]
     fn an_unnamed_recording_reads_as_its_strip_and_start() {
         let l10n = crate::l10n::phrases(Locale::EN_US);
@@ -254,7 +259,7 @@ mod tests {
 
         assert_eq!(
             reading(&l10n, &format!("{stem}-Vocals"), id, Some(CLOCK)),
-            "Vocals, Sep 21 05:06"
+            "Vocals, 2026-09-21 05:06:07"
         );
         assert_eq!(
             reading(
@@ -263,9 +268,12 @@ mod tests {
                 id,
                 Some(CLOCK)
             ),
-            "to discord, Post-fader + FX, Sep 21 05:06"
+            "to discord, Post-fader + FX, 2026-09-21 05:06:07"
         );
-        assert_eq!(reading(&l10n, &stem, id, Some(CLOCK)), "Sep 21 05:06");
+        assert_eq!(
+            reading(&l10n, &stem, id, Some(CLOCK)),
+            "2026-09-21 05:06:07"
+        );
         assert_eq!(
             reading(&l10n, "Chorus take", id, Some(CLOCK)),
             "Chorus take"

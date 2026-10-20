@@ -335,7 +335,6 @@ mod tests {
         for (key, names) in [
             ("session-people", &["count"][..]),
             ("project-summary", &["tracks", "takes"]),
-            ("library-recording-when", &["month"]),
         ] {
             for n in [0u32, 1, 2, 12] {
                 let number = args(names.iter().map(|name| (*name, Value::from(n))));

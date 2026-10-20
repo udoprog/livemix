@@ -17,9 +17,6 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
     session: &mut Session,
 ) -> Result<()> {
     const TITLE: &str = "[data-test='library-recording-title']";
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
 
     let vocals = api::RecordingId::random();
     let discord = api::RecordingId::random();
@@ -46,10 +43,14 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(LIBRARY_ROW, 2).await?;
 
+    // Both moments are in September 2026 in every zone, and a zone moves the
+    // clock by whole minutes, so the year and the seconds are the epoch's own.
     let when = async |epoch_ms: u64| -> Result<String> {
         let [month, day, hour, minute] = driver.local_clock(epoch_ms).await?;
-        let month = MONTHS[month as usize - 1];
-        Ok(format!("{month} {day} {hour:02}:{minute:02}"))
+        let second = epoch_ms / 1000 % 60;
+        Ok(format!(
+            "2026-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"
+        ))
     };
     let vocals_name = format!("Vocals, {}", when(1_789_968_406_000).await?);
     let discord_name = format!(
