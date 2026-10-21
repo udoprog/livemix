@@ -152,11 +152,11 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
     let mut service = ws::connect(url)
         .format(Format::Descriptive)
         .reconnect(false)
+        .app_version(api::PROTOCOL_VERSION)
         .on_error(|error| tracing::debug!("Websocket: {error}"))
         .build();
 
     let handle = service.handle().clone();
-    let protocol = handle.on_broadcast::<api::Protocol>();
     let state = handle.on_broadcast::<api::State>();
 
     let driver = tokio::spawn(async move {
@@ -165,7 +165,7 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
         }
     });
 
-    let result = talk(&handle, protocol, state, command).await;
+    let result = talk(&handle, state, command).await;
 
     handle.close();
     _ = driver.await;
@@ -176,30 +176,17 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
 /// rather than one per way out.
 async fn talk(
     handle: &ws::Handle,
-    mut protocol: ws::Listener<api::Protocol>,
     state: ws::Listener<api::State>,
     command: Command,
 ) -> Result<Option<String>> {
-    handle
-        .wait_until_open()
-        .await
-        .map_err(|error| anyhow!("{error}"))
-        .context("Connecting to livemix")?;
+    if let Err(error) = handle.wait_until_open().await {
+        if let ws::State::Incompatible { server, client } = handle.state() {
+            bail!(
+                "livemix speaks protocol version {server}, but this livemixctl speaks version {client}; update one side before sending controls",
+            );
+        }
 
-    let protocol = tokio::time::timeout(STATE_TIMEOUT, protocol.recv())
-        .await
-        .context("livemix did not identify its protocol")?
-        .ok_or_else(|| anyhow!("The connection closed before livemix identified its protocol"))?
-        .map_err(|error| anyhow!("{error}"))?
-        .decode_event()
-        .map_err(|error| anyhow!("{error}"))?;
-
-    if protocol.version != api::PROTOCOL_VERSION {
-        bail!(
-            "livemix speaks protocol version {}, but this livemixctl speaks version {}; update one side before sending controls",
-            protocol.version,
-            api::PROTOCOL_VERSION,
-        );
+        return Err(error).context("Connecting to livemix");
     }
 
     match command {
@@ -267,16 +254,9 @@ async fn list(
     entity: Option<String>,
     kind: Option<api::EntityKind>,
 ) -> Result<Vec<api::Entity>> {
-    let packet = handle
-        .request()
-        .body(api::ListEntitiesRequest { entity, kind })
-        .send()
-        .await
-        .map_err(|error| anyhow!("{error}"))?;
-
-    let response = packet
-        .decode_response()
-        .map_err(|error| anyhow!("{error}"))?;
+    let response = handle
+        .call(api::ListEntitiesRequest { entity, kind })
+        .await?;
 
     if let Some(error) = response.error {
         bail!("{error}");
@@ -287,18 +267,9 @@ async fn list(
 
 /// One parameter, read.
 async fn read(handle: &ws::Handle, address: String) -> Result<api::Param> {
-    let packet = handle
-        .request()
-        .body(api::ReadParamRequest { address })
-        .send()
-        .await
-        .map_err(|error| anyhow!("{error}"))?;
+    let response = handle.call(api::ReadParamRequest { address }).await?;
 
-    answered(
-        packet
-            .decode_response()
-            .map_err(|error| anyhow!("{error}"))?,
-    )
+    answered(response)
 }
 
 /// One parameter, changed.
@@ -307,18 +278,11 @@ async fn write(
     address: String,
     change: api::ParamChange,
 ) -> Result<api::Param> {
-    let packet = handle
-        .request()
-        .body(api::WriteParamRequest { address, change })
-        .send()
-        .await
-        .map_err(|error| anyhow!("{error}"))?;
+    let response = handle
+        .call(api::WriteParamRequest { address, change })
+        .await?;
 
-    answered(
-        packet
-            .decode_response()
-            .map_err(|error| anyhow!("{error}"))?,
-    )
+    answered(response)
 }
 
 fn answered(response: api::ParamResponse) -> Result<api::Param> {

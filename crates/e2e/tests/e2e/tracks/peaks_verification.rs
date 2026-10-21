@@ -19,17 +19,14 @@ async fn resize(session: &Session, snippet_id: api::SnippetId, len: u64) -> Resu
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         handle
-            .request()
-            .body(api::ResizeSnippetRequest {
+            .call(api::ResizeSnippetRequest {
                 snippet_id,
                 at: 0,
                 lead: 0,
                 offset: 0,
                 len,
             })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .await?;
         Ok(())
     }
     .await;

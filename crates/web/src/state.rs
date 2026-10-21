@@ -1902,8 +1902,7 @@ struct GlobalState {
     server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
     connection_changed: Rc<Topic<()>>,
-    requests: RefCell<HashMap<u64, ws::Request>>,
-    next_request: Cell<u64>,
+    requests: RefCell<ws::Requests>,
     stated: Cell<Stated>,
     errors: ErrorSink,
 }
@@ -1968,9 +1967,6 @@ impl GlobalState {
     where
         T: musli_web::api::Request,
     {
-        let key = state.next_request.get();
-        state.next_request.set(key.wrapping_add(1));
-
         let weak = Rc::downgrade(state);
 
         let request = state
@@ -1984,8 +1980,6 @@ impl GlobalState {
                         return;
                     };
 
-                    state.requests.borrow_mut().remove(&key);
-
                     let failed = result.and_then(|packet| packet.decode::<api::Empty>());
 
                     if let Err(error) = failed {
@@ -1995,9 +1989,7 @@ impl GlobalState {
             ))
             .send();
 
-        if request.is_pending() {
-            state.requests.borrow_mut().insert(key, request);
-        }
+        state.requests.borrow_mut().push(request);
     }
 
     #[inline]
@@ -2027,8 +2019,7 @@ impl GlobalState {
             server_changed: Topic::new(),
             timings_changed: Topic::new(),
             connection_changed: Topic::new(),
-            requests: RefCell::new(HashMap::new()),
-            next_request: Cell::new(0),
+            requests: RefCell::new(ws::Requests::new()),
             stated: Cell::new(Stated::default()),
             errors,
             configs: RefCell::new(BTreeMap::new()),
@@ -2112,7 +2103,7 @@ impl Global {
 
     /// Point the model at a freshly opened channel.
     pub(crate) fn set_channel(&mut self, channel: ws::Channel) {
-        let open = channel.id() != ws::ChannelId::NONE;
+        let open = channel.is_open();
         *self.state.channel.borrow_mut() = channel;
 
         let waiting = self
@@ -2624,7 +2615,7 @@ impl Global {
     where
         F: FnOnce(&Rc<GlobalState>) + 'static,
     {
-        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+        if !self.state.channel.borrow().is_open() {
             self.state.pending.borrow_mut().push_back(Box::new(send));
             return;
         }
@@ -2642,8 +2633,6 @@ impl Global {
 
     fn restore_retired_result(&self, file: String, done: Callback<api::RetiredTakeResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -2655,7 +2644,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
                             Ok(response) => {
@@ -2669,9 +2657,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4315,8 +4301,6 @@ impl Global {
     pub(crate) fn remove_track(&self, track_id: TrackId) {
         // The server can refuse a lane whose writer has not finished yet.
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -4328,7 +4312,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::TrackActionResponse>());
                         if classify_track_response(
@@ -4343,9 +4326,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4507,8 +4488,6 @@ impl Global {
     /// Copy a take, leaving the audio alone.
     pub(crate) fn undo(&self, redo: bool) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -4518,7 +4497,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         let result = result.and_then(|packet| packet.decode::<api::UndoResponse>());
                         match result {
                             Ok(response) => {
@@ -4535,9 +4513,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4613,8 +4589,6 @@ impl Global {
         }
 
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -4626,7 +4600,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::TrackActionResponse>());
                         if classify_track_response(
@@ -4641,9 +4614,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4707,8 +4678,6 @@ impl Global {
         }
 
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -4723,7 +4692,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::TrackBatchResponse>());
                         if classify_track_response(
@@ -4738,9 +4706,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4895,8 +4861,6 @@ impl Global {
             self.remove_snippet_local(snippet_id);
         }
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -4908,7 +4872,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::TrackBatchResponse>());
                         if classify_track_response(
@@ -4923,9 +4886,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -4966,7 +4927,7 @@ impl Global {
         bucket: u32,
         on_peaks: Callback<Option<PeaksTail>>,
     ) -> Option<ws::Request> {
-        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+        if !self.state.channel.borrow().is_open() {
             return None;
         }
 
@@ -5026,7 +4987,7 @@ impl Global {
         len: u64,
         on_notes: Callback<Option<Vec<api::Note>>>,
     ) -> Option<ws::Request> {
-        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+        if !self.state.channel.borrow().is_open() {
             return None;
         }
 
@@ -5103,9 +5064,6 @@ impl Global {
     ) {
         let count = edits.len();
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -5118,8 +5076,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::EditNotesBatchResponse>())
@@ -5134,9 +5090,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5152,9 +5106,6 @@ impl Global {
         on_taken: Callback<bool>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -5173,8 +5124,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::DrawTakeResponse>()) {
                             Ok(response) => on_taken.emit(response.taken),
                             Err(error) => {
@@ -5186,9 +5135,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5203,8 +5150,6 @@ impl Global {
         on_taken: Callback<bool>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -5221,7 +5166,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         match result
                             .and_then(|packet| packet.decode::<api::PlaceLibraryTakeResponse>())
                         {
@@ -5235,9 +5179,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5248,9 +5190,6 @@ impl Global {
         on_entries: Callback<Option<Vec<api::RawEntry>>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -5264,8 +5203,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::RawConfigResponse>()) {
                             Ok(response) => {
                                 on_entries.emit(response.present.then_some(response.entries))
@@ -5278,9 +5215,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5849,8 +5784,6 @@ impl Global {
         }
 
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -5862,7 +5795,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::RemoveSessionResponse>());
                         let classified = match response {
@@ -5887,9 +5819,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5912,8 +5842,6 @@ impl Global {
         }
 
         self.when_open(move |state| {
-            let request_key = state.next_request.get();
-            state.next_request.set(request_key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -5929,7 +5857,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&request_key);
                         let response = result
                             .and_then(|packet| packet.decode::<api::SetSessionConfigResponse>());
                         if let Err(message) = classify_session_response(
@@ -5942,9 +5869,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(request_key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -5952,8 +5877,6 @@ impl Global {
     #[inline]
     pub(crate) fn join_session(&self, session_id: SessionId) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -5965,7 +5888,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::JoinSessionResponse>());
                         if let Err(message) = classify_session_response(
@@ -5978,18 +5900,13 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     /// Make a session, and hand back which one it turned out to be.
     pub(crate) fn add_session(&self, on_added: Callback<SessionId>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6002,8 +5919,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         let added = result
                             .and_then(|packet| packet.decode::<api::AddSessionResponse>())
@@ -6019,9 +5934,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6035,9 +5948,6 @@ impl Global {
         on_landed: Callback<bool>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6054,8 +5964,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         let response =
                             result.and_then(|packet| packet.decode::<api::SendToSessionResponse>());
@@ -6074,9 +5982,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6084,8 +5990,6 @@ impl Global {
     #[inline]
     pub(crate) fn set_autostart(&self, enabled: bool) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -6095,7 +5999,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::SetAutostartResponse>())
                         {
                             Ok(response) => {
@@ -6110,9 +6013,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6183,8 +6084,6 @@ impl Global {
     #[inline]
     pub(crate) fn restart(&self) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -6194,7 +6093,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         match restart_outcome(
                             result.and_then(|packet| packet.decode::<api::RestartResponse>()),
                         ) {
@@ -6205,9 +6103,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6235,8 +6131,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -6246,7 +6140,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::RevealResponse>());
                         match classify_reveal_response(response) {
@@ -6262,9 +6155,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6279,9 +6170,6 @@ impl Global {
         on_done: Callback<api::RebuildPeaksResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6294,8 +6182,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<api::RebuildPeaksResponse>())
                         {
@@ -6319,9 +6205,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6333,9 +6217,6 @@ impl Global {
         on_done: Callback<api::CheckRecordingResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6348,8 +6229,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::CheckRecordingResponse>())
@@ -6366,9 +6245,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6389,9 +6266,6 @@ impl Global {
         on_done: Callback<api::RepairRecordingResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6408,8 +6282,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result
                             .and_then(|packet| packet.decode::<api::RepairRecordingResponse>())
                         {
@@ -6425,9 +6297,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6440,9 +6310,6 @@ impl Global {
         on_done: Callback<api::RemoveRecordingResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6455,8 +6322,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::RemoveRecordingResponse>())
@@ -6476,9 +6341,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6492,9 +6355,6 @@ impl Global {
         on_done: Callback<api::RelinkRecordingResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6512,8 +6372,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result
                             .and_then(|packet| packet.decode::<api::RelinkRecordingResponse>())
                         {
@@ -6529,18 +6387,13 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     /// Ask for every project the desk holds.
     pub(crate) fn projects(&self, on_projects: Callback<Option<api::ProjectsResponse>>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6553,8 +6406,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<api::ProjectsResponse>()) {
                             Ok(response) => on_projects.emit(Some(response)),
@@ -6569,9 +6420,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6579,9 +6428,6 @@ impl Global {
     /// saved under it.
     pub(crate) fn save_project(&self, name: String, on_done: Callback<api::SaveProjectResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6594,8 +6440,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<api::SaveProjectResponse>())
                         {
@@ -6611,9 +6455,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6642,9 +6484,6 @@ impl Global {
         R: Default + for<'de> musli_web::api::DecodeBody<'de> + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6657,8 +6496,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<R>()) {
                             Ok(response) => on_done.emit(response),
@@ -6673,9 +6510,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6684,9 +6519,6 @@ impl Global {
     /// to write over, and the caller asks for a name instead.
     pub(crate) fn save_current_project(&self, on_done: Callback<api::SaveProjectResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6699,8 +6531,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<api::SaveProjectResponse>())
                         {
@@ -6716,18 +6546,13 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     /// Ask which project the desk is on, if any.
     pub(crate) fn current_project(&self, on_done: Callback<Option<api::LibraryProject>>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6740,8 +6565,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::CurrentProjectResponse>())
@@ -6758,9 +6581,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6773,9 +6594,6 @@ impl Global {
         on_done: Callback<api::ProjectResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6789,8 +6607,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
                             Ok(response) => on_done.emit(response),
                             Err(error) => {
@@ -6804,9 +6620,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6818,9 +6632,6 @@ impl Global {
         on_done: Callback<api::ProjectResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6834,8 +6645,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
                             Ok(response) => on_done.emit(response),
                             Err(error) => {
@@ -6849,9 +6658,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6906,9 +6713,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6921,8 +6725,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::ProjectFolderResponse>())
@@ -6939,9 +6741,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6952,9 +6752,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -6968,8 +6765,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
                             Ok(response) => on_done.emit(response),
                             Err(error) => {
@@ -6983,9 +6778,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -6997,9 +6790,6 @@ impl Global {
         on_done: Callback<api::ProjectResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7013,8 +6803,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
                             Ok(response) => on_done.emit(response),
                             Err(error) => {
@@ -7028,9 +6816,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7043,9 +6829,6 @@ impl Global {
         on_exported: Callback<Option<String>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7059,8 +6842,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ExportDeskResponse>()) {
                             Ok(response) => on_exported
                                 .emit((!response.json.is_empty()).then_some(response.json)),
@@ -7073,9 +6854,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7092,9 +6871,6 @@ impl Global {
         on_imported: Callback<Result<String, api::DeskImportRefusal>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7113,8 +6889,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ImportDeskResponse>()) {
                             Ok(response) => on_imported.emit(match response.refused {
                                 Some(why) => Err(why),
@@ -7129,9 +6903,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7142,9 +6914,6 @@ impl Global {
         on_listed: Callback<api::ListFoldersResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7160,8 +6929,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ListFoldersResponse>())
                         {
                             Ok(response) => on_listed.emit(response),
@@ -7173,17 +6940,12 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7197,8 +6959,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::LogsResponse>()) {
                             Ok(response) => on_logs.emit(response),
                             Err(error) => {
@@ -7209,9 +6969,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7225,11 +6983,6 @@ impl Global {
         let message = error.log_line();
 
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
             let request = state
                 .channel
                 .borrow()
@@ -7237,12 +6990,6 @@ impl Global {
                 .body(api::ClientErrorRequest { message })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
                         if let Ok(response) =
                             result.and_then(|packet| packet.decode::<api::ClientErrorResponse>())
                         {
@@ -7252,18 +6999,13 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     /// **Ask for every recording the desk has set aside.**
     pub(crate) fn retired_takes(&self, on_takes: Callback<api::RetiredTakesResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7277,8 +7019,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::RetiredTakesResponse>())
                         {
                             Ok(response) => on_takes.emit(response),
@@ -7290,9 +7030,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7359,8 +7097,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -7370,7 +7106,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
                             Ok(response) => {
@@ -7384,18 +7119,13 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
     /// Ask the desk to throw away everything it has kept about MIDI traffic.
     pub(crate) fn clear_midi_monitor(&self, on_cleared: Callback<api::ClearMidiMonitorResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7409,8 +7139,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result
                             .and_then(|packet| packet.decode::<api::ClearMidiMonitorResponse>())
                         {
@@ -7423,9 +7151,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7449,11 +7175,6 @@ impl Global {
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
             let request = state
                 .channel
                 .borrow()
@@ -7465,12 +7186,6 @@ impl Global {
                 })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(_error) => {
@@ -7494,9 +7209,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7507,11 +7220,6 @@ impl Global {
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
             let request = state
                 .channel
                 .borrow()
@@ -7519,12 +7227,6 @@ impl Global {
                 .body(api::TakePlayerRequest { target })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(_error) => {
@@ -7543,9 +7245,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7561,11 +7261,6 @@ impl Global {
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
             let request = state
                 .channel
                 .borrow()
@@ -7577,12 +7272,6 @@ impl Global {
                 })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(_error) => {
@@ -7601,9 +7290,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7618,11 +7305,6 @@ impl Global {
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
             let request = state
                 .channel
                 .borrow()
@@ -7630,12 +7312,6 @@ impl Global {
                 .body(api::MoveTakePlayerRequest { from, to, revision })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(_error) => {
@@ -7650,9 +7326,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7660,9 +7334,6 @@ impl Global {
     /// it for the command line and the HTTP API too.
     pub(crate) fn list_entities(&self, on_list: Callback<api::ListEntitiesResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7676,8 +7347,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::ListEntitiesResponse>())
                         {
                             Ok(response) => on_list.emit(response),
@@ -7689,9 +7358,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -7699,9 +7366,6 @@ impl Global {
     /// each of them is doing now.
     pub(crate) fn midi_monitor(&self, after: u64, on_midi: Callback<api::MidiMonitorResponse>) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -7715,8 +7379,6 @@ impl Global {
                             return;
                         };
 
-                        state.requests.borrow_mut().remove(&key);
-
                         match result.and_then(|packet| packet.decode::<api::MidiMonitorResponse>())
                         {
                             Ok(response) => on_midi.emit(response),
@@ -7728,9 +7390,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -8093,8 +7753,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -8104,7 +7762,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         match result
                             .and_then(|packet| packet.decode::<api::LibraryFolderResponse>())
                         {
@@ -8119,9 +7776,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -8136,8 +7791,6 @@ impl Global {
         on_answer: Callback<Option<api::LibraryRefusal>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let optimistic = value.clone();
             let message = match field {
@@ -8157,7 +7810,6 @@ impl Global {
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
-                        state.requests.borrow_mut().remove(&key);
                         let rollback = || {
                             Self::rollback_recording_config(
                                 &mut state.recordings.borrow_mut(),
@@ -8188,9 +7840,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -8230,9 +7880,6 @@ impl Global {
         on_recordings: Callback<Option<api::LibraryRecordingsResponse>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
             let weak = Rc::downgrade(state);
 
             let request = state
@@ -8245,8 +7892,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-
-                        state.requests.borrow_mut().remove(&key);
 
                         match result
                             .and_then(|packet| packet.decode::<api::LibraryRecordingsResponse>())
@@ -8263,9 +7908,7 @@ impl Global {
                 ))
                 .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 
@@ -8275,8 +7918,6 @@ impl Global {
         on_history: Callback<Option<api::RecordingHistoryResponse>>,
     ) {
         self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let request = state
                 .channel
@@ -8288,7 +7929,6 @@ impl Global {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
-                        state.requests.borrow_mut().remove(&key);
                         match result
                             .and_then(|packet| packet.decode::<api::RecordingHistoryResponse>())
                         {
@@ -8303,9 +7943,7 @@ impl Global {
                     },
                 ))
                 .send();
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
+            state.requests.borrow_mut().push(request);
         });
     }
 

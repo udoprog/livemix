@@ -115,14 +115,10 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         handle
-            .request()
-            .body(api::AddBusRequest {
+            .call(api::AddBusRequest {
                 kind: api::Kind::Stereo,
                 midi_enabled: false,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
 
         let mut bus = None;
         let mut source_file = None;
@@ -155,9 +151,8 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         let bus_id = bus.context("bus")?;
         let source_file = source_file.context("imported file")?;
 
-        let packet = handle
-            .request()
-            .body(api::LoadTakePlayerRequest {
+        let loaded = handle
+            .call(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: source_file.clone(),
                 // Pre-fader, because this test proves that something capturing
@@ -165,32 +160,19 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
                 // injection made at that same stage, so the default Post-FX would
                 // land downstream of every capture in the chain.
                 insertion: api::Insertion::PreFader,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let loaded = packet
-            .decode_response()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         ensure!(loaded.error.is_none(), "load failed: {:?}", loaded.error);
         let loaded = loaded.player.context("loaded player")?;
         ensure!(
             !loaded.playing && loaded.position == 0 && loaded.frames == SOURCE_FRAMES as u64,
             "source take player did not load the fixture as written"
         );
-        let packet = handle
-            .request()
-            .body(api::ControlTakePlayerRequest {
+        let played = handle
+            .call(api::ControlTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 command: api::TakePlayerCommand::Play,
                 revision: 0,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let played = packet
-            .decode_response()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         ensure!(
             played.error.is_none(),
             "source play failed: {:?}",
@@ -207,40 +189,24 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         // actually heard, rather than against when either command happened to
         // be scheduled, so this ordering costs it nothing.
         handle
-            .request()
-            .body(api::SetTrackArmRequest {
+            .call(api::SetTrackArmRequest {
                 track_id: imported_track.context("imported track")?,
                 armed: false,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         handle
-            .request()
-            .body(api::AddTrackRequest {
+            .call(api::AddTrackRequest {
                 target: Some(api::TrackTarget::Bus { id: bus_id }),
                 insertion: api::Insertion::PostFader,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         handle
-            .request()
-            .body(api::SetStripRecordRequest {
+            .call(api::SetStripRecordRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 record: true,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
 
         for command in [api::TransportCommand::Record, api::TransportCommand::Play] {
             handle
-                .request()
-                .body(api::SetTransportRequest { command })
-                .send()
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                .call(api::SetTransportRequest { command }).await?;
         }
 
         // Identify the destination purely by the new track this test itself
@@ -460,13 +426,9 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         );
 
         handle
-            .request()
-            .body(api::SetTransportRequest {
+            .call(api::SetTransportRequest {
                 command: api::TransportCommand::Stop,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         ensure!(driver.error_seen().await?.is_none());
         Ok(())
     }

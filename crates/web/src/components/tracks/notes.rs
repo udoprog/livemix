@@ -162,7 +162,7 @@ pub(crate) struct NotesAsk {
 #[derive(Default)]
 pub(crate) struct Asks {
     asked: HashMap<(SnippetId, usize), NotesAsk>,
-    pending: HashMap<(SnippetId, usize), ws::Request>,
+    pending: ws::KeyedRequests<(SnippetId, usize)>,
 }
 
 impl Asks {
@@ -198,7 +198,16 @@ impl Asks {
     /// Drop everything held about takes that are no longer on screen.
     pub(crate) fn retain(&mut self, keep: impl Fn(&(SnippetId, usize)) -> bool) {
         self.asked.retain(|key, _| keep(key));
-        self.pending.retain(|key, _| keep(key));
+        let gone = self
+            .pending
+            .keys()
+            .filter(|key| !keep(key))
+            .copied()
+            .collect::<Vec<_>>();
+
+        for key in gone {
+            self.pending.remove(&key);
+        }
     }
 
     /// Forget every take, which is what a reconnect costs.

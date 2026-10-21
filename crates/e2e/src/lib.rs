@@ -728,8 +728,8 @@ impl Session {
         Ok(())
     }
 
-    /// Pick the version the next server instance identifies itself with.
-    /// `None` simulates a desk from before protocol handshakes existed.
+    /// Pick the protocol version the next server instance states in its
+    /// handshake. `None` states none, which a page does not check.
     pub fn set_protocol_version(&mut self, version: Option<u32>) {
         self.protocol_version = version;
         self.protocol_probe = version != Some(api::PROTOCOL_VERSION);

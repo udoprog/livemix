@@ -37,12 +37,7 @@ impl Strip {
                 solo: change.solo.unwrap_or(self.solo),
             };
 
-            handle
-                .request()
-                .body(request)
-                .send()
-                .await
-                .map_err(|error| anyhow!("{error}"))?;
+            handle.call(request).await?;
         }
 
         let Some(balance) = change.balance else {
@@ -60,37 +55,28 @@ impl Strip {
         match self.target {
             api::ControlTarget::Port { id } => {
                 handle
-                    .request()
-                    .body(api::SetPortBalanceRequest {
+                    .call(api::SetPortBalanceRequest {
                         port_id: id,
                         balance,
                     })
-                    .send()
-                    .await
-                    .map_err(|error| anyhow!("{error}"))?;
+                    .await?;
             }
             api::ControlTarget::Bus { id } => {
                 handle
-                    .request()
-                    .body(api::SetBusBalanceRequest {
+                    .call(api::SetBusBalanceRequest {
                         bus_id: id,
                         balance,
                     })
-                    .send()
-                    .await
-                    .map_err(|error| anyhow!("{error}"))?;
+                    .await?;
             }
             api::ControlTarget::BusInput { bus, port } => {
                 handle
-                    .request()
-                    .body(api::SetBusInputBalanceRequest {
+                    .call(api::SetBusInputBalanceRequest {
                         bus_id: bus,
                         from_port: port,
                         balance,
                     })
-                    .send()
-                    .await
-                    .map_err(|error| anyhow!("{error}"))?;
+                    .await?;
             }
             api::ControlTarget::Dca { .. } => {
                 bail!("A DCA carries no signal, so it has no balance to set")
@@ -131,9 +117,9 @@ impl Strips {
                 bail!("The connection closed before livemix had finished");
             };
 
-            let packet = packet.map_err(|error| anyhow!("{error}"))?;
+            let packet = packet?;
 
-            let event = packet.decode_event().map_err(|error| anyhow!("{error}"))?;
+            let event = packet.decode_event()?;
 
             match event {
                 api::StateEvent::Started => break,

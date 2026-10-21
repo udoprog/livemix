@@ -60,9 +60,9 @@ pub fn application(listener: TcpListener, db: Db) -> Application {
     seeded(listener, db, |_| {}).0
 }
 
-/// Configure the connection handshake a browser fixture receives. An omitted
-/// handshake simulates a desk from before protocol handshakes existed; `probe`
-/// adds a variable port-state frame to prove the browser gates its decoder.
+/// Configure the protocol version a browser fixture's desk states in its
+/// handshake, `None` for none; `probe` adds a variable port-state frame to
+/// prove a refused page decodes nothing.
 pub fn with_protocol_handshake(app: Application, version: Option<u32>, probe: bool) -> Application {
     let app = app.with_protocol_version(version);
     if probe {

@@ -30,7 +30,6 @@ pub(crate) enum Msg {
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
     StateUpdate(Result<ws::Packet<api::State>, ws::Error>),
-    ProtocolUpdate(Result<ws::Packet<api::Protocol>, ws::Error>),
     OutputSamples(Result<ws::Packet<api::Samples>, ws::Error>),
     Spectra(Result<ws::Packet<api::Spectra>, ws::Error>),
     Error(Error),
@@ -55,16 +54,6 @@ pub(crate) enum Msg {
     ChannelChange(ws::ChannelEvent),
     ChannelRetry,
     Reload,
-}
-
-/// Whether the current socket has identified a compatible application wire
-/// protocol. State broadcasts, meter broadcasts, and controls all wait for it;
-/// rejecting a version closes only this page's websocket.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProtocolState {
-    Awaiting,
-    Compatible,
-    Mismatch,
 }
 
 impl From<ws::Error> for Msg {
@@ -251,8 +240,6 @@ pub(crate) struct App {
     state_listener: ws::StateListener,
     #[expect(dead_code, reason = "held so the state broadcast keeps arriving")]
     state_update: ws::Listener,
-    #[expect(dead_code, reason = "held so the protocol handshake keeps arriving")]
-    protocol_update: ws::Listener,
     #[expect(dead_code, reason = "held so the output samples keep arriving")]
     output_samples: ws::Listener,
     #[expect(dead_code, reason = "held so the spectra keep arriving")]
@@ -263,7 +250,9 @@ pub(crate) struct App {
     midi_learn: Listener<()>,
     midi_lapse: Option<Ticker>,
     open: bool,
-    protocol: ProtocolState,
+    /// The desk states another protocol version than this page, which then
+    /// stops connecting until it is reloaded.
+    mismatch: bool,
     ever_ready: bool,
     bump_when_ready: bool,
     error: Option<RcError>,
@@ -383,15 +372,6 @@ impl App {
             .channel()
             .on_change(ctx.link().callback(Msg::ChannelChange))
             .open();
-    }
-
-    /// Freeze this page's wire traffic while retaining its last rendered desk.
-    fn reject_protocol(&mut self) {
-        self.protocol = ProtocolState::Mismatch;
-        self.open_channel = ws::Channel::default();
-        self.channel_retry = None;
-        self.global.set_channel(ws::Channel::default());
-        self.service.close();
     }
 
     /// Put an error up as the toolbar's mark, and tell the server so it
@@ -572,6 +552,7 @@ impl Component for App {
     fn create(ctx: &Context<Self>) -> Self {
         let service = ws::connect(ws::Connect::location("ws"))
             .format(crate::query::format())
+            .app_version(api::PROTOCOL_VERSION)
             .on_error(ctx.link().callback(Msg::WebSocketError))
             .build();
 
@@ -580,10 +561,6 @@ impl Component for App {
         let state_update = service
             .handle()
             .on_broadcast(ctx.link().callback(Msg::StateUpdate));
-
-        let protocol_update = service
-            .handle()
-            .on_broadcast(ctx.link().callback(Msg::ProtocolUpdate));
 
         let output_samples = service
             .handle()
@@ -613,14 +590,13 @@ impl Component for App {
             channel_attempts: 0,
             state_listener,
             state_update,
-            protocol_update,
             output_samples,
             spectra,
             config,
             midi_learn,
             midi_lapse: None,
             open: matches!(state_current, ws::State::Open),
-            protocol: ProtocolState::Awaiting,
+            mismatch: state_current.is_incompatible(),
             ever_ready: false,
             bump_when_ready: false,
             error: None,
@@ -686,19 +662,19 @@ impl Component for App {
             Msg::WebSocketError(error) => self.raise_error(Error::from(error)),
             Msg::ConnectionUpdate(state) => {
                 self.open = matches!(state, ws::State::Open);
+                self.mismatch |= state.is_incompatible();
 
-                if matches!(state, ws::State::Closed) {
-                    self.global.set_desk_stated(false);
-                    self.global.set_session_stated(false);
-                }
-
-                if self.open && self.protocol != ProtocolState::Mismatch {
+                if self.open {
                     // A fresh `Open` is a new connection generation: whatever
                     // budget and pending attempt an earlier one spent do not
                     // carry over.
                     self.channel_attempts = 0;
-                    self.protocol = ProtocolState::Awaiting;
+                    self.request_channel(ctx);
+                    self.channel_retry =
+                        Some(Ticker::every(ctx, CHANNEL_RETRY_MS, || Msg::ChannelRetry));
                 } else {
+                    self.global.set_desk_stated(false);
+                    self.global.set_session_stated(false);
                     self.open_channel = ws::Channel::default();
                     self.channel_retry = None;
                     self.channel_attempts = 0;
@@ -707,46 +683,12 @@ impl Component for App {
 
                 true
             }
-            Msg::ProtocolUpdate(Err(_)) => {
-                if self.protocol == ProtocolState::Mismatch {
-                    return false;
-                }
-                self.reject_protocol();
-                true
-            }
-            Msg::ProtocolUpdate(Ok(packet)) => {
-                if self.protocol == ProtocolState::Mismatch {
-                    return false;
-                }
-
-                let protocol = match packet.decode_event() {
-                    Ok(protocol) => protocol,
-                    Err(_) => {
-                        self.reject_protocol();
-                        return true;
-                    }
-                };
-
-                if protocol.version != api::PROTOCOL_VERSION {
-                    self.reject_protocol();
-                    return true;
-                }
-
-                self.protocol = ProtocolState::Compatible;
-                self.channel_attempts = 0;
-                self.request_channel(ctx);
-                self.channel_retry =
-                    Some(Ticker::every(ctx, CHANNEL_RETRY_MS, || Msg::ChannelRetry));
-                true
-            }
-            Msg::ChannelChange(ws::ChannelEvent::Failed(error))
-                if self.protocol == ProtocolState::Compatible =>
-            {
+            Msg::ChannelChange(ws::ChannelEvent::Failed(error)) if self.open => {
                 self.raise_error(Error::from(error))
             }
             Msg::ChannelChange(ws::ChannelEvent::Opened(id)) => {
                 // An event from an attempt since replaced by a retry is stale.
-                if self.protocol != ProtocolState::Compatible || self.open_channel.id() != id {
+                if !self.open || self.open_channel.id() != id {
                     return false;
                 }
 
@@ -759,10 +701,7 @@ impl Component for App {
             Msg::ChannelRetry => {
                 // The channel opened, or the socket moved on since this tick
                 // was scheduled -- either way there is nothing left to retry.
-                if !self.open
-                    || self.protocol != ProtocolState::Compatible
-                    || self.global.channel() != ws::ChannelId::NONE
-                {
+                if !self.open || self.global.channel() != ws::ChannelId::NONE {
                     self.channel_retry = None;
                     return false;
                 }
@@ -779,15 +718,6 @@ impl Component for App {
             }
             Msg::StateUpdate(Err(error)) => self.raise_error(Error::from(error)),
             Msg::StateUpdate(Ok(packet)) => {
-                if self.protocol == ProtocolState::Awaiting {
-                    self.reject_protocol();
-                    return true;
-                }
-
-                if self.protocol == ProtocolState::Mismatch {
-                    return false;
-                }
-
                 let channel = self.global.channel();
 
                 if channel != ws::ChannelId::NONE && packet.channel() == channel {
@@ -1858,10 +1788,6 @@ impl Component for App {
             }
             Msg::OutputSamples(Err(error)) => self.raise_error(Error::from(error)),
             Msg::OutputSamples(Ok(packet)) => {
-                if self.protocol != ProtocolState::Compatible {
-                    return false;
-                }
-
                 let api::SamplesBody {
                     samples,
                     plugins,
@@ -1891,10 +1817,6 @@ impl Component for App {
             }
             Msg::Spectra(Err(error)) => self.raise_error(Error::from(error)),
             Msg::Spectra(Ok(packet)) => {
-                if self.protocol != ProtocolState::Compatible {
-                    return false;
-                }
-
                 let api::SpectraBody {
                     sample_rate,
                     bands,
@@ -2278,7 +2200,7 @@ impl Component for App {
                             <div key="app-notices" class="app-notices">
                                 <PersistNotice />
 
-                                if self.protocol == ProtocolState::Mismatch {
+                                if self.mismatch {
                                     <Banner
                                         class="app-notice"
                                         test="protocol-mismatch"

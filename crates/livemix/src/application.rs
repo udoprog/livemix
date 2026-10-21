@@ -424,8 +424,8 @@ impl Application {
         self
     }
 
-    /// Choose the protocol handshake a test server sends. `None` makes the
-    /// server omit the handshake so a browser test can cover an older desk.
+    /// Choose the protocol version a test server states in its handshake,
+    /// `None` for none.
     #[inline]
     pub(crate) fn with_protocol_version(mut self, version: Option<u32>) -> Self {
         self.protocol_version = version;

@@ -19,32 +19,18 @@ async fn command(
     command: api::TakePlayerCommand,
 ) -> Result<api::TakePlayerResponse> {
     let target = api::TrackTarget::Bus { id: bus_id };
-    let packet = handle
-        .request()
-        .body(api::ControlTakePlayerRequest {
+    Ok(handle
+        .call(api::ControlTakePlayerRequest {
             target,
             command,
             revision: 0,
         })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(packet
-        .decode_response()
-        .map_err(|e| anyhow::anyhow!("{e}"))?)
+        .await?)
 }
 
 async fn player(handle: &ws::Handle, bus_id: api::BusId) -> Result<api::TakePlayerResponse> {
     let target = api::TrackTarget::Bus { id: bus_id };
-    let packet = handle
-        .request()
-        .body(api::TakePlayerRequest { target })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(packet
-        .decode_response()
-        .map_err(|e| anyhow::anyhow!("{e}"))?)
+    Ok(handle.call(api::TakePlayerRequest { target }).await?)
 }
 
 /// Exercise the real websocket, control reconciliation and internal audio pass.
@@ -93,14 +79,10 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         handle
-            .request()
-            .body(api::AddBusRequest {
+            .call(api::AddBusRequest {
                 kind: api::Kind::Stereo,
                 midi_enabled: false,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         let mut bus = None;
         let mut file = None;
         let mut imported_track = None;
@@ -122,9 +104,8 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
         })
         .await??;
         let bus_id = bus.context("bus")?;
-        let packet = handle
-            .request()
-            .body(api::LoadTakePlayerRequest {
+        let loaded = handle
+            .call(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: file.clone().context("recorded file")?,
                 // Pre-fader, asked for rather than left to the default even
@@ -134,13 +115,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
                 // same stage, so saying it here keeps the test honest if the
                 // default ever moves again.
                 insertion: api::Insertion::PreFader,
-            })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let loaded = packet
-            .decode_response()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
         ensure!(loaded.error.is_none(), "load failed: {:?}", loaded.error);
         let loaded = loaded.player.context("loaded player")?;
         ensure!(!loaded.playing && loaded.position == 0 && loaded.frames == frames as u64);
@@ -155,21 +130,19 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             // must provision capture without another mixer edit.
             // Record the completed source player's actual bus output, then
             // monitor that growing file on a separate, otherwise silent bus.
-            handle.request().body(api::SetTrackArmRequest {
+            handle.call(api::SetTrackArmRequest {
                 track_id: imported_track.context("imported track")?, armed: false,
-            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
-            handle.request().body(api::AddTrackRequest {
+            }).await?;
+            handle.call(api::AddTrackRequest {
                 target: Some(api::TrackTarget::Bus { id: bus_id }), insertion: api::Insertion::PostFader,
-            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
-            handle.request().body(api::SetStripRecordRequest {
+            }).await?;
+            handle.call(api::SetStripRecordRequest {
                 target: api::TrackTarget::Bus { id: bus_id }, record: true,
-            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            }).await?;
             for command in [api::TransportCommand::Record, api::TransportCommand::Play] {
-                handle.request().body(api::SetTransportRequest { command }).send().await
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                handle.call(api::SetTransportRequest { command }).await?;
             }
-            handle.request().body(api::AddBusRequest { kind: api::Kind::Stereo, midi_enabled: false })
-                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            handle.call(api::AddBusRequest { kind: api::Kind::Stereo, midi_enabled: false }).await?;
             let mut monitor = None;
             let mut take = None;
             let mut observed = None;
@@ -209,9 +182,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}, source_carries={source_carries:?}, source_peak={source_peak}"))??;
             let monitor = monitor.context("monitor bus")?;
             let take = take.context("growing take")?;
-            let packet = handle.request().body(api::LoadTakePlayerRequest { target: api::TrackTarget::Bus { id: monitor }, path: take.file, insertion: api::Insertion::PreFader })
-                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
-            let loaded = packet.decode_response().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let loaded = handle.call(api::LoadTakePlayerRequest { target: api::TrackTarget::Bus { id: monitor }, path: take.file, insertion: api::Insertion::PreFader }).await?;
             ensure!(loaded.error.is_none(), "live load failed: {:?}", loaded.error);
             ensure!(command(&handle, monitor, api::TakePlayerCommand::Play).await?.error.is_none());
             let mut heard = false;
@@ -290,8 +261,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             }
             tracing::info!(lag_frames = ?lags, rate = 48_000,
                 "Observed live lag against the latest recorder publication, including intentional pauses");
-            handle.request().body(api::SetTransportRequest { command: api::TransportCommand::Stop })
-                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            handle.call(api::SetTransportRequest { command: api::TransportCommand::Stop }).await?;
             let final_frames = tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 loop {
                     let packet = states.recv().await.context("state stream closed")?
@@ -2270,15 +2240,12 @@ pub async fn a_library_pick_leaves_the_player_alone(
         let window = driver.find_one_by(PLAYER_WINDOW).await?;
         driver.watch_mutations(&window).await?;
         handle
-            .request()
-            .body(api::SetBusConfigRequest {
+            .call(api::SetBusConfigRequest {
                 bus_id,
                 key: api::ConfigField::Width.key(),
                 value: api::value_of(&3u32).context("width")?,
             })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .await?;
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
         let (count, kinds) = driver.mutations().await?;
@@ -2984,25 +2951,19 @@ pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_seco
         .context("waiting for the desk's one bus to resync")??;
 
         handle
-            .request()
-            .body(api::RemoveBusRequest { bus_id: origin })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .call(api::RemoveBusRequest { bus_id: origin })
+            .await?;
 
         // The one bus left standing has no audio channels: `player_target`'s
         // "desk's first bus" fallback lands the very first load there, and
         // `player_choices` still offers it like any other, but nothing can
         // actually be summed into it.
         handle
-            .request()
-            .body(api::AddBusRequest {
+            .call(api::AddBusRequest {
                 kind: api::Kind::None,
                 midi_enabled: true,
             })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .await?;
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let packet = states
@@ -3150,12 +3111,7 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
             })
             .await?;
 
-        handle
-            .request()
-            .body(api::RemoveBusRequest { bus_id })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        handle.call(api::RemoveBusRequest { bus_id }).await?;
 
         driver.wait_count(PLAYER_WINDOW, 0).await?;
 
@@ -3428,12 +3384,7 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
             )
             .await?;
 
-        handle
-            .request()
-            .body(api::RemoveBusRequest { bus_id })
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        handle.call(api::RemoveBusRequest { bus_id }).await?;
 
         driver.wait_count(PLAYER_WINDOW, 0).await?;
 

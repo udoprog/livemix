@@ -1388,7 +1388,7 @@ pub(crate) struct Tracks {
     /// the pane shut would measure a detached element and answer nothing.
     editor_ruler: NodeRef,
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
-    asking: HashMap<(SnippetId, usize), ws::Request>,
+    asking: ws::KeyedRequests<(SnippetId, usize)>,
     /// **When an outstanding request went out, on the browser's monotonic
     /// clock.** A key leaves `asking` only when its response arrives; a
     /// response whose callback never fires at all -- a dropped or replaced
@@ -1571,7 +1571,7 @@ impl Component for Tracks {
             resizing_head: Rc::new(Cell::new(false)),
             sizing: None,
             peaks: HashMap::new(),
-            asking: HashMap::new(),
+            asking: ws::KeyedRequests::new(),
             asking_since: HashMap::new(),
             drawn: HashMap::new(),
             asked_view: None,
@@ -1715,8 +1715,9 @@ impl Component for Tracks {
 
                     self.peaks.retain(|(id, _), _| alive(id));
                     self.drawn.retain(|(id, _), _| alive(id));
-                    self.asking.retain(|(id, _), _| alive(id));
-                    self.asking_since.retain(|(id, _), _| alive(id));
+                    waveform::forget_asking(&mut self.asking, &mut self.asking_since, |(id, _)| {
+                        alive(id)
+                    });
                     self.notes.retain(|(id, _), _| alive(id));
                     self.asks.retain(|(id, _)| alive(id));
                     self.note_presses

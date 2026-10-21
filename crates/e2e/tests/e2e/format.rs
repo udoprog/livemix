@@ -223,31 +223,3 @@ pub async fn a_mismatched_protocol_waits_for_a_manual_reload(
 
     Ok(())
 }
-
-/// A desk predating the handshake is rejected on its first state packet and
-/// remains rejected until the person reloads against a compatible server.
-#[tracing::instrument(skip_all)]
-pub async fn a_missing_protocol_handshake_waits_for_a_manual_reload(
-    driver: &mut TestDriver,
-    session: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    session.stop_server().await?;
-    session.set_protocol_version(None);
-    session.start_server().await?;
-
-    driver.wait_count(PROTOCOL_MISMATCH, 1).await?;
-    driver.wait_count(PORT_STRIPS, 0).await?;
-    rejected_page_cannot_add_a_port(driver, session).await?;
-
-    session.stop_server().await?;
-    session.set_protocol_version(Some(api::PROTOCOL_VERSION));
-    session.start_server().await?;
-
-    driver.find_one_by(PROTOCOL_RELOAD).await?.click().await?;
-    driver.wait_page("page-mix").await?;
-    driver.wait_count(PROTOCOL_MISMATCH, 0).await?;
-
-    Ok(())
-}

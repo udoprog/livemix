@@ -20,7 +20,7 @@ pub(crate) fn format() -> Format {
         return Format::Descriptive;
     };
 
-    let Some(&format) = Format::ALL.iter().find(|f| f.name() == name) else {
+    let Ok(format) = name.parse::<Format>() else {
         tracing::warn!(
             asked = name,
             "Not a format; speaking {}",

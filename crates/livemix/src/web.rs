@@ -362,7 +362,6 @@ pub(crate) struct WebState {
     bound: Arc<Bound>,
     stopping: crate::application::Stopping,
     peaks: Arc<crate::tracks::peaks::Cache>,
-    channels: ws::Channels,
     closed: tokio::sync::watch::Receiver<bool>,
     engine: Arc<crate::network::Engine>,
     taking: crate::network::Offer,
@@ -1128,7 +1127,6 @@ pub async fn serve(
             bound: bound.clone(),
             stopping,
             peaks: Arc::default(),
-            channels: ws::Channels::default(),
             deferrable_channels,
             protocol_version,
             protocol_probe,
@@ -1269,7 +1267,6 @@ async fn handler(
         bound,
         stopping,
         peaks,
-        channels,
         deferrable_channels,
         protocol_version,
         protocol_probe,
@@ -2254,14 +2251,13 @@ async fn handler(
         taking: crate::network::Offer,
         stopping: crate::application::Stopping,
         peaks: Arc<crate::tracks::peaks::Cache>,
-        channels: ws::Channels,
         deferrable_channels: crate::application::DeferrableChannels,
         protocol_version: Option<u32>,
         protocol_probe: bool,
     ) -> Result<()> {
         let ending = stopping.clone();
 
-        let mut server = axum08::server(
+        let server = axum08::server(
             socket,
             MyHandler {
                 client: client.clone(),
@@ -2270,14 +2266,18 @@ async fn handler(
                 peaks: peaks.clone(),
             },
         )
-        .with_channel_allocator(channels)
-        .connect()
-        .await?;
+        .app_version(protocol_version.unwrap_or(0));
+
+        let mut server = match server.connect().await {
+            Ok(server) => server,
+            Err(error) if error.is_incompatible() => {
+                tracing::info!("Turned away a page from another build: {error}");
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
 
         let held_channels = deferrable_channels.take();
-        if let Some(version) = protocol_version {
-            server.broadcast(api::ProtocolVersion { version })?;
-        }
         client.initialize(held_channels.is_some());
         server.broadcast(api::StateEvent::Connected)?;
         if protocol_probe {
@@ -2520,7 +2520,6 @@ async fn handler(
                 taking,
                 stopping,
                 peaks,
-                channels,
                 deferrable_channels,
                 protocol_version,
                 protocol_probe,

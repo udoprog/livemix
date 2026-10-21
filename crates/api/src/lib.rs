@@ -153,7 +153,8 @@ pub use self::peer::Peer;
 mod systray_config;
 pub use self::systray_config::SystrayConfig;
 
-/// The application wire protocol spoken by this build.
+/// The application wire protocol spoken by this build, stated in the
+/// websocket handshake as musli-web's application version.
 ///
 /// Increment this when a request or broadcast changes meaning or its wire
 /// representation. This is deliberately independent from musli-web's envelope
@@ -161,25 +162,7 @@ pub use self::systray_config::SystrayConfig;
 /// livemix API carried inside it.
 pub const PROTOCOL_VERSION: u32 = 9;
 
-/// The first message a livemix server sends after websocket negotiation.
-///
-/// Its broadcast ID is pinned below, outside the allocated application IDs, so
-/// an older page can identify this message without decoding [`StateEvent`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-#[musli(packed)]
-pub struct ProtocolVersion {
-    pub version: u32,
-}
-
 api::define! {
-    /// Reserved rather than allocated: this handshake must keep its identity
-    /// when requests and broadcasts are added or removed.
-    #[musli(id = 32766)]
-    pub type Protocol;
-    impl Broadcast for Protocol {
-        impl Event for ProtocolVersion;
-    }
-
     pub type UpdateState;
     impl Endpoint for UpdateState {
         impl Request for UpdateStateRequest;
@@ -5067,15 +5050,15 @@ mod tests {
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, FileIssue, FileOutcome,
         GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind,
         Layout, LinkTarget, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId,
-        PEAK_BUCKET, PEAK_LEVELS, PROTOCOL_VERSION, ParseRawIdError, PluginId, PortId,
-        PortUpdatedEvent, Protocol, ProtocolVersion, RawId, Realtime, RecordingHistoryAction,
-        RecordingHistoryDetail, RecordingHistoryEntry, RecordingHistoryOutcome,
-        RecordingHistoryResponse, RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse,
-        RestoreRetiredTake, RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SampleTarget,
-        SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetAutostartResponse,
-        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
-        TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt,
-        WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId,
+        Realtime, RecordingHistoryAction, RecordingHistoryDetail, RecordingHistoryEntry,
+        RecordingHistoryOutcome, RecordingHistoryResponse, RemoveRetiredTake, RemoveRetiredTakes,
+        RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, RevealRefusal,
+        RevealResponse, Rule, SampleTarget, SendToSessionResponse, SessionId, SessionItem,
+        SessionRefusal, SetAutostartResponse, SetSessionConfigResponse, Signal, StateEvent, Style,
+        SurfaceId, TrackActionRefusal, TrackActionResponse, TrackBatchResponse, TrackCapture,
+        TrackTarget, ValueExt, WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band,
+        value_from_json,
     };
 
     #[test]
@@ -5098,29 +5081,6 @@ mod tests {
             musli::descriptive::from_slice::<super::RecordingOperationsEvent>(&bytes).unwrap(),
             event
         );
-    }
-
-    #[test]
-    fn protocol_handshake_has_a_pinned_id_and_body() {
-        use musli_web::api::Id;
-
-        assert_eq!(Protocol::ID.get(), 32766);
-        assert_eq!(super::Event::from_id(Protocol::ID), super::Event::Protocol);
-
-        let bytes = musli::descriptive::to_vec(&ProtocolVersion {
-            version: PROTOCOL_VERSION,
-        })
-        .expect("the handshake body encodes");
-
-        #[derive(musli::Decode)]
-        #[musli(packed)]
-        struct EarlierProtocolVersion {
-            version: u32,
-        }
-
-        let earlier: EarlierProtocolVersion =
-            musli::descriptive::from_slice(&bytes).expect("an independently named reader decodes");
-        assert_eq!(earlier.version, PROTOCOL_VERSION);
     }
 
     #[test]

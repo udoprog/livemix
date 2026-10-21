@@ -994,6 +994,24 @@ mod tests {
     }
 }
 
+/// Cancel the peak requests out for takes `keep` turns down, along with when
+/// they went out.
+pub(super) fn forget_asking(
+    asking: &mut ws::KeyedRequests<(SnippetId, usize)>,
+    asking_since: &mut HashMap<(SnippetId, usize), f64>,
+    keep: impl Fn(&(SnippetId, usize)) -> bool,
+) {
+    asking_since.retain(|key, _| {
+        let kept = keep(key);
+
+        if !kept {
+            asking.remove(key);
+        }
+
+        kept
+    });
+}
+
 impl Tracks {
     /// Where a take begins and what stretch of its recording it plays.
     pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<Stretch> {
@@ -1379,8 +1397,9 @@ impl Tracks {
 
         self.peaks.retain(|key, _| live.contains(key));
         self.drawn.retain(|key, _| live.contains(key));
-        self.asking.retain(|key, _| live.contains(key));
-        self.asking_since.retain(|key, _| live.contains(key));
+        forget_asking(&mut self.asking, &mut self.asking_since, |key| {
+            live.contains(key)
+        });
         self.retried.retain(|key, _| live.contains(key));
         self.retry.retain(|key| live.contains(key));
 
@@ -1396,7 +1415,7 @@ impl Tracks {
                             continue;
                         }
 
-                        if self.asking.contains_key(&key) {
+                        if self.asking_since.contains_key(&key) {
                             let since = self.asking_since.get(&key).copied().unwrap_or_else(now_ms);
 
                             if now_ms() - since < ASKING_TIMEOUT_MS {
