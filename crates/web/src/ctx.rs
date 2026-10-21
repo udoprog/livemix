@@ -11,7 +11,7 @@ use yew::prelude::*;
 
 use crate::components::{AnalyzerConfig, MeterConfig, MixView, SurfaceView, TemplateView};
 use crate::error::{Error, ErrorSink};
-use crate::l10n::{Locale, Phrases};
+use crate::l10n::Phrases;
 use crate::state::{Global, GlobalSamples};
 use crate::ui::{Carry, OpenWindows, PortalHost};
 
@@ -66,7 +66,7 @@ impl ContextFallback for GlobalSamples {
 
 impl ContextFallback for Phrases {
     fn fallback() -> Self {
-        crate::l10n::phrases(Locale::DEFAULT)
+        crate::l10n::fallback()
     }
 }
 
@@ -145,9 +145,8 @@ where
 }
 
 /// [`ContextFallback::fallback`], built once per `T` per thread and cloned out
-/// thereafter. `T::fallback()` is not always cheap - `Phrases` parses the
-/// whole of `en-US.ftl` on first use, `Global::detached` builds a fresh
-/// `GlobalState` - and a genuinely missing provider must not turn into
+/// thereafter. `T::fallback()` is not always cheap - `Global::detached` builds
+/// a fresh `GlobalState` - and a genuinely missing provider must not turn into
 /// re-parsing that on every render of every affected component.
 fn cached_fallback<T>() -> T
 where

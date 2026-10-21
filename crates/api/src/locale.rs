@@ -1,5 +1,4 @@
 use core::fmt;
-use core::str::FromStr;
 
 #[cfg(feature = "yew")]
 use yew::html::IntoPropValue;
@@ -13,19 +12,6 @@ use crate::{Country, Language};
 /// [`koine::Locale::DEFAULT`] is.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Locale(koine::Locale);
-
-/// Error produced when a string cannot be parsed as a [`Locale`].
-#[derive(Debug)]
-pub struct ParseLocaleErr;
-
-impl fmt::Display for ParseLocaleErr {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid locale code")
-    }
-}
-
-impl core::error::Error for ParseLocaleErr {}
 
 impl Locale {
     /// English (United States).
@@ -57,18 +43,22 @@ impl Locale {
         self.0.country()
     }
 
-    /// The full language code, e.g. `"en-US"`. Doubles as the localStorage value
-    /// and the Fluent bundle selector.
+    /// The koine locale this wraps.
     #[inline]
-    pub fn code(&self) -> String {
-        self.to_string()
+    pub const fn koine(&self) -> koine::Locale {
+        self.0
     }
 
     /// Match a code such as one read back from localStorage, resolving it to one
     /// of the shipped [`Locale::ALL`]. `None` if it is not a code we ship.
     pub fn from_code(code: &str) -> Option<Locale> {
-        let parsed = Self::from_iso(code)?;
-        Locale::ALL.iter().copied().find(|l| *l == parsed)
+        Self::shipped(koine::Locale::from_code(code)?)
+    }
+
+    /// The shipped [`Locale::ALL`] entry for a koine locale, or `None` if it is
+    /// not one we ship.
+    pub fn shipped(locale: koine::Locale) -> Option<Locale> {
+        Locale::ALL.iter().copied().find(|l| l.0 == locale)
     }
 
     /// The language's own name, for the selector. An endonym for the locales we
@@ -76,7 +66,7 @@ impl Locale {
     pub fn label(&self) -> &'static str {
         match self.language() {
             Language::ENG => "English",
-            other => other.to_iso().map(|l| l.name).unwrap_or("Unknown"),
+            other => other.name().unwrap_or("Unknown"),
         }
     }
 
@@ -103,15 +93,10 @@ impl Locale {
     }
 
     /// Build from a `language[-country]` ISO code (case-insensitive), e.g.
-    /// `"en-US"` or `"en"`.
+    /// `"en-US"` or `"en"`, shipped or not.
+    #[inline]
     pub fn from_iso(code: &str) -> Option<Self> {
-        let locale = koine::Locale::from_iso(code)?;
-
-        if locale.is_default() {
-            return None;
-        }
-
-        Some(Self(locale))
+        koine::Locale::from_code(code).map(Self)
     }
 }
 
@@ -126,15 +111,6 @@ impl fmt::Debug for Locale {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
-    }
-}
-
-impl FromStr for Locale {
-    type Err = ParseLocaleErr;
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_iso(s).ok_or(ParseLocaleErr)
     }
 }
 

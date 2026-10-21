@@ -27,7 +27,7 @@ pub use self::classes::{Classes, check_classes};
 pub use self::colours::{Colours, check_colours};
 pub use self::duplicates::{Duplicates, check_duplicates};
 pub use self::important::{Importance, check_importance};
-pub use self::l10n::{Strings, asked_for, check_l10n, keys};
+pub use self::l10n::{Strings, asked_for, check_l10n};
 pub use self::test_ids::{TestIds, check_test_ids};
 
 mod panic_ban;

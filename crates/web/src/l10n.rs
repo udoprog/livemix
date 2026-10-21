@@ -13,33 +13,42 @@ static L10N: Catalog = Catalog::new(
     )],
 );
 
-/// Every shipped [`Locale`], in selector order, over the one catalog, falling
-/// back to [`Locale::DEFAULT`].
+/// Every shipped [`Locale`], in selector order, over the one catalog. The first
+/// declared language is the fallback, and [`Locale::DEFAULT`] is listed first.
 pub(crate) fn phrasebook() -> Phrasebook {
-    Locale::ALL
-        .iter()
-        .fold(Phrasebook::builder(), |builder, locale| {
-            builder.language(lang(*locale), locale.label())
-        })
-        .fallback(lang(Locale::DEFAULT))
+    Phrasebook::builder()
+        .languages(
+            Locale::ALL
+                .iter()
+                .map(|locale| (lang(*locale), locale.label())),
+        )
         .catalog(&L10N)
         .build()
 }
 
-/// A locale's code is always a `language[-COUNTRY]` tag of two or three
-/// letters, which is the shape [`Lang`] takes, so the fallback is never used.
+/// The handle to render with when nothing provides one: the catalog alone in
+/// its default language, which phrasebook builds once per thread.
+pub(crate) fn fallback() -> Phrases {
+    Phrases::from_catalog(&L10N)
+}
+
+/// The conversion fails only for koine's language-less `DEFAULT`, which no
+/// shipped locale is.
 pub(crate) fn lang(locale: Locale) -> Lang {
-    Lang::parse(&locale.code()).unwrap_or(Lang::EN_US)
+    Lang::try_from(locale.koine()).unwrap_or(Lang::EN_US)
 }
 
 /// A handle open at `locale`, over a phrasebook of its own.
+#[cfg(test)]
 pub(crate) fn phrases(locale: Locale) -> Phrases {
     phrasebook().phrases(lang(locale))
 }
 
 /// The shipped locale a handle is open at.
 pub(crate) fn locale(phrases: &Phrases) -> Locale {
-    Locale::from_code(&phrases.lang().to_string()).unwrap_or(Locale::DEFAULT)
+    phrasebook::koine03::locale(phrases.lang())
+        .and_then(Locale::shipped)
+        .unwrap_or(Locale::DEFAULT)
 }
 
 /// The language to start in: a previous choice if there is one, otherwise the
@@ -62,24 +71,31 @@ mod tests {
         phrases(Locale::EN_US)
     }
 
+    /// **The catalog is sound, and every language in it defines exactly the
+    /// default's messages.**
     #[test]
     fn the_catalog_is_sound() {
-        check::catalog(&L10N).unwrap();
+        check::all(&L10N, &[]).unwrap();
     }
 
-    /// **Every shipped language defines exactly the default's messages.**
+    /// **Every shipped language has a source in the catalog**, which
+    /// [`check::all`] cannot see: it checks the languages the catalog has.
     #[test]
-    fn every_shipped_language_is_in_step_with_the_default() {
+    fn every_shipped_language_has_a_source() {
         for locale in Locale::ALL {
-            check::parity(&L10N, lang(*locale)).unwrap();
+            assert!(
+                L10N.source(lang(*locale)).is_some(),
+                "{locale} has no source"
+            );
         }
     }
 
-    /// **The sweep reads the catalog's ids as Fluent does**, which is what
-    /// lets it read the catalog as text.
+    /// **The default is the phrasebook's fallback**, which holds only while it
+    /// is listed first.
     #[test]
-    fn the_sweep_reads_the_ids_fluent_does() {
-        assert_eq!(sweep::keys(EN), check::ids(&L10N, Lang::EN_US));
+    fn the_default_is_the_fallback() {
+        assert_eq!(phrasebook().fallback(), lang(Locale::DEFAULT));
+        assert_eq!(fallback().lang(), lang(Locale::DEFAULT));
     }
 
     /// This crate's own directory, taken at compile time rather than from the
@@ -105,8 +121,6 @@ mod tests {
     /// the surface, and this is what refuses it.
     #[test]
     fn every_key_the_wire_contract_names_resolves() {
-        let l10n = english();
-
         let keys = api::PluginKind::ALL
             .iter()
             .map(|kind| kind.label())
@@ -120,12 +134,7 @@ mod tests {
             .chain(api::AudioBackendKind::ALL.iter().map(|kind| kind.title()))
             .chain(api::RouteVoid::ALL.iter().map(|void| void.key()));
 
-        for key in keys {
-            assert!(
-                l10n.try_text(key).is_some(),
-                "api names {key}, which is missing"
-            );
-        }
+        check::defines(&L10N, Lang::EN_US, keys, &[]).unwrap();
     }
 
     /// **And every key the code asks for exists.**
@@ -266,7 +275,6 @@ mod tests {
     /// **A `-detail` is the rest of a line, and the line has to be there.**
     #[test]
     fn every_detail_has_the_line_it_explains() {
-        let l10n = english();
         let details = check::ids(&L10N, Lang::EN_US)
             .into_iter()
             .filter(|key| key.ends_with("-detail"))
@@ -279,14 +287,11 @@ mod tests {
             details.len(),
         );
 
-        for detail in details {
-            let line = detail.trim_end_matches("-detail");
+        let lines = details
+            .iter()
+            .map(|detail| detail.trim_end_matches("-detail"));
 
-            assert!(
-                l10n.try_text(line).is_some(),
-                "{detail} explains {line}, which is missing"
-            );
-        }
+        check::defines(&L10N, Lang::EN_US, lines, &[]).unwrap();
     }
 
     #[test]

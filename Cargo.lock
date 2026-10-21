@@ -2254,6 +2254,7 @@ dependencies = [
 name = "phrasebook-catalog"
 version = "0.1.0"
 dependencies = [
+ "koine",
  "yew",
 ]
 
@@ -3203,6 +3204,7 @@ name = "sweep"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "phrasebook",
  "proc-macro2",
  "syn 2.0.119",
 ]

@@ -23,7 +23,7 @@ console_error_panic_hook = "0.1.7"
 tracing-wasm = "0.2.1"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
-phrasebook = { version = "0.2.0", features = ["browser", "yew023"] }
+phrasebook = { version = "0.2.0", features = ["browser", "yew023", "koine03"] }
 derive_more = { version = "2", features = ["display"] }
 # How much room a name asks for, which the stylesheet has no way of knowing:
 # there is no CSS selector for "how long is the text in here". Display width
@@ -109,7 +109,7 @@ features = [
 [dev-dependencies]
 # The dangling-class, dangling-string and shared-test-id sweeps, which `classes.rs`,
 # `l10n.rs` and `test_ids.rs` gate on and `cargo run -p tools -- check-*` prints. A dev-dependency
-# because the wasm build has no use for it, and one crate deep on purpose: this
-# is the gate to reach for before anything that starts a browser, and it stays
-# that only while nothing heavy arrives behind it.
+# because the wasm build has no use for it. It is the gate to reach for before
+# anything that starts a browser, so keep what it pulls in to what web's tests
+# already build: today that is phrasebook, for reading the catalog's ids.
 sweep = { path = "../sweep" }

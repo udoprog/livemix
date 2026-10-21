@@ -10,7 +10,7 @@ yew = ["dep:yew", "dep:implicit-clone", "koine/yew023"]
 
 [dependencies]
 midi = { path = "../midi" }
-koine = { version = "0.3.0", default-features = false, features = ["language", "country", "locale"] }
+koine = "0.3.0"
 # `storage` for the cache: the timing history is written to the database as one
 # blob, and storage is the format to do that in: compact, and positional rather
 # than self-describing, which is right for something only this build reads back.

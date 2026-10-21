@@ -66,7 +66,7 @@ pub use koine::language::{Language, ParseLanguageErr};
 mod flags;
 
 mod locale;
-pub use self::locale::{Locale, ParseLocaleErr};
+pub use self::locale::Locale;
 
 mod recording_stem;
 pub use self::recording_stem::written_stem;

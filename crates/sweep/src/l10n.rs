@@ -3,15 +3,14 @@
 //! something asks for. Half a rename fails one of the two, which is the whole
 //! point of running both.
 //!
-//! The catalog is read as text rather than through Fluent, so this crate stays a
-//! reader of files and nothing more. web's `l10n::tests` hold the other side:
-//! `the_sweep_reads_the_ids_fluent_does` pins this reading to phrasebook's, and
-//! `the_catalog_is_sound` that every id formats.
+//! The catalog's ids are read through phrasebook, as Fluent reads them; web's
+//! `l10n::tests::the_catalog_is_sound` holds that every id formats.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use phrasebook::{Catalog, Lang, Source, check};
 
 use crate::sources;
 
@@ -61,10 +60,7 @@ impl Strings {
 
 /// Sweep the catalog at `ftl` against the sources under `src_dir`, both ways.
 pub fn check_l10n(ftl: &Path, src_dir: &Path) -> Result<Strings> {
-    let catalog =
-        std::fs::read_to_string(ftl).with_context(|| anyhow!("Reading {}", ftl.display()))?;
-
-    let names = keys(&catalog);
+    let names = ids(ftl)?;
 
     if names.len() <= 100 {
         bail!(
@@ -124,20 +120,13 @@ pub fn check_l10n(ftl: &Path, src_dir: &Path) -> Result<Strings> {
     })
 }
 
-/// The message keys defined in a `.ftl` source, in file order. A key whose
-/// value starts on the next line reads as `key =` with nothing after the
-/// `=`, so that line is a key too, not only `key = value`.
-pub fn keys(source: &str) -> Vec<String> {
-    source
-        .lines()
-        .filter_map(|line| {
-            let key = match line.split_once(" = ") {
-                Some((key, _)) => key,
-                None => line.strip_suffix(" =")?,
-            };
-            (!key.starts_with([' ', '#', '.'])).then(|| key.to_owned())
-        })
-        .collect()
+/// The message ids defined in the `.ftl` source at `ftl`, in file order. The
+/// source is leaked into a catalog of its own, which a sweep run once can afford.
+fn ids(ftl: &Path) -> Result<Vec<String>> {
+    let text =
+        std::fs::read_to_string(ftl).with_context(|| anyhow!("Reading {}", ftl.display()))?;
+    let sources = Box::leak(Box::new([Source::new(Lang::EN_US, text.leak())]));
+    Ok(check::ids(&Catalog::new("sweep", sources), Lang::EN_US))
 }
 
 /// Every key passed as a literal to one of `calls`, with the file it was asked
@@ -168,32 +157,4 @@ fn asked_in(files: &[(PathBuf, String)], src_dir: &Path, calls: &[&str]) -> Vec<
     }
 
     asked
-}
-
-#[cfg(test)]
-mod tests {
-    use super::keys;
-
-    #[test]
-    fn a_key_is_a_line_that_defines_one() {
-        let source = "# a comment\n\
-                      window-mix = Mix\n\
-                      window-mix-hint = What it is\n\
-                          .title = an attribute\n\
-                      \n";
-
-        assert_eq!(keys(source), ["window-mix", "window-mix-hint"]);
-    }
-
-    #[test]
-    fn a_key_is_still_a_key_when_its_value_starts_on_the_next_line() {
-        let source = "library-importing =\n    \
-                          { $count ->\n        \
-                              [one] Importing one file...\n       \
-                             *[other] Importing { $count } files...\n    \
-                          }\n\
-                      library-rebuild = Rebuild the waveform\n";
-
-        assert_eq!(keys(source), ["library-importing", "library-rebuild"]);
-    }
 }
