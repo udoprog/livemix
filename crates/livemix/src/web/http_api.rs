@@ -160,11 +160,11 @@ fn written_value(body: &[u8]) -> Option<String> {
         return Some(text);
     }
 
-    if let Some(on) = value.as_bool() {
+    if let Some(on) = value.to_bool() {
         return Some(switch(on));
     }
 
-    value.as_f64().map(|number| number.to_string())
+    value.to_f64().map(|number| number.to_string())
 }
 
 fn switch(on: bool) -> String {

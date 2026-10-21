@@ -52,7 +52,7 @@ pub(crate) enum Msg {
     SetSurfaceEditing(SurfaceId, bool),
     SetDrag(Option<Drag>),
     JoinSession(SessionId),
-    ChannelOpen(Result<ws::Channel, ws::Error>),
+    ChannelChange(ws::ChannelEvent),
     ChannelRetry,
     Reload,
 }
@@ -76,7 +76,7 @@ impl From<ws::Error> for Msg {
 
 /// **How often to retry opening the request channel while the socket stays
 /// `Open` but no channel has come back, in milliseconds.** A CONNECT that
-/// fails outright reaches `Msg::ChannelOpen(Err(_))`, but one whose response
+/// fails outright reaches `Msg::ChannelChange(Failed(_))`, but one whose response
 /// never arrives -- dropped on the way, or a server that never answers --
 /// invokes nothing at all; `Msg::ChannelRetry`'s ticker is what notices
 /// either case, since it does not wait for a callback that might not come.
@@ -239,7 +239,7 @@ impl Changed {
 
 pub(crate) struct App {
     service: ws::Service,
-    open_channel: ws::Request,
+    open_channel: ws::Channel,
     /// Ticks `Msg::ChannelRetry` while the current connection has no open
     /// channel yet. `None` once the channel opens or the attempt budget below
     /// is spent, so a permanently failing channel stops on its own.
@@ -372,23 +372,23 @@ impl App {
 
     /// Send one channel-open attempt over the socket, which must already be
     /// `Open`. Replacing `open_channel` drops whatever attempt was pending --
-    /// `ws::Request` cancels on drop -- so a stale callback from an earlier
-    /// attempt can never land after a newer one has gone out, and at most one
-    /// channel is ever being opened at a time.
+    /// a `ws::Channel` stops opening once its last clone is dropped -- so at
+    /// most one channel is ever being opened at a time, and an `Opened` that
+    /// was already on its way from an earlier attempt is told apart by its id.
     fn request_channel(&mut self, ctx: &Context<Self>) {
         self.channel_attempts += 1;
         self.open_channel = self
             .service
             .handle()
             .channel()
-            .on_open(ctx.link().callback(Msg::ChannelOpen))
-            .send();
+            .on_change(ctx.link().callback(Msg::ChannelChange))
+            .open();
     }
 
     /// Freeze this page's wire traffic while retaining its last rendered desk.
     fn reject_protocol(&mut self) {
         self.protocol = ProtocolState::Mismatch;
-        self.open_channel = ws::Request::default();
+        self.open_channel = ws::Channel::default();
         self.channel_retry = None;
         self.global.set_channel(ws::Channel::default());
         self.service.close();
@@ -608,7 +608,7 @@ impl Component for App {
 
         Self {
             service,
-            open_channel: ws::Request::default(),
+            open_channel: ws::Channel::default(),
             channel_retry: None,
             channel_attempts: 0,
             state_listener,
@@ -699,7 +699,7 @@ impl Component for App {
                     self.channel_attempts = 0;
                     self.protocol = ProtocolState::Awaiting;
                 } else {
-                    self.open_channel = ws::Request::default();
+                    self.open_channel = ws::Channel::default();
                     self.channel_retry = None;
                     self.channel_attempts = 0;
                     self.global.set_channel(ws::Channel::default());
@@ -739,20 +739,23 @@ impl Component for App {
                     Some(Ticker::every(ctx, CHANNEL_RETRY_MS, || Msg::ChannelRetry));
                 true
             }
-            Msg::ChannelOpen(Err(error)) if self.protocol == ProtocolState::Compatible => {
+            Msg::ChannelChange(ws::ChannelEvent::Failed(error))
+                if self.protocol == ProtocolState::Compatible =>
+            {
                 self.raise_error(Error::from(error))
             }
-            Msg::ChannelOpen(Ok(channel)) => {
-                if self.protocol != ProtocolState::Compatible {
+            Msg::ChannelChange(ws::ChannelEvent::Opened(id)) => {
+                // An event from an attempt since replaced by a retry is stale.
+                if self.protocol != ProtocolState::Compatible || self.open_channel.id() != id {
                     return false;
                 }
 
-                self.global.set_channel(channel);
+                self.global.set_channel(self.open_channel.clone());
                 self.channel_retry = None;
                 self.channel_attempts = 0;
                 true
             }
-            Msg::ChannelOpen(Err(_)) => false,
+            Msg::ChannelChange(_) => false,
             Msg::ChannelRetry => {
                 // The channel opened, or the socket moved on since this tick
                 // was scheduled -- either way there is nothing left to retry.
@@ -2375,7 +2378,7 @@ mod tests {
     }
 }
 
-/// A state-machine model of `Msg::ConnectionUpdate`/`Msg::ChannelOpen`/
+/// A state-machine model of `Msg::ConnectionUpdate`/`Msg::ChannelChange`/
 /// `Msg::ChannelRetry`'s bounded channel-open recovery, standing in for
 /// `App` and for `Global::when_open`/`Global::set_channel`'s queue the way
 /// `components::tracks::waveform`'s `Lane` stands in for `Tracks` --
@@ -2439,7 +2442,7 @@ mod channel_retry_tests {
         }
 
         /// `App::request_channel`, resolved synchronously against the
-        /// fixture rather than asynchronously over `Msg::ChannelOpen` -- the
+        /// fixture rather than asynchronously over `Msg::ChannelChange` -- the
         /// two ticks apart in these tests, since the model has no real
         /// callback to wait on.
         fn attempt(&mut self, outcomes: &[Outcome]) {

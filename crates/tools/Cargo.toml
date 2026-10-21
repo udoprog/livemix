@@ -16,6 +16,6 @@ sweep = { path = "../sweep" }
 
 anyhow = "1.0.102"
 clap = { version = "4.6.1", features = ["derive"] }
-koine = { version = "0.1", default-features = false, features = ["language"] }
+koine = { version = "0.3.0", default-features = false, features = ["language"] }
 # Scratch space for the shallow checkouts `download-icons` vendors out of.
 tempfile = "3.20.0"

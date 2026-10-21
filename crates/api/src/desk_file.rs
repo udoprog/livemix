@@ -764,7 +764,7 @@ mod tests {
         let text = file.to_json().unwrap();
         let value: BTreeMap<String, Value> = musli::json::from_str(&text).unwrap();
         let mixers: BTreeMap<String, Value> = value["mixers"].decode().unwrap();
-        assert_eq!(mixers["partial"].as_bool(), Some(true), "{text}");
+        assert_eq!(mixers["partial"].to_bool(), Some(true), "{text}");
         let held: BTreeMap<MixId, Value> = mixers["mixers"].decode().unwrap();
         assert_eq!(held, BTreeMap::from([(mixer, stored)]), "{text}");
         assert_eq!(DeskFile::from_json(&text).unwrap(), file);

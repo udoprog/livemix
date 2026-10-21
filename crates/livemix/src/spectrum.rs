@@ -108,7 +108,7 @@ pub(crate) fn normalize_setting(key: &ConfigKey, value: &Value) -> Option<Value>
         return None;
     }
 
-    let bands = value.as_i64()?;
+    let bands = value.to_i64()?;
     let bands = usize::try_from(bands)
         .ok()?
         .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
@@ -945,7 +945,7 @@ impl SpectrumEngine {
             .values()
             .flat_map(|view| view.settings.iter())
             .filter(|(key, _)| key.matches("bands"))
-            .filter_map(|(_, value)| value.as_i64())
+            .filter_map(|(_, value)| value.to_i64())
             .filter_map(|bands| usize::try_from(bands).ok())
             .max()
             .unwrap_or(api::DEFAULT_SPECTRUM_BANDS)

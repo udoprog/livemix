@@ -811,7 +811,7 @@ impl Track {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Height => match value.as_i64() {
+            ConfigField::Height => match value.to_i64() {
                 Some(height) => {
                     let height = height.clamp(0, i64::from(u32::MAX)) as u32;
 
@@ -825,7 +825,7 @@ impl Track {
                 None => false,
             },
             ConfigField::AudioLayout => {
-                let Some(layout) = value.as_i64().and_then(api::TrackAudioLayout::from_stored)
+                let Some(layout) = value.to_i64().and_then(api::TrackAudioLayout::from_stored)
                 else {
                     return false;
                 };
@@ -835,7 +835,7 @@ impl Track {
                 self.audio_layout = layout;
                 true
             }
-            ConfigField::PlaybackInsertion => match value.as_i64() {
+            ConfigField::PlaybackInsertion => match value.to_i64() {
                 Some(insertion) => {
                     let insertion = Insertion::from_stored(insertion);
 
@@ -1526,7 +1526,7 @@ impl<'a> SharedState<'a> {
 
             let value = match ConfigField::from_key(&key) {
                 Some(ConfigField::PlaybackInsertion)
-                    if value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown) =>
+                    if value.to_i64().map(Insertion::from_stored) == Some(Insertion::Unknown) =>
                 {
                     resolved = true;
                     let insertion = self.resolve_insertion(track.insertion, track.target);
@@ -7682,7 +7682,7 @@ mod tests {
                 let track = &tracks[&id];
                 assert_eq!(track.audio_layout, layout);
                 assert_eq!(
-                    track.config(ConfigField::AudioLayout).unwrap().as_i64(),
+                    track.config(ConfigField::AudioLayout).unwrap().to_i64(),
                     Some(layout.to_stored())
                 );
                 assert_eq!(track.capture, api::TrackCapture::Both);

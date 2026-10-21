@@ -76,7 +76,7 @@ fn stored_channel(global: &Global) -> usize {
         .configs()
         .borrow()
         .get(&CHANNEL_KEY)
-        .and_then(ValueExt::as_i64)
+        .and_then(ValueExt::to_i64)
         .and_then(|channel| usize::try_from(channel).ok())
         .unwrap_or(FIRST_CHANNEL)
         .clamp(FIRST_CHANNEL, LAST_CHANNEL)

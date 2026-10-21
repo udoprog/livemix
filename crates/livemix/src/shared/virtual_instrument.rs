@@ -246,7 +246,7 @@ impl SharedState<'_> {
         self.config()
             .lock()
             .get(&KEY)
-            .and_then(|value| value.as_bool())
+            .and_then(|value| value.to_bool())
             .unwrap_or(false)
     }
 

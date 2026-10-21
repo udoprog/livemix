@@ -323,17 +323,17 @@ impl Port {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.as_bool() {
+                if let Some(desktop) = value.to_bool() {
                     self.desktop = desktop;
                 }
             }
             ConfigField::MidiEnabled => {
-                if let Some(enabled) = value.as_bool() {
+                if let Some(enabled) = value.to_bool() {
                     self.midi_enabled = enabled;
                 }
             }
             ConfigField::ControllerManaged => {
-                self.controller_managed = value.as_bool().unwrap_or(false);
+                self.controller_managed = value.to_bool().unwrap_or(false);
             }
             ConfigField::Controller => {
                 self.controllers = value
@@ -344,7 +344,7 @@ impl Port {
                     .collect();
             }
             ConfigField::Device => {
-                if let Some(device) = value.as_bool() {
+                if let Some(device) = value.to_bool() {
                     self.device = device;
                 }
             }
@@ -354,12 +354,12 @@ impl Port {
                 }
             }
             ConfigField::Virtual => {
-                if let Some(virtual_instrument) = value.as_bool() {
+                if let Some(virtual_instrument) = value.to_bool() {
                     self.virtual_instrument = virtual_instrument;
                 }
             }
             ConfigField::Width => {
-                if let Some(width) = value.as_i64() {
+                if let Some(width) = value.to_i64() {
                     self.width = strip_units(width);
                 }
             }
@@ -367,29 +367,29 @@ impl Port {
                 self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
-                if let Some(ord) = value.as_i64() {
+                if let Some(ord) = value.to_i64() {
                     self.order = ord as u32;
                 }
             }
             ConfigField::Kind => {
-                if let Some(kind) = value.as_i64() {
+                if let Some(kind) = value.to_i64() {
                     self.kind = Kind::from_stored(kind);
                 }
             }
             ConfigField::Trim => {
-                if let Some(trim) = value.as_f64() {
+                if let Some(trim) = value.to_f64() {
                     self.trim = api::clamp_trim(trim as f32);
                 }
             }
             ConfigField::OutputGain => {
-                if let Some(gain) = value.as_f64()
+                if let Some(gain) = value.to_f64()
                     && self.direction == Direction::Output
                 {
                     self.output_gain = api::clamp_output_gain(gain as f32);
                 }
             }
             ConfigField::OutputDelay => {
-                if let Some(ms) = value.as_i64()
+                if let Some(ms) = value.to_i64()
                     && self.direction == Direction::Output
                 {
                     self.output_delay = api::clamp_output_delay(u32::try_from(ms).unwrap_or(0));
@@ -397,67 +397,67 @@ impl Port {
             }
             ConfigField::AutoOutputDelay => {
                 if self.direction == Direction::Output {
-                    self.auto_output_delay = value.as_bool().unwrap_or(false);
+                    self.auto_output_delay = value.to_bool().unwrap_or(false);
                 }
             }
             ConfigField::ReportLatency => {
-                if let Some(report) = value.as_bool()
+                if let Some(report) = value.to_bool()
                     && self.direction == Direction::Output
                 {
                     self.report_latency = Some(report);
                 }
             }
             ConfigField::Polarity => {
-                if let Some(bits) = value.as_i64()
+                if let Some(bits) = value.to_i64()
                     && self.direction == Direction::Input
                 {
                     self.polarity = Polarity::from_bits(u32::try_from(bits).unwrap_or(0));
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.as_f64() {
+                if let Some(gain) = value.to_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.as_bool() {
+                if let Some(mute) = value.to_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.as_bool() {
+                if let Some(solo) = value.to_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.as_f64() {
+                if let Some(balance) = value.to_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.as_bool() {
+                if let Some(analyze) = value.to_bool() {
                     self.analyze = analyze;
                 }
             }
             ConfigField::Meter => {
-                if let Some(meter) = value.as_i64() {
+                if let Some(meter) = value.to_i64() {
                     self.meter = Insertion::from_stored(meter);
                 }
             }
             ConfigField::Monitor => {
-                if let Some(monitor) = value.as_bool()
+                if let Some(monitor) = value.to_bool()
                     && self.direction == Direction::Output
                 {
                     self.monitor = monitor;
                 }
             }
             ConfigField::Connected => {
-                if let Some(connected) = value.as_bool() {
+                if let Some(connected) = value.to_bool() {
                     self.connected = connected;
                 }
             }
             ConfigField::Disconnectable => {
-                if let Some(disconnectable) = value.as_bool() {
+                if let Some(disconnectable) = value.to_bool() {
                     self.disconnectable = disconnectable;
                 }
             }
@@ -540,12 +540,12 @@ impl Dca {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.as_bool() {
+                if let Some(desktop) = value.to_bool() {
                     self.desktop = desktop;
                 }
             }
             ConfigField::Width => {
-                if let Some(width) = value.as_i64() {
+                if let Some(width) = value.to_i64() {
                     self.width = strip_units(width);
                 }
             }
@@ -553,22 +553,22 @@ impl Dca {
                 self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
-                if let Some(ord) = value.as_i64() {
+                if let Some(ord) = value.to_i64() {
                     self.order = ord as u32;
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.as_f64() {
+                if let Some(gain) = value.to_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.as_bool() {
+                if let Some(mute) = value.to_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.as_bool() {
+                if let Some(solo) = value.to_bool() {
                     self.solo = solo;
                 }
             }
@@ -639,47 +639,47 @@ impl BusInput {
 
         match field {
             ConfigField::Enabled => {
-                if let Some(enabled) = value.as_bool() {
+                if let Some(enabled) = value.to_bool() {
                     self.enabled = enabled;
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.as_f64() {
+                if let Some(gain) = value.to_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.as_f64() {
+                if let Some(balance) = value.to_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.as_bool() {
+                if let Some(mute) = value.to_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.as_bool() {
+                if let Some(solo) = value.to_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.as_bool() {
+                if let Some(analyze) = value.to_bool() {
                     self.analyze = analyze;
                 }
             }
             ConfigField::Meter => {
-                if let Some(meter) = value.as_i64() {
+                if let Some(meter) = value.to_i64() {
                     self.meter = Insertion::from_stored(meter);
                 }
             }
             ConfigField::Insertion => {
-                if let Some(insertion) = value.as_i64() {
+                if let Some(insertion) = value.to_i64() {
                     self.insertion = Insertion::from_stored(insertion);
                 }
             }
             ConfigField::Channels => {
-                if let Some(bits) = value.as_i64() {
+                if let Some(bits) = value.to_i64() {
                     self.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
                 }
             }
@@ -768,17 +768,17 @@ impl Bus {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.as_bool() {
+                if let Some(desktop) = value.to_bool() {
                     self.desktop = desktop;
                 }
             }
             ConfigField::MidiEnabled => {
-                if let Some(enabled) = value.as_bool() {
+                if let Some(enabled) = value.to_bool() {
                     self.midi_enabled = Some(enabled);
                 }
             }
             ConfigField::Width => {
-                if let Some(width) = value.as_i64() {
+                if let Some(width) = value.to_i64() {
                     self.width = strip_units(width);
                 }
             }
@@ -786,42 +786,42 @@ impl Bus {
                 self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
-                if let Some(ord) = value.as_i64() {
+                if let Some(ord) = value.to_i64() {
                     self.order = ord as u32;
                 }
             }
             ConfigField::Kind => {
-                if let Some(kind) = value.as_i64() {
+                if let Some(kind) = value.to_i64() {
                     self.kind = Kind::from_stored(kind);
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.as_f64() {
+                if let Some(gain) = value.to_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.as_bool() {
+                if let Some(mute) = value.to_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.as_bool() {
+                if let Some(solo) = value.to_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.as_f64() {
+                if let Some(balance) = value.to_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.as_bool() {
+                if let Some(analyze) = value.to_bool() {
                     self.analyze = analyze;
                 }
             }
             ConfigField::Meter => {
-                if let Some(meter) = value.as_i64() {
+                if let Some(meter) = value.to_i64() {
                     self.meter = Insertion::from_stored(meter);
                 }
             }
@@ -969,69 +969,69 @@ impl Track {
                 self.style.set_config(field, value);
             }
             ConfigField::Height => {
-                if let Some(height) = value.as_i64() {
+                if let Some(height) = value.to_i64() {
                     self.height = height.clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
             ConfigField::Ord => {
-                if let Some(ord) = value.as_i64() {
+                if let Some(ord) = value.to_i64() {
                     self.order = ord as u32;
                 }
             }
             ConfigField::Insertion => {
-                if let Some(insertion) = value.as_i64() {
+                if let Some(insertion) = value.to_i64() {
                     self.insertion = Insertion::from_stored(insertion);
                 }
             }
             ConfigField::AudioLayout => {
-                if let Some(layout) = value.as_i64().and_then(api::TrackAudioLayout::from_stored) {
+                if let Some(layout) = value.to_i64().and_then(api::TrackAudioLayout::from_stored) {
                     self.audio_layout = layout;
                 }
             }
             ConfigField::PlaybackInsertion => {
-                if let Some(insertion) = value.as_i64() {
+                if let Some(insertion) = value.to_i64() {
                     self.playback_insertion = Insertion::from_stored(insertion);
                 }
             }
             ConfigField::Channels => {
-                if let Some(bits) = value.as_i64() {
+                if let Some(bits) = value.to_i64() {
                     self.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
                 }
             }
             ConfigField::FeedInsertion => {
-                if let Some(insertion) = value.as_i64()
+                if let Some(insertion) = value.to_i64()
                     && let Some(feed) = &mut self.feed
                 {
                     feed.insertion = Insertion::from_stored(insertion);
                 }
             }
             ConfigField::Fold => {
-                if let Some(fold) = value.as_i64() {
+                if let Some(fold) = value.to_i64() {
                     self.fold = api::Fold::from_stored(fold);
                 }
             }
             ConfigField::Capture => {
-                if let Some(capture) = value.as_i64() {
+                if let Some(capture) = value.to_i64() {
                     self.capture = api::TrackCapture::from_stored(capture);
                 }
             }
             ConfigField::Armed => {
-                if let Some(armed) = value.as_bool() {
+                if let Some(armed) = value.to_bool() {
                     self.armed = armed;
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.as_f64() {
+                if let Some(gain) = value.to_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(muted) = value.as_bool() {
+                if let Some(muted) = value.to_bool() {
                     self.muted = muted;
                 }
             }
             ConfigField::Solo => {
-                if let Some(soloed) = value.as_bool() {
+                if let Some(soloed) = value.to_bool() {
                     self.soloed = soloed;
                 }
             }
@@ -1109,7 +1109,7 @@ impl Project {
                 }
             }
             ConfigField::Saved => {
-                if let Some(saved) = value.as_i64() {
+                if let Some(saved) = value.to_i64() {
                     self.saved = saved.max(0) as u64;
                 }
             }
@@ -1171,32 +1171,32 @@ impl Recording {
                 }
             }
             ConfigField::Rate => {
-                if let Some(rate) = value.as_i64() {
+                if let Some(rate) = value.to_i64() {
                     self.rate = rate.clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
             ConfigField::Signal => {
-                if let Some(signal) = value.as_i64() {
+                if let Some(signal) = value.to_i64() {
                     self.signal = api::Signal::from_stored(signal);
                 }
             }
             ConfigField::Channels => {
-                if let Some(channels) = value.as_i64() {
+                if let Some(channels) = value.to_i64() {
                     self.channels = channels.clamp(0, i64::from(u8::MAX)) as u8;
                 }
             }
             ConfigField::Format => {
-                if let Some(format) = value.as_i64() {
+                if let Some(format) = value.to_i64() {
                     self.format = api::SampleFormat::from_stored(format);
                 }
             }
             ConfigField::Frames => {
-                if let Some(frames) = value.as_i64() {
+                if let Some(frames) = value.to_i64() {
                     self.frames = frames.max(0) as u64;
                 }
             }
             ConfigField::Started => {
-                if let Some(started) = value.as_i64() {
+                if let Some(started) = value.to_i64() {
                     self.started = started.max(0) as u64;
                 }
             }
@@ -1211,12 +1211,12 @@ impl Recording {
                 }
             }
             ConfigField::Removed => {
-                if let Some(removed) = value.as_bool() {
+                if let Some(removed) = value.to_bool() {
                     self.removed = removed;
                 }
             }
             ConfigField::NotesEdited => {
-                if let Some(at) = value.as_i64() {
+                if let Some(at) = value.to_i64() {
                     self.notes_edited = at.max(0) as u64;
                 }
             }
@@ -1254,18 +1254,18 @@ impl Snippet {
 
         match field {
             ConfigField::At => {
-                if let Some(at) = value.as_i64() {
+                if let Some(at) = value.to_i64() {
                     self.at = at.max(0) as u64;
                 }
             }
             ConfigField::Parts => self.parts = api::parts::decode(value),
             ConfigField::Ord => {
-                if let Some(ord) = value.as_i64() {
+                if let Some(ord) = value.to_i64() {
                     self.ord = ord.clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(muted) = value.as_bool() {
+                if let Some(muted) = value.to_bool() {
                     self.muted = muted;
                 }
             }

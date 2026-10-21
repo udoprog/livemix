@@ -1874,8 +1874,8 @@ impl Object {
         let value = self.info.as_ref()?.props.get(key)?;
         value
             .as_string()
-            .or_else(|| value.as_bool().map(|b| b.to_string()))
-            .or_else(|| value.as_i64().map(|n| n.to_string()))
+            .or_else(|| value.to_bool().map(|b| b.to_string()))
+            .or_else(|| value.to_i64().map(|n| n.to_string()))
     }
 
     /// The `channelVolumes` of the Props a node states.

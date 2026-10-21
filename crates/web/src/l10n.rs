@@ -45,9 +45,7 @@ pub(crate) fn locale(phrases: &Phrases) -> Locale {
 /// The language to start in: a previous choice if there is one, otherwise the
 /// browser's preference, otherwise the default.
 pub(crate) fn initial() -> Phrases {
-    let book = phrasebook();
-    let lang = phrasebook::browser::initial(&book, phrasebook::browser::DEFAULT_KEY);
-    book.phrases(lang)
+    phrasebook::browser::initial(&phrasebook())
 }
 
 #[cfg(test)]

@@ -832,7 +832,7 @@ mod tests {
                 } if client_id == owner.index()
                     && event_target == target
                     && key.matches("bands")
-                    && value.as_i64() == Some(96)
+                    && value.to_i64() == Some(96)
             )
         }));
     }

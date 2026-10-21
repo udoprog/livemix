@@ -3131,7 +3131,7 @@ mod tests {
                 for (key, value) in &mut plugin.parameters {
                     let written = &fresh.parameters[key];
 
-                    if value.as_f64().is_some() && value.as_f64() == written.as_f64() {
+                    if value.to_f64().is_some() && value.to_f64() == written.to_f64() {
                         *value = written.clone();
                     }
                 }

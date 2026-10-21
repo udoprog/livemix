@@ -24,7 +24,7 @@ system = { path = "../system" }
 # `tungstenite029` is the client half: livemix serves a socket to browsers and
 # *dials* one to another livemix, and both ends of a peer link speak the same
 # protocol through the same machinery. See `crate::peer`.
-musli-web = { version = "0.4.10", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.5.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 # The wire between two livemix instances, which shares nothing with `api` but
 # the machinery for defining a protocol; see the crate's own documentation.
@@ -38,7 +38,7 @@ realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
 buildinfo = { path = "../buildinfo" }
 logging = { path = "../logging" }
-sqll = { version = "0.14.7", features = ["bundled", "pool"] }
+sqll = { version = "0.15.0", features = ["bundled", "pool"] }
 
 anyhow = "1.0.98"
 tracing = "0.1.41"
@@ -53,7 +53,7 @@ tokio-util = { version = "0.7.19", default-features = false, features = ["io"] }
 # `storage` for the waveform sidecar beside each recording: compact and
 # positional, and only this build ever reads one back. The same choice, for the
 # same reason, as the timing history in the cache.
-musli = { version = "0.1.8", features = ["storage", "value", "json"] }
+musli = { version = "0.2.0", features = ["storage", "value", "json"] }
 slab = "0.4.11"
 parking_lot = "0.12.4"
 tempfile = "3.20.0"

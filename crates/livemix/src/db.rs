@@ -1019,7 +1019,7 @@ impl Db {
         }
 
         let mut first = OpenOptions::new();
-        first.read_write().no_mutex();
+        first.read_write();
 
         if create.is_yes() {
             first.create();
@@ -1036,7 +1036,6 @@ impl Db {
         do_migrations(&migrated).context("Running migrations")?;
 
         let mut options = OpenOptions::new();
-        options.no_mutex();
 
         if uri {
             options.uri();
@@ -1102,7 +1101,7 @@ impl Db {
             ops.extend(session_config_ops(&session));
             config.sessions.insert(session.id, session);
 
-            let mut w = self.pool.clone().exclusive().await?;
+            let mut w = self.pool.clone().exclusive_all().await?;
             blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         }
 
@@ -1117,7 +1116,7 @@ impl Db {
         let found = blocking::spawn("db-load-cache", move || {
             let mut q = r.select_cache.query()?;
 
-            while let Some((key, value)) = q.next()? {
+            while let Some((key, value)) = q.next().transpose()? {
                 if api::ConfigField::from_key(&key) == Some(field) {
                     return Ok::<_, anyhow::Error>(Some(value));
                 }
@@ -1142,7 +1141,7 @@ impl Db {
             let mut q = r.select_session_settings.bind((session_id,))?;
             let mut rows = Vec::new();
 
-            while let Some(row) = q.next()? {
+            while let Some(row) = q.next().transpose()? {
                 rows.push(row);
             }
 
@@ -1161,7 +1160,7 @@ impl Db {
 
         let found = blocking::spawn("db-session-exists", move || {
             let mut q = r.select_session.bind((session_id,))?;
-            Ok::<_, anyhow::Error>(q.next()?.is_some())
+            Ok::<_, anyhow::Error>(q.next().transpose()?.is_some())
         })
         .await??;
 
@@ -1174,7 +1173,7 @@ impl Db {
 
         let payload = blocking::spawn("db-server-config", move || {
             let mut q = r.select_config_payload.bind((api::ServerConfig::KEY,))?;
-            Ok::<_, anyhow::Error>(q.next()?.map(|(payload,)| payload))
+            Ok::<_, anyhow::Error>(q.next().transpose()?.map(|(payload,)| payload))
         })
         .await??;
 
@@ -1199,7 +1198,7 @@ impl Db {
 
         let payload = blocking::spawn("db-peer-config", move || {
             let mut q = r.select_config_payload.bind((api::PeerConfig::KEY,))?;
-            Ok::<_, anyhow::Error>(q.next()?.map(|(payload,)| payload))
+            Ok::<_, anyhow::Error>(q.next().transpose()?.map(|(payload,)| payload))
         })
         .await??;
 
@@ -1219,7 +1218,7 @@ impl Db {
             value,
         }];
 
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
         blocking::spawn("db-store-cache", move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
@@ -1233,7 +1232,7 @@ impl Db {
             let mut q = r.select_retired_takes.query()?;
             let mut out = HashMap::new();
 
-            while let Some((file, pass, at)) = q.next()? {
+            while let Some((file, pass, at)) = q.next().transpose()? {
                 out.insert(file, (retired_pass_from_key(&pass), at as u64));
             }
 
@@ -1249,7 +1248,7 @@ impl Db {
         pass: api::RetiredPass,
         at: u64,
     ) -> Result<()> {
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
 
         blocking::spawn("db-retire-take", move || {
             w.upsert_retired_take
@@ -1264,7 +1263,7 @@ impl Db {
     /// having been taken back onto a lane of its own.
     pub(crate) async fn forget_retired_take(&self, file: &str) -> Result<()> {
         let file = file.to_owned();
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
 
         blocking::spawn("db-forget-retired-take", move || {
             w.delete_retired_take.execute((file,))
@@ -1288,7 +1287,7 @@ impl Db {
         moving: impl FnOnce() -> std::io::Result<()>,
     ) -> Result<(), MoveFailure> {
         let mut w = tokio::runtime::Handle::current()
-            .block_on(self.pool.clone().exclusive())
+            .block_on(self.pool.clone().exclusive_all())
             .map_err(|error| MoveFailure::Database(error.into()))?;
 
         w.begin
@@ -1368,7 +1367,7 @@ impl Db {
         blocking::spawn("db-is-done", move || {
             let mut q = r.select_done.query()?;
 
-            while let Some((done,)) = q.next()? {
+            while let Some((done,)) = q.next().transpose()? {
                 if done == name {
                     return Ok::<_, anyhow::Error>(true);
                 }
@@ -1381,7 +1380,7 @@ impl Db {
 
     /// Write down that the one-off job `name` has been done on this desk.
     pub(crate) async fn set_done(&self, name: &'static str) -> Result<()> {
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
 
         blocking::spawn("db-set-done", move || {
             w.insert_done.execute((name.to_owned(),))
@@ -1460,7 +1459,7 @@ impl Db {
             }
         }
 
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
@@ -1493,7 +1492,7 @@ impl Db {
             return Ok(());
         }
 
-        let mut w = self.pool.clone().exclusive().await?;
+        let mut w = self.pool.clone().exclusive_all().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
 
         self.pending.lock().clear();
@@ -3016,7 +3015,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut app_config = BTreeMap::new();
     let mut q = r.select_config.query()?;
 
-    while let Some((key, payload)) = q.next()? {
+    while let Some((key, payload)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&payload) else {
             tracing::warn!(%key, "Skipping unreadable setting");
             continue;
@@ -3033,7 +3032,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut sessions = BTreeMap::new();
     let mut q = r.select_sessions.query()?;
 
-    while let Some((id,)) = q.next()? {
+    while let Some((id,)) = q.next().transpose()? {
         sessions.insert(
             id,
             Session {
@@ -3047,7 +3046,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value>> = BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
-    while let Some((id, key, payload)) = q.next()? {
+    while let Some((id, key, payload)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&payload) else {
             tracing::warn!(%key, "Skipping unreadable session setting");
             continue;
@@ -3070,7 +3069,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction)) = q.next()? {
+    while let Some((id, direction)) = q.next().transpose()? {
         ports.push(Port {
             direction,
             id,
@@ -3110,7 +3109,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut graph_links = Vec::new();
     let mut q = r.select_port_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3146,7 +3145,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_port_output_links.query()?;
 
-    while let Some((from, to)) = q.next()? {
+    while let Some((from, to)) = q.next().transpose()? {
         let Some(port) = ports.iter_mut().find(|p| p.id == from) else {
             continue;
         };
@@ -3162,7 +3161,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_port_output_link_config.query()?;
 
-    while let Some((from, to, key, value)) = q.next()? {
+    while let Some((from, to, key, value)) = q.next().transpose()? {
         let Some(output) = ports
             .iter_mut()
             .find(|p| p.id == from)
@@ -3171,7 +3170,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
 
-        let Some(value) = api::value_from_json(&value).and_then(|v| v.as_i64()) else {
+        let Some(value) = api::value_from_json(&value).and_then(|v| v.to_i64()) else {
             continue;
         };
 
@@ -3189,7 +3188,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, signal)) = q.next()? {
+    while let Some((id, signal)) = q.next().transpose()? {
         buses.insert(
             id,
             Bus {
@@ -3217,7 +3216,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3231,7 +3230,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_input_links.query()?;
 
-    while let Some((bus_id, from)) = q.next()? {
+    while let Some((bus_id, from)) = q.next().transpose()? {
         if let Some(bus) = buses.get_mut(&bus_id) {
             bus.inputs.insert(from, BusInput::default());
         }
@@ -3239,7 +3238,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_input_link_config.query()?;
 
-    while let Some((bus_id, from, key, value)) = q.next()? {
+    while let Some((bus_id, from, key, value)) = q.next().transpose()? {
         let Some(link) = buses.get_mut(&bus_id).and_then(|b| b.inputs.get_mut(&from)) else {
             continue;
         };
@@ -3253,7 +3252,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_output_links.query()?;
 
-    while let Some((bus_id, to)) = q.next()? {
+    while let Some((bus_id, to)) = q.next().transpose()? {
         if let Some(bus) = buses.get_mut(&bus_id) {
             bus.outputs.insert(to, BusOutput::default());
         }
@@ -3261,7 +3260,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_output_link_config.query()?;
 
-    while let Some((bus_id, to, key, value)) = q.next()? {
+    while let Some((bus_id, to, key, value)) = q.next().transpose()? {
         let Some(link) = buses.get_mut(&bus_id).and_then(|b| b.outputs.get_mut(&to)) else {
             continue;
         };
@@ -3270,7 +3269,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         }
 
-        if let Some(bits) = api::value_from_json(&value).and_then(|v| v.as_i64()) {
+        if let Some(bits) = api::value_from_json(&value).and_then(|v| v.to_i64()) {
             link.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
         }
     }
@@ -3278,7 +3277,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut dcas = BTreeMap::new();
     let mut q = r.select_dcas.query()?;
 
-    while let Some((id,)) = q.next()? {
+    while let Some((id,)) = q.next().transpose()? {
         dcas.insert(
             id,
             Dca {
@@ -3299,7 +3298,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_dca_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3313,7 +3312,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_dca_targets.query()?;
 
-    while let Some((dca_id, kind, port_id, bus_id)) = q.next()? {
+    while let Some((dca_id, kind, port_id, bus_id)) = q.next().transpose()? {
         let target = match kind {
             TARGET_PORT => {
                 let Some(id) = port_id else {
@@ -3343,7 +3342,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
-    while let Some((id, port_id, kind)) = q.next()? {
+    while let Some((id, port_id, kind)) = q.next().transpose()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping port plugin of unknown kind");
             continue;
@@ -3367,7 +3366,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
-    while let Some((id, bus_id, kind)) = q.next()? {
+    while let Some((id, bus_id, kind)) = q.next().transpose()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping bus plugin of unknown kind");
             continue;
@@ -3396,7 +3395,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut tracks = BTreeMap::new();
     let mut q = r.select_tracks.query()?;
 
-    while let Some((id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) = q.next()? {
+    while let Some((id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) =
+        q.next().transpose()?
+    {
         let target = read_target(kind, port_id, bus_id);
 
         let feed = read_target(feed_kind, feed_port_id, feed_bus_id).map(|target| api::TrackFeed {
@@ -3431,7 +3432,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_track_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3458,7 +3459,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut recordings = BTreeMap::new();
     let mut q = r.select_recordings.query()?;
 
-    while let Some((id,)) = q.next()? {
+    while let Some((id,)) = q.next().transpose()? {
         recordings.insert(
             id,
             crate::config::Recording {
@@ -3481,7 +3482,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_recording_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3494,7 +3495,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     let mut q = r.select_recording_history.query()?;
-    while let Some((id, at, action, outcome, detail_json)) = q.next()? {
+    while let Some((id, at, action, outcome, detail_json)) = q.next().transpose()? {
         let Some(recording) = recordings.get_mut(&id) else {
             continue;
         };
@@ -3546,7 +3547,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut snippet_lanes = BTreeMap::new();
 
-    while let Some((id, track_id, recording_id)) = q.next()? {
+    while let Some((id, track_id, recording_id)) = q.next().transpose()? {
         let Some(track) = tracks.get_mut(&track_id) else {
             continue;
         };
@@ -3573,7 +3574,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_snippet_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         // Obsolete indexed-part keys are not in ConfigField. Ignore them here;
         // the missing supported envelope rejects their snippet below.
         let Ok(key) = key.parse() else {
@@ -3614,7 +3615,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut projects = BTreeMap::new();
     let mut q = r.select_projects.query()?;
 
-    while let Some((id,)) = q.next()? {
+    while let Some((id,)) = q.next().transpose()? {
         projects.insert(
             id,
             crate::config::Project {
@@ -3629,7 +3630,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_project_config.query()?;
 
-    while let Some((id, key, value)) = q.next()? {
+    while let Some((id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3644,7 +3645,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_project_tracks.query()?;
 
     while let Some((project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) =
-        q.next()?
+        q.next().transpose()?
     {
         let Some(project) = projects.get_mut(&project_id) else {
             continue;
@@ -3684,7 +3685,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_project_track_config.query()?;
 
-    while let Some((project_id, id, key, value)) = q.next()? {
+    while let Some((project_id, id, key, value)) = q.next().transpose()? {
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3713,7 +3714,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut project_snippet_lanes = BTreeMap::new();
     let mut q = r.select_project_snippets.query()?;
 
-    while let Some((project_id, id, track_id, recording_id)) = q.next()? {
+    while let Some((project_id, id, track_id, recording_id)) = q.next().transpose()? {
         let Some(track) = projects
             .get_mut(&project_id)
             .and_then(|p| p.tracks.get_mut(&track_id))
@@ -3748,7 +3749,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_project_snippet_config.query()?;
 
-    while let Some((project_id, id, key, value)) = q.next()? {
+    while let Some((project_id, id, key, value)) = q.next().transpose()? {
         let Ok(key) = key.parse() else {
             continue;
         };
@@ -3789,14 +3790,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut project_folders = BTreeSet::new();
     let mut q = r.select_project_folders.query()?;
 
-    while let Some((name,)) = q.next()? {
+    while let Some((name,)) = q.next().transpose()? {
         project_folders.insert(name);
     }
 
     let mut library_folders = BTreeSet::new();
     let mut q = r.select_library_folders.query()?;
 
-    while let Some((name,)) = q.next()? {
+    while let Some((name,)) = q.next().transpose()? {
         library_folders.insert(name);
     }
 
@@ -3851,14 +3852,14 @@ fn plugin_from(
         }
 
         if field == ConfigField::Enabled {
-            if let Some(enabled) = value.as_bool() {
+            if let Some(enabled) = value.to_bool() {
                 plugin.enabled = enabled;
             }
 
             continue;
         }
 
-        let Some(value) = value.as_i64() else {
+        let Some(value) = value.to_i64() else {
             continue;
         };
 
@@ -3888,7 +3889,7 @@ fn load_settings(
 ) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, Value>>> {
     let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
-    while let Some((plugin_id, key, value)) = q.next()? {
+    while let Some((plugin_id, key, value)) = q.next().transpose()? {
         let Ok(key) = key.parse::<ConfigKey>() else {
             tracing::warn!(?plugin_id, key, "Skipping invalid plugin setting key");
             continue;
@@ -3911,7 +3912,7 @@ fn load_keys(
 ) -> Result<BTreeMap<PluginId, Vec<PluginKey>>> {
     let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
 
-    while let Some((plugin_id, input, port, insertion, channels)) = q.next()? {
+    while let Some((plugin_id, input, port, insertion, channels)) = q.next().transpose()? {
         let Ok(input) = u8::try_from(input) else {
             tracing::warn!(?plugin_id, input, "Skipping key on an impossible input");
             continue;
@@ -3932,7 +3933,7 @@ fn load_chain_keys(
     mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PluginId, ChannelMap, Option<i64>)>,
     links: &mut BTreeMap<PluginId, Vec<PluginKey>>,
 ) -> Result<()> {
-    while let Some((plugin_id, input, source, channels, output)) = q.next()? {
+    while let Some((plugin_id, input, source, channels, output)) = q.next().transpose()? {
         let Ok(input) = u8::try_from(input) else {
             tracing::warn!(?plugin_id, input, "Skipping key on an impossible input");
             continue;
@@ -4007,7 +4008,7 @@ fn load_taps(
 ) -> Result<BTreeMap<PluginId, Vec<PluginTap>>> {
     let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
 
-    while let Some((plugin_id, output, port, channels)) = q.next()? {
+    while let Some((plugin_id, output, port, channels)) = q.next().transpose()? {
         let Ok(output) = u8::try_from(output) else {
             tracing::warn!(?plugin_id, output, "Skipping plugin tap of unknown output");
             continue;
@@ -4029,7 +4030,7 @@ fn load_bus_taps(
     mut q: sqll::BoundStatement<'_, (), (PluginId, i64, BusId, ChannelMap)>,
     into: &mut BTreeMap<PluginId, Vec<PluginTap>>,
 ) -> Result<()> {
-    while let Some((plugin_id, output, bus, channels)) = q.next()? {
+    while let Some((plugin_id, output, bus, channels)) = q.next().transpose()? {
         let Ok(output) = u8::try_from(output) else {
             tracing::warn!(?plugin_id, output, "Skipping plugin tap of unknown output");
             continue;
@@ -4301,7 +4302,7 @@ mod tests {
         ];
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -4520,11 +4521,7 @@ mod tests {
         // or a busy database would in the field. Left alone, this is real
         // contention rather than a schema change, so the prepared statements
         // `flush` retries with are never invalidated.
-        let blocker = OpenOptions::new()
-            .read_write()
-            .no_mutex()
-            .uri()
-            .open(&path)?;
+        let blocker = OpenOptions::new().read_write().uri().open(&path)?;
         blocker.execute("BEGIN EXCLUSIVE")?;
 
         db.flush(&client)
@@ -4573,11 +4570,7 @@ mod tests {
             .set_config(ConfigField::Meters.key(), stored(r#"{"version":1}"#));
         assert!(db.drain(&client));
 
-        let blocker = OpenOptions::new()
-            .read_write()
-            .no_mutex()
-            .uri()
-            .open(&path)?;
+        let blocker = OpenOptions::new().read_write().uri().open(&path)?;
         blocker.execute("BEGIN EXCLUSIVE")?;
 
         let error = db
@@ -5044,7 +5037,7 @@ mod tests {
             (expected.encode().expect("listening configuration"), true),
         ] {
             {
-                let mut w = db.pool.clone().exclusive().await?;
+                let mut w = db.pool.clone().exclusive_all().await?;
                 apply_ops(
                     &mut w,
                     vec![Op::UpsertConfig {
@@ -5081,7 +5074,7 @@ mod tests {
         let payload = stored(r#"{"version":2,"insertion":"pre","exclusive":true,"level-db":-6.0}"#);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
@@ -5179,7 +5172,7 @@ mod tests {
         let id = PortId::new(10);
         let key = ConfigField::ReportLatency.key();
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -5208,7 +5201,7 @@ mod tests {
 
         let mut r = db.pool.clone().shared().await?;
         let mut rows = r.select_port_config.query()?;
-        while let Some((port, field, _)) = rows.next()? {
+        while let Some((port, field, _)) = rows.next().transpose()? {
             assert!(port != id || field != key, "the override survived");
         }
 
@@ -5225,7 +5218,7 @@ mod tests {
         let id = PortId::new(10);
         let key = ConfigField::Name.key();
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -5252,7 +5245,7 @@ mod tests {
 
         let mut r = db.pool.clone().shared().await?;
         let mut rows = r.select_port_config.query()?;
-        while let Some((port, field, _)) = rows.next()? {
+        while let Some((port, field, _)) = rows.next().transpose()? {
             assert!(port != id || field != key, "an empty name was stored");
         }
 
@@ -5274,7 +5267,7 @@ mod tests {
             let id = PortId::new(10);
             let key = ConfigField::Virtual.key();
             {
-                let mut w = db.pool.clone().exclusive().await?;
+                let mut w = db.pool.clone().exclusive_all().await?;
                 apply_ops(
                     &mut w,
                     vec![
@@ -5305,7 +5298,7 @@ mod tests {
 
             let mut r = db.pool.clone().shared().await?;
             let mut rows = r.select_port_config.query()?;
-            while let Some((port, field, _)) = rows.next()? {
+            while let Some((port, field, _)) = rows.next().transpose()? {
                 assert!(
                     port != id || field != key,
                     "the retired row survived deletion"
@@ -6064,7 +6057,7 @@ mod tests {
         db.load().await?;
         drop(db);
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             for sql in [
                 "INSERT INTO tracks (id) VALUES (10), (11)",
                 "INSERT INTO track_config (track_id, key, value) VALUES (11, 'audio-layout', '0')",
@@ -6114,7 +6107,7 @@ mod tests {
                 Op::UpsertTrackConfig { key, value, .. }
                     if *key == ConfigField::AudioLayout.key() =>
                 {
-                    value.as_i64()
+                    value.to_i64()
                 }
                 _ => None,
             });
@@ -6618,7 +6611,7 @@ mod tests {
         .expect("a payload");
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
@@ -6675,7 +6668,7 @@ mod tests {
             stored(r#"{"version":99,"project":"ASNFZ4mrze8"}"#),
             stored(r#"{"version":1,"project":"not an identifier"}"#),
         ] {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
@@ -7190,11 +7183,7 @@ mod tests {
         assert_eq!(reloaded.recordings[&untouched].notes_edited, 0);
         assert!(reloaded.recordings[&edited].to_shared().modified() >= 42_000_000);
 
-        let c = OpenOptions::new()
-            .read_write()
-            .no_mutex()
-            .uri()
-            .open(&path)?;
+        let c = OpenOptions::new().read_write().uri().open(&path)?;
         let mut q =
             c.prepare("SELECT COUNT(*) FROM recording_config WHERE key = 'notes-edited'")?;
         assert_eq!(q.next::<i64>()?, Some(1));
@@ -7511,7 +7500,7 @@ mod tests {
         // The obsolete format must not be reconstructed from either scalar
         // placement fields or indexed part rows when the envelope is absent.
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute("DELETE FROM snippet_config WHERE key = 'parts'")?;
             c.execute("INSERT INTO snippet_config SELECT id, 'offset', '64' FROM snippets")?;
             c.execute("INSERT INTO snippet_config SELECT id, 'len', '4800' FROM snippets")?;
@@ -7531,7 +7520,7 @@ mod tests {
             (api::parts::encode(&[]).unwrap(), Some(vec![])),
         ] {
             {
-                let mut w = db.pool.clone().exclusive().await?;
+                let mut w = db.pool.clone().exclusive_all().await?;
                 apply_ops(
                     &mut w,
                     vec![Op::UpsertSnippetConfig {
@@ -7561,7 +7550,7 @@ mod tests {
         let key = ConfigField::Meters.key();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
 
             let result = apply_ops(
                 &mut w,
@@ -7688,7 +7677,7 @@ mod tests {
         wanted.set_enabled("hdmi-output", false);
         wanted.highest = true;
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
@@ -7718,7 +7707,7 @@ mod tests {
             r#"{"version":1,"windows":[{"kind":"rta","floating":true,"minimized":false}]}"#;
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
@@ -7745,7 +7734,7 @@ mod tests {
         let path = dir.path().join("config.db");
 
         let applied = || -> Result<Vec<String>> {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             let mut q = c.prepare("SELECT id FROM migrations ORDER BY id")?;
             let mut ids = Vec::new();
             while let Some(id) = q.next::<String>()? {
@@ -7780,7 +7769,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-10-01-track-playback-insertion.sql';
@@ -7792,7 +7781,7 @@ mod tests {
         }
 
         drop(Db::open(&path)?);
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
 
         let mut q = c.prepare(
             "SELECT value FROM track_config WHERE track_id = 10 AND key = 'playback-insertion'",
@@ -7817,7 +7806,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-28-01-fit-by-default.sql';
@@ -7833,7 +7822,7 @@ mod tests {
         }
 
         drop(Db::open(&path)?);
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
 
         let rows = |sql: &str| -> Result<Vec<(i64, String, String)>> {
             let mut q = c.prepare(sql)?;
@@ -7882,7 +7871,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-10-14-00-boolean-switches.sql';
@@ -7922,11 +7911,11 @@ mod tests {
         assert!(!plugin.enabled);
         for key in ["highpass.enabled", "band[1].enabled"] {
             let value = &plugin.settings[&key.parse::<ConfigKey>()?];
-            assert_eq!(value.as_bool(), Some(true), "{key}");
+            assert_eq!(value.to_bool(), Some(true), "{key}");
         }
 
         drop(db);
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
 
         let rows = |sql: &str| -> Result<Vec<(String, String)>> {
             let mut q = c.prepare(sql)?;
@@ -7984,7 +7973,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-06-01-remove-solo-safe.sql';
@@ -8011,7 +8000,7 @@ mod tests {
         }
 
         drop(Db::open(&path)?);
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
         for table in [
             "port_config",
             "bus_config",
@@ -8051,7 +8040,7 @@ mod tests {
         let path = dir.path().join("config.db");
         drop(Db::open(&path)?);
 
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
 
         let mut q = c.prepare("SELECT key FROM config")?;
         assert_eq!(q.next::<String>()?, None);
@@ -8068,7 +8057,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-17-01-drop-unreadable-solo.sql';
@@ -8079,7 +8068,7 @@ mod tests {
 
         drop(Db::open(&path)?);
 
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
         let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
         assert_eq!(q.next::<String>()?, None);
         Ok(())
@@ -8108,7 +8097,7 @@ mod tests {
         let payload = json_value(&kept.encode().expect("listening configuration"));
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(format!(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-17-01-drop-unreadable-solo.sql';
@@ -8138,7 +8127,7 @@ mod tests {
         drop(Db::open(&path)?);
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-17-02-drop-empty-graph.sql';
@@ -8149,7 +8138,7 @@ mod tests {
 
         drop(Db::open(&path)?);
 
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
         let mut q = c.prepare("SELECT value FROM config WHERE key = 'graph'")?;
         assert_eq!(q.next::<String>()?, None);
         Ok(())
@@ -8181,7 +8170,7 @@ mod tests {
         let payload = json_value(&kept.encode().expect("graph configuration"));
 
         {
-            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let c = OpenOptions::new().read_write().open(&path)?;
             c.execute(format!(
                 r#"
                 DELETE FROM migrations WHERE id = '2026-09-17-02-drop-empty-graph.sql';
@@ -8209,7 +8198,7 @@ mod tests {
         let db = Db::open(&path)?;
         drop(db);
 
-        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let c = OpenOptions::new().read_write().open(&path)?;
 
         for (table, columns) in [
             ("ports", 2),
@@ -8293,7 +8282,7 @@ mod tests {
         let empty = SessionId::new(7);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, vec![Op::UpsertSession(empty)])?;
         }
 
@@ -8328,7 +8317,7 @@ mod tests {
         db.load().await?;
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
 
             apply_ops(
                 &mut w,
@@ -8383,7 +8372,7 @@ mod tests {
         );
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
 
             apply_ops(
                 &mut w,
@@ -8399,7 +8388,7 @@ mod tests {
 
         assert!(
             rows.iter().any(|(key, value)| key.matches("level")
-                && api::value_from_json(value).and_then(|v| v.as_i64()) == Some(7)),
+                && api::value_from_json(value).and_then(|v| v.to_i64()) == Some(7)),
             "a stored integer came back as something else: {rows:?}"
         );
 
@@ -8413,11 +8402,7 @@ mod tests {
     /// circular.
     #[test]
     fn emptiness_is_decided_by_what_is_actually_there() -> Result<()> {
-        let c = OpenOptions::new()
-            .read_write()
-            .create()
-            .no_mutex()
-            .open(":memory:")?;
+        let c = OpenOptions::new().read_write().create().open(":memory:")?;
 
         assert!(is_empty(&c)?, "a database with nothing in it is empty");
 
@@ -8436,11 +8421,7 @@ mod tests {
         let db = Db::open(&path)?;
 
         {
-            let c = OpenOptions::new()
-                .read_write()
-                .no_mutex()
-                .uri()
-                .open(&path)?;
+            let c = OpenOptions::new().read_write().uri().open(&path)?;
             c.execute("INSERT INTO ports (id, direction) VALUES (1, 1)")?;
             c.execute("INSERT INTO ports (id, direction) VALUES (2, 2)")?;
             c.execute("INSERT INTO buses (id) VALUES (1)")?;
@@ -8502,7 +8483,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -8571,7 +8552,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -8617,7 +8598,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -8654,7 +8635,7 @@ mod tests {
         assert!(!port(8).auto_output_delay);
         assert_eq!(
             port_value(&port(7).to_shared(), ConfigField::AutoOutputDelay)
-                .and_then(|v| v.as_bool()),
+                .and_then(|v| v.to_bool()),
             Some(true)
         );
         assert_eq!(port(7).report_latency, Some(false));
@@ -8662,7 +8643,7 @@ mod tests {
         assert_eq!(port(8).report_latency, None);
 
         let stored = |id| port_value(&port(id).to_shared(), ConfigField::ReportLatency);
-        assert_eq!(stored(7).and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(stored(7).and_then(|v| v.to_bool()), Some(false));
         assert!(stored(8).is_none(), "following the desk wrote a row");
 
         Ok(())
@@ -8675,7 +8656,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -8702,7 +8683,7 @@ mod tests {
         }
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, ops)?;
         }
 
@@ -8719,7 +8700,7 @@ mod tests {
         assert!(!port(7).to_shared().connected);
         assert!(port(8).connected);
         assert_eq!(
-            port_value(&port(7).to_shared(), ConfigField::Connected).and_then(|v| v.as_bool()),
+            port_value(&port(7).to_shared(), ConfigField::Connected).and_then(|v| v.to_bool()),
             Some(false)
         );
 
@@ -8782,7 +8763,7 @@ mod tests {
         let bus_host = ChainHost::Bus { id: BusId::new(1) };
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -8832,14 +8813,14 @@ mod tests {
             port_chain[0]
                 .settings
                 .get(&highpass_freq)
-                .and_then(|v| v.as_f64()),
+                .and_then(|v| v.to_f64()),
             Some(120.0)
         );
         assert_eq!(
             port_chain[0]
                 .settings
                 .get(&highpass_enabled)
-                .and_then(|v| v.as_bool()),
+                .and_then(|v| v.to_bool()),
             Some(true)
         );
 
@@ -8894,7 +8875,7 @@ mod tests {
         let lacking = PluginKey::from_output(1, PluginId::new(100), 2, ChannelMap::AUTO);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             let mut ops = vec![test_port(10), test_port(20), test_bus(5)];
             ops.extend(plugin(port_host, 100, 0, Vec::new()));
             ops.extend(plugin(port_host, 101, 1, vec![heard]));
@@ -8924,7 +8905,7 @@ mod tests {
         assert_eq!(config.plugins[&bus_host][1].keys, vec![bus_heard]);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, plugin(port_host, 101, 1, vec![strip]))?;
         }
 
@@ -8932,7 +8913,7 @@ mod tests {
         assert_eq!(config.plugins[&port_host][1].keys, vec![strip]);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, plugin(port_host, 101, 1, vec![heard]))?;
         }
 
@@ -8980,7 +8961,7 @@ mod tests {
         let key = PluginKey::new(0, PortId::new(20), Insertion::PreFader, ChannelMap::AUTO);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             let mut ops = vec![test_port(10), test_port(20), test_port(21)];
             ops.extend(plugin(0b101, vec![dry, wet], vec![key]));
             apply_ops(&mut w, ops)?;
@@ -8997,7 +8978,7 @@ mod tests {
         assert_eq!(stored.keys, vec![key]);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, plugin(0b1, vec![wet], Vec::new()))?;
         }
 
@@ -9021,17 +9002,13 @@ mod tests {
         };
 
         let settings = || -> Result<i64> {
-            let c = OpenOptions::new()
-                .read_write()
-                .no_mutex()
-                .uri()
-                .open(&path)?;
+            let c = OpenOptions::new().read_write().uri().open(&path)?;
             let mut q = c.prepare("SELECT COUNT(*) FROM port_plugin_config")?;
             Ok(q.next::<i64>()?.unwrap_or(0))
         };
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -9054,7 +9031,7 @@ mod tests {
         assert_eq!(settings()?, 1);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![Op::RemovePlugin {
@@ -9068,7 +9045,7 @@ mod tests {
         assert!(db.load().await?.plugins.is_empty());
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -9100,16 +9077,12 @@ mod tests {
         let db = Db::open(&path)?;
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, vec![test_port(10)])?;
         }
 
         {
-            let c = OpenOptions::new()
-                .read_write()
-                .no_mutex()
-                .uri()
-                .open(&path)?;
+            let c = OpenOptions::new().read_write().uri().open(&path)?;
             c.execute(
                 "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:no-such-plugin')",
             )?;
@@ -9126,7 +9099,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -9167,7 +9140,7 @@ mod tests {
         };
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -9196,7 +9169,7 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(
                 &mut w,
                 vec![
@@ -9252,7 +9225,7 @@ mod tests {
         assert_eq!(direct(&config), 1);
 
         {
-            let mut w = db.pool.clone().exclusive().await?;
+            let mut w = db.pool.clone().exclusive_all().await?;
             apply_ops(&mut w, vec![Op::RemovePort(PortId::new(10))])?;
         }
 

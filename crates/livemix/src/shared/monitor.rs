@@ -142,7 +142,7 @@ impl SharedState<'_> {
         self.config()
             .lock()
             .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
-            .and_then(|value| value.as_bool())
+            .and_then(|value| value.to_bool())
             .unwrap_or(true)
     }
 

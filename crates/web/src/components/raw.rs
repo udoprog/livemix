@@ -701,7 +701,7 @@ impl Raw {
                 }
             }
             ConfigField::Ord => {
-                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                if let Some(order) = value.and_then(|v| v.to_i64()) {
                     self.global.set_port_order(id, order);
                 }
             }
@@ -711,12 +711,12 @@ impl Raw {
                 }
             }
             ConfigField::Trim => {
-                if let Some(trim) = value.and_then(|v| v.as_f64()) {
+                if let Some(trim) = value.and_then(|v| v.to_f64()) {
                     self.global.set_port_trim(id, api::clamp_trim(trim as f32));
                 }
             }
             ConfigField::Polarity => {
-                if let Some(bits) = value.and_then(|v| v.as_i64())
+                if let Some(bits) = value.and_then(|v| v.to_i64())
                     && let Ok(bits) = u32::try_from(bits)
                 {
                     let polarity = Polarity::from_bits(bits);
@@ -748,13 +748,13 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.as_f64()) {
+                if let Some(balance) = value.and_then(|v| v.to_f64()) {
                     self.global
                         .set_port_balance(id, api::clamp_balance(balance as f32));
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
                     self.global.set_port_analyze(id, analyze);
                 }
             }
@@ -764,7 +764,7 @@ impl Raw {
                 }
             }
             ConfigField::Monitor => {
-                if let Some(monitor) = value.and_then(|v| v.as_bool()) {
+                if let Some(monitor) = value.and_then(|v| v.to_bool()) {
                     self.global.set_port_monitor(id, monitor);
                 }
             }
@@ -793,7 +793,7 @@ impl Raw {
                 }
             }
             ConfigField::Ord => {
-                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                if let Some(order) = value.and_then(|v| v.to_i64()) {
                     self.global.set_bus_order(id, order);
                 }
             }
@@ -816,13 +816,13 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.as_f64()) {
+                if let Some(balance) = value.and_then(|v| v.to_f64()) {
                     self.global
                         .set_bus_balance(id, api::clamp_balance(balance as f32));
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
                     self.global.set_bus_analyze(id, analyze);
                 }
             }
@@ -857,7 +857,7 @@ impl Raw {
                 }
             }
             ConfigField::Ord => {
-                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                if let Some(order) = value.and_then(|v| v.to_i64()) {
                     self.global.set_dca_order(id, order);
                 }
             }
@@ -912,7 +912,7 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.as_f64()) {
+                if let Some(balance) = value.and_then(|v| v.to_f64()) {
                     self.global.set_bus_input_balance(
                         bus,
                         port,
@@ -921,7 +921,7 @@ impl Raw {
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
                     self.global.set_bus_input_analyze(bus, port, analyze);
                 }
             }
@@ -939,7 +939,7 @@ impl Raw {
                 if let Some(value) = value {
                     let channels = match field {
                         ConfigField::Channels => map_of(value),
-                        _ => value.as_bool().map(|on| {
+                        _ => value.to_bool().map(|on| {
                             if on {
                                 ChannelMap::AUTO
                             } else {
@@ -985,7 +985,7 @@ impl Raw {
 
         match field {
             ConfigField::Insertion | ConfigField::Ord => {
-                if let Some(value) = value.and_then(|v| v.as_i64()) {
+                if let Some(value) = value.and_then(|v| v.to_i64()) {
                     let plugins = self.global.plugins().borrow();
                     let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == id) else {
                         return false;
@@ -1001,7 +1001,7 @@ impl Raw {
                 }
             }
             ConfigField::Enabled => {
-                if let Some(enabled) = value.and_then(|v| v.as_bool()) {
+                if let Some(enabled) = value.and_then(|v| v.to_bool()) {
                     self.global.set_plugin_enabled(host, id, enabled);
                 }
             }
@@ -1009,7 +1009,7 @@ impl Raw {
                 let Some(value) = value else {
                     return true;
                 };
-                let Some(mask) = value.as_i64() else {
+                let Some(mask) = value.to_i64() else {
                     return false;
                 };
 
@@ -1057,7 +1057,7 @@ impl Raw {
                 let Some(value) = value else {
                     return true;
                 };
-                let Some(width) = value.as_i64() else {
+                let Some(width) = value.to_i64() else {
                     return false;
                 };
 
@@ -1068,7 +1068,7 @@ impl Raw {
                 let Some(value) = value else {
                     return true;
                 };
-                let Some(bits) = value.as_i64() else {
+                let Some(bits) = value.to_i64() else {
                     return false;
                 };
 
@@ -1137,12 +1137,12 @@ impl Raw {
 
         match field {
             ConfigField::Ord => {
-                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                if let Some(order) = value.and_then(|v| v.to_i64()) {
                     self.global.set_track_order(id, order);
                 }
             }
             ConfigField::Capture => {
-                if let Some(capture) = value.and_then(|v| v.as_i64()) {
+                if let Some(capture) = value.and_then(|v| v.to_i64()) {
                     self.global
                         .set_track_capture(id, api::TrackCapture::from_stored(capture));
                 }
@@ -1158,12 +1158,12 @@ impl Raw {
                 }
             }
             ConfigField::Armed => {
-                if let Some(armed) = value.and_then(|v| v.as_bool()) {
+                if let Some(armed) = value.and_then(|v| v.to_bool()) {
                     self.global.set_track_arm(id, armed);
                 }
             }
             ConfigField::Fold => {
-                if let Some(fold) = value.and_then(|v| v.as_i64()) {
+                if let Some(fold) = value.and_then(|v| v.to_i64()) {
                     self.global.set_track_fold(id, api::Fold::from_stored(fold));
                 }
             }
@@ -1181,12 +1181,12 @@ impl Raw {
 
                     let (gain, muted, soloed) = match field {
                         ConfigField::Gain => (
-                            value.as_f64().unwrap_or(f64::from(gain)) as f32,
+                            value.to_f64().unwrap_or(f64::from(gain)) as f32,
                             muted,
                             soloed,
                         ),
-                        ConfigField::Mute => (gain, value.as_bool().unwrap_or(muted), soloed),
-                        _ => (gain, muted, value.as_bool().unwrap_or(soloed)),
+                        ConfigField::Mute => (gain, value.to_bool().unwrap_or(muted), soloed),
+                        _ => (gain, muted, value.to_bool().unwrap_or(soloed)),
                     };
 
                     self.global.set_track_state(id, gain, muted, soloed);
@@ -1245,19 +1245,19 @@ impl Raw {
     ) {
         let (gain, mute, solo) = match field {
             ConfigField::Gain => (
-                value.as_f64().unwrap_or(f64::from(fader.gain)) as f32,
+                value.to_f64().unwrap_or(f64::from(fader.gain)) as f32,
                 fader.mute,
                 fader.solo,
             ),
             ConfigField::Mute => (
                 fader.gain,
-                value.as_bool().unwrap_or(fader.mute),
+                value.to_bool().unwrap_or(fader.mute),
                 fader.solo,
             ),
             _ => (
                 fader.gain,
                 fader.mute,
-                value.as_bool().unwrap_or(fader.solo),
+                value.to_bool().unwrap_or(fader.solo),
             ),
         };
 
@@ -1334,17 +1334,17 @@ pub(crate) fn control_of(
 }
 
 fn kind_of(value: api::Value) -> Option<Kind> {
-    Some(Kind::from_stored(value.as_i64()?))
+    Some(Kind::from_stored(value.to_i64()?))
 }
 
 /// A stored tap point, read the way the loader reads one.
 fn insertion_of(value: api::Value) -> Option<Insertion> {
-    Some(Insertion::from_stored(value.as_i64()?))
+    Some(Insertion::from_stored(value.to_i64()?))
 }
 
 /// A stored channel map, read the way the loader reads one.
 fn map_of(value: api::Value) -> Option<ChannelMap> {
-    Some(ChannelMap::from_bits(u16::try_from(value.as_i64()?).ok()?))
+    Some(ChannelMap::from_bits(u16::try_from(value.to_i64()?).ok()?))
 }
 
 /// What hovering a delete press says it does.

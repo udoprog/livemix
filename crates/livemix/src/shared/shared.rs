@@ -2263,7 +2263,7 @@ impl AtomicChainMeters {
 }
 
 fn set_flag(current: &mut bool, value: &Value) -> bool {
-    match value.as_bool() {
+    match value.to_bool() {
         Some(flag) if flag != *current => {
             *current = flag;
             true
@@ -2290,7 +2290,7 @@ fn flag_config(flag: bool) -> Option<Value> {
 /// A strip's width, which is only ever a count of units and is clamped to a
 /// range a strip is still usable across. See [`api::clamp_strip_units`].
 fn set_units(current: &mut u32, value: &Value) -> bool {
-    let Some(units) = value.as_i64() else {
+    let Some(units) = value.to_i64() else {
         return false;
     };
 

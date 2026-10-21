@@ -290,7 +290,7 @@ impl Tracks {
             .configs()
             .borrow()
             .get(&api::ConfigKey::field(api::ConfigField::KeepLayout))
-            .and_then(api::ValueExt::as_bool)
+            .and_then(api::ValueExt::to_bool)
             .unwrap_or(false)
     }
 

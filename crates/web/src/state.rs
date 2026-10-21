@@ -154,7 +154,7 @@ where
 /// range is clamped rather than dropped: a strip is still a strip at whatever
 /// somebody typed into the row.
 fn strip_units(value: &api::Value) -> Option<u32> {
-    let width = value.as_i64()?;
+    let width = value.to_i64()?;
 
     Some(api::clamp_strip_units(
         u32::try_from(width).unwrap_or(api::STRIP_UNITS),
@@ -207,7 +207,7 @@ fn shown_insertion(sent: Insertion, showing: Insertion) -> Insertion {
 /// [`shown_insertion`].
 fn unresolved_playback(key: &ConfigKey, value: &api::Value) -> bool {
     ConfigField::from_key(key) == Some(ConfigField::PlaybackInsertion)
-        && value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown)
+        && value.to_i64().map(Insertion::from_stored) == Some(Insertion::Unknown)
 }
 
 fn set<T>(field: &mut T, value: Option<T>) -> bool
@@ -299,8 +299,8 @@ impl Bus {
         match field {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
-            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.to_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
@@ -363,7 +363,7 @@ impl Dca {
         match field {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
@@ -406,7 +406,7 @@ impl Track {
         match field {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Height => match value.as_i64() {
+            ConfigField::Height => match value.to_i64() {
                 Some(height) => set(
                     &mut self.height,
                     Some(height.clamp(0, i64::from(u32::MAX)) as u32),
@@ -415,9 +415,9 @@ impl Track {
             },
             ConfigField::AudioLayout => set(
                 &mut self.audio_layout,
-                value.as_i64().and_then(api::TrackAudioLayout::from_stored),
+                value.to_i64().and_then(api::TrackAudioLayout::from_stored),
             ),
-            ConfigField::PlaybackInsertion => match value.as_i64() {
+            ConfigField::PlaybackInsertion => match value.to_i64() {
                 Some(insertion) => set(
                     &mut self.playback_insertion,
                     Some(Insertion::from_stored(insertion)),
@@ -821,13 +821,13 @@ impl Port {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Channel => set(&mut self.channel, value.decode::<Channel>()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
-            ConfigField::Connected => set(&mut self.connected, value.as_bool()),
-            ConfigField::Disconnectable => set(&mut self.disconnectable, value.as_bool()),
-            ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.as_bool()),
-            ConfigField::Device => set(&mut self.device, value.as_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
+            ConfigField::Connected => set(&mut self.connected, value.to_bool()),
+            ConfigField::Disconnectable => set(&mut self.disconnectable, value.to_bool()),
+            ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.to_bool()),
+            ConfigField::Device => set(&mut self.device, value.to_bool()),
             ConfigField::AppHold => set(&mut self.app_hold, api::AppHold::from_value(value)),
-            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.to_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             ConfigField::Controller => set(&mut self.controllers, Some(read_controllers(value))),
@@ -6132,7 +6132,7 @@ impl Global {
         self.configs()
             .borrow()
             .get(&api::ConfigField::Virtual.key())
-            .and_then(|value| value.as_bool())
+            .and_then(|value| value.to_bool())
             .unwrap_or(false)
     }
 

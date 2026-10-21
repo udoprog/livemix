@@ -2151,15 +2151,15 @@ pub trait ValueExt {
 
     /// The value as an integer, if it can be read as one. A real truncates,
     /// which is musli's own rule for reading a number as an integer.
-    fn as_i64(&self) -> Option<i64>;
+    fn to_i64(&self) -> Option<i64>;
 
     /// The value as a real. An integer widens, since the distinction is about
     /// how it was written rather than what it denotes.
-    fn as_f64(&self) -> Option<f64>;
+    fn to_f64(&self) -> Option<f64>;
 
     /// The value as a boolean, which is how a toggle is stored. A number is
     /// not one.
-    fn as_bool(&self) -> Option<bool>;
+    fn to_bool(&self) -> Option<bool>;
 
     /// The value as text, if it is text.
     fn as_string(&self) -> Option<String>;
@@ -2182,17 +2182,17 @@ impl ValueExt for Value {
     }
 
     #[inline]
-    fn as_i64(&self) -> Option<i64> {
+    fn to_i64(&self) -> Option<i64> {
         self.decode::<i64>()
     }
 
     #[inline]
-    fn as_f64(&self) -> Option<f64> {
+    fn to_f64(&self) -> Option<f64> {
         self.decode::<f64>()
     }
 
     #[inline]
-    fn as_bool(&self) -> Option<bool> {
+    fn to_bool(&self) -> Option<bool> {
         self.decode::<bool>()
     }
 
@@ -5852,7 +5852,7 @@ mod tests {
 
         let whole = value_from_json("120").expect("a stored number");
         assert_eq!(whole.decode::<i64>(), Some(120));
-        assert_eq!(whole.as_f64(), Some(120.0));
+        assert_eq!(whole.to_f64(), Some(120.0));
 
         assert_eq!(whole.decode::<Channel>(), None);
     }

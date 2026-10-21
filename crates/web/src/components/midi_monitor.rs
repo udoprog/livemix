@@ -1211,7 +1211,7 @@ impl MidiMonitor {
             .configs()
             .borrow()
             .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
-            .and_then(|value| value.as_bool())
+            .and_then(|value| value.to_bool())
             .unwrap_or(true)
     }
 

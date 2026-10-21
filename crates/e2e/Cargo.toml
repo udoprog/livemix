@@ -40,7 +40,7 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 # counting nodes: see `chrome.rs` and the edge two windows-worth of chrome have
 # to share. Already in the tree through `image`, so it is not a new one.
 png = "0.18.1"
-musli-web = { version = "0.4.10", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.5.0", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
 tokio = { version = "1", features = ["test-util"] }
 
 # One binary and one entrypoint, in place of libtest's one-binary-per-file and

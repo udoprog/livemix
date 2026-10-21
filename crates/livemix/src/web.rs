@@ -1178,7 +1178,7 @@ impl Reporting<'_> {
     where
         T: musli_web::api::Event,
     {
-        self.server.broadcast_in(event, self.origin)
+        self.server.broadcast_from(event, self.origin)
     }
 
     /// The socket itself, for the one thing the drain does that is not a report
