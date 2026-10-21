@@ -2227,10 +2227,20 @@ pub fn value_from_json(text: &str) -> Option<Value> {
     musli::json::from_str::<Value>(text).ok()
 }
 
+/// Stored as `1` and `2`, leaving zero as the "never written" sentinel that
+/// [`Kind`] and [`Insertion`] reserve; anything else reads as `Input` rather
+/// than failing the whole load.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum Direction {
+    #[cfg_attr(feature = "sqll", sql(value = 1, other))]
     #[musli(Text, name = "in")]
     Input,
+    #[cfg_attr(feature = "sqll", sql(value = 2))]
     #[musli(Text, name = "out")]
     Output,
 }
@@ -2292,38 +2302,6 @@ impl FromStr for Direction {
     }
 }
 
-/// Stored as an integer, like [`Kind`] and [`Insertion`]: `Input` as `1` and
-/// `Output` as `2`. Zero is left unused as the same "never written" sentinel
-/// those two reserve, and decodes to `Input`, the direction a row falls back to
-/// rather than failing the whole load.
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Direction {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        let value = i64::from_column(stmt, index)?;
-
-        Ok(match value {
-            2 => Direction::Output,
-            _ => Direction::Input,
-        })
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Direction {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        let value: i64 = match self {
-            Direction::Input => 1,
-            Direction::Output => 2,
-        };
-
-        value.bind_value(stmt, index)
-    }
-}
-
 /// Where a signal is tapped, by a meter and analyzer, or by a bus route reading
 /// its source, relative to the fader and the plugin chains around it.
 ///
@@ -2333,16 +2311,26 @@ impl ::sqll::BindValue for Direction {
 /// chosen names it -- [`DIRECT_OUT_INSERTION`] and [`TAKE_PLAYER_INSERTION`]
 /// are the two the desk itself resolves to.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum Insertion {
+    #[cfg_attr(feature = "sqll", sql(value = 0, other))]
     #[musli(Text, name = "unknown")]
     #[default]
     Unknown,
+    #[cfg_attr(feature = "sqll", sql(value = 1))]
     #[musli(Text, name = "pre")]
     PreFader,
+    #[cfg_attr(feature = "sqll", sql(value = 2))]
     #[musli(Text, name = "pre-fx")]
     PreFaderEffects,
+    #[cfg_attr(feature = "sqll", sql(value = 3))]
     #[musli(Text, name = "post")]
     PostFader,
+    #[cfg_attr(feature = "sqll", sql(value = 4))]
     #[musli(Text, name = "post-fx")]
     PostFaderEffects,
 }
@@ -3317,30 +3305,19 @@ impl FromStr for Insertion {
     }
 }
 
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Insertion {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(Insertion::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Insertion {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
-    }
-}
-
 /// What a lane does with a take that does not fit where the lane feeds.
 /// Summing down or spreading across is the default; refusing is an opt-out.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum Fold {
+    #[cfg_attr(feature = "sqll", sql(value = 0))]
     #[musli(Text, name = "refuse")]
     Refuse,
+    #[cfg_attr(feature = "sqll", sql(value = 1, other))]
     #[musli(Text, name = "natural")]
     #[default]
     Natural,
@@ -3368,34 +3345,25 @@ impl Fold {
     }
 }
 
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Fold {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(Fold::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Fold {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
-    }
-}
-
 /// What the samples in a recording's file are.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum SampleFormat {
+    #[cfg_attr(feature = "sqll", sql(value = 0, other))]
     #[musli(Text, name = "float32")]
     #[default]
     Float32,
+    #[cfg_attr(feature = "sqll", sql(value = 1))]
     #[musli(Text, name = "int16")]
     Int16,
+    #[cfg_attr(feature = "sqll", sql(value = 2))]
     #[musli(Text, name = "int24")]
     Int24,
+    #[cfg_attr(feature = "sqll", sql(value = 3))]
     #[musli(Text, name = "int32")]
     Int32,
 }
@@ -3462,35 +3430,25 @@ impl SampleFormat {
     }
 }
 
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for SampleFormat {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(SampleFormat::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for SampleFormat {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
-    }
-}
-
 /// **What a lane takes off the point it taps**: samples, messages, or both.
 ///
 /// A stored choice narrowed by the tap's configured capabilities through
 /// [`TrackCapture::on`], so the desk and browser reach the same answer.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum TrackCapture {
+    #[cfg_attr(feature = "sqll", sql(value = 0, other))]
     #[musli(Text, name = "both")]
     #[default]
     Both,
+    #[cfg_attr(feature = "sqll", sql(value = 1))]
     #[musli(Text, name = "audio")]
     Audio,
+    #[cfg_attr(feature = "sqll", sql(value = 2))]
     #[musli(Text, name = "notes")]
     Notes,
 }
@@ -3556,24 +3514,6 @@ impl TrackCapture {
     }
 }
 
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for TrackCapture {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(TrackCapture::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for TrackCapture {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
-    }
-}
-
 /// Where a lane plays back, when that is not where it taps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct TrackFeed {
@@ -3625,14 +3565,23 @@ impl TrackAudioLayout {
 
 /// The audio channel layout, independent of whether a strip supports MIDI.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum Kind {
+    #[cfg_attr(feature = "sqll", sql(value = 0, other))]
     #[musli(Text, name = "unknown")]
     Unknown,
+    #[cfg_attr(feature = "sqll", sql(value = 1))]
     #[default]
     #[musli(Text, name = "mono")]
     Mono,
+    #[cfg_attr(feature = "sqll", sql(value = 2))]
     #[musli(Text, name = "stereo")]
     Stereo,
+    #[cfg_attr(feature = "sqll", sql(value = 3))]
     #[musli(Text, name = "none")]
     None,
 }
@@ -3723,30 +3672,19 @@ impl FromStr for Kind {
     }
 }
 
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Kind {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(Kind::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Kind {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
-    }
-}
-
 /// The format of a transport endpoint or a recording.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "sqll",
+    derive(::sqll::FromColumn, ::sqll::BindValue),
+    sql(integer)
+)]
 pub enum Signal {
+    #[cfg_attr(feature = "sqll", sql(value = 0, other))]
     #[default]
     #[musli(Text, name = "audio")]
     Audio,
+    #[cfg_attr(feature = "sqll", sql(value = 1))]
     #[musli(Text, name = "midi")]
     Midi,
 }
@@ -3805,24 +3743,6 @@ impl FromStr for Signal {
             "midi" => Ok(Signal::Midi),
             _ => Err(()),
         }
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for Signal {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(Signal::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for Signal {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
     }
 }
 

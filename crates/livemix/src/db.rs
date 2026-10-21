@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use api::{
@@ -18,7 +18,10 @@ use api::{
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
-use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
+use sqll::{
+    ExclusiveGuard, JournalMode, OpenOptions, Pool, PoolBuilder, Statements, Synchronous,
+    TransactionBehavior, TypedStatement,
+};
 
 use crate::SharedClient;
 use crate::config::{
@@ -26,22 +29,13 @@ use crate::config::{
 };
 use crate::shared::{ClientEvent, PortOutput, SharedState};
 
-/// Bootstraps the bookkeeping table that records which migrations have run. Run
-/// first, before any migration; `IF NOT EXISTS` keeps it idempotent.
-const MIGRATIONS_INIT: &str = r#"
-CREATE TABLE IF NOT EXISTS migrations (
-    id         TEXT PRIMARY KEY,
-    applied_at INTEGER NOT NULL
-);
-"#;
-
 /// The migration files embedded from `crates/livemix/migrations`, each a plain
 /// `.sql` script. They are applied in ascending filename order, so new
 /// migrations must sort after every existing one (the `YYYY-MM-DD-NN-` prefix
 /// convention takes care of this).
 #[derive(RustEmbed)]
 #[folder = "migrations"]
-struct Migrations;
+struct MigrationFiles;
 
 /// Kind discriminant for which strip a row names, stored in `dca_targets.kind`
 /// and in `tracks.kind`.
@@ -225,13 +219,6 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "BEGIN"]
-    begin: TypedStatement<(), ()>,
-    #[sql = "COMMIT"]
-    commit: TypedStatement<(), ()>,
-    #[sql = "ROLLBACK"]
-    rollback: TypedStatement<(), ()>,
-
     #[sql = "INSERT INTO config (key, value) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
     upsert_config: TypedStatement<(ConfigKey, String), ()>,
@@ -1036,14 +1023,17 @@ impl Db {
         do_migrations(&migrated).context("Running migrations")?;
 
         let mut options = OpenOptions::new();
+        options
+            .busy_timeout(Duration::from_secs(5))
+            .foreign_keys(true)
+            .journal_mode(JournalMode::Wal)
+            .synchronous(Synchronous::Normal);
 
         if uri {
             options.uri();
         }
 
         let pool: Pool<Read, Write> = PoolBuilder::new(options, 4)
-            .with_write_setup(configure_connection)
-            .with_read_setup(configure_connection)
             .open(path)
             .with_context(|| format!("Building connection pool for {}", path.display()))?;
 
@@ -1290,8 +1280,10 @@ impl Db {
             .block_on(self.pool.clone().exclusive_all())
             .map_err(|error| MoveFailure::Database(error.into()))?;
 
-        w.begin
-            .execute(())
+        let (w, c) = w.split();
+
+        let tx = c
+            .begin(TransactionBehavior::Immediate)
             .map_err(|error| MoveFailure::Database(error.into()))?;
 
         let staged = (|| -> Result<()> {
@@ -1318,19 +1310,19 @@ impl Db {
             Ok(())
         })();
 
-        let roll_back = |w: &mut Write| {
-            if let Err(error) = w.rollback.execute(()) {
+        let roll_back = |tx: sqll::Transaction<'_>| {
+            if let Err(error) = tx.rollback() {
                 tracing::error!("Failed to roll back a move of files: {error}");
             }
         };
 
         if let Err(error) = staged {
-            roll_back(&mut w);
+            roll_back(tx);
             return Err(MoveFailure::Database(error));
         }
 
         if let Err(error) = moving() {
-            roll_back(&mut w);
+            roll_back(tx);
             return Err(MoveFailure::Moving(error));
         }
 
@@ -1339,16 +1331,14 @@ impl Db {
             .fail_commit
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            roll_back(&mut w);
+            roll_back(tx);
             return Err(MoveFailure::Commit(anyhow::anyhow!(
                 "the test refused the commit"
             )));
         }
 
-        if let Err(error) = w.commit.execute(()) {
-            roll_back(&mut w);
-            return Err(MoveFailure::Commit(error.into()));
-        }
+        tx.commit()
+            .map_err(|error| MoveFailure::Commit(error.into()))?;
 
         Ok(())
     }
@@ -1509,10 +1499,12 @@ impl Db {
 pub(crate) fn classify_persist_error(error: &anyhow::Error) -> api::PersistProblem {
     for cause in error.chain() {
         if let Some(error) = cause.downcast_ref::<sqll::Error>() {
-            return match error.code().base() {
-                sqll::Code::BUSY | sqll::Code::LOCKED => api::PersistProblem::Locked,
-                sqll::Code::FULL => api::PersistProblem::Full,
-                _ => api::PersistProblem::Other,
+            return if error.is_busy() {
+                api::PersistProblem::Locked
+            } else if error.is_full() {
+                api::PersistProblem::Full
+            } else {
+                api::PersistProblem::Other
             };
         }
     }
@@ -1934,123 +1926,47 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     }
 }
 
-/// Whether this database has never held a schema.
-fn is_empty(c: &sqll::Connection) -> Result<bool> {
-    let mut q = c.prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1",
-    )?;
-    Ok(q.next::<i64>()?.is_none())
-}
-
-/// Bring the schema up to date, by whichever of the two routes applies.
+/// Bring the schema up to date. A fresh database is given the base migration
+/// and has the rest recorded as applied, since the base is the whole current
+/// schema; any other runs each migration it has not recorded, in filename order.
 fn do_migrations(c: &sqll::Connection) -> Result<()> {
-    let empty = is_empty(c).context("Checking whether the database is empty")?;
-
-    c.execute(MIGRATIONS_INIT)
-        .context("Creating migrations table")?;
-
-    let mut ids: Vec<_> = Migrations::iter().collect();
+    let mut ids: Vec<_> = MigrationFiles::iter().collect();
     ids.sort();
 
-    let Some((base, rest)) = ids.split_first() else {
+    let mut migrations = Vec::with_capacity(ids.len());
+
+    for id in &ids {
+        let asset =
+            MigrationFiles::get(id).with_context(|| format!("Migration file not found: {id}"))?;
+
+        let sql = String::from_utf8(asset.data.into_owned())
+            .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
+
+        migrations.push((id.as_ref(), sql));
+    }
+
+    let Some((_, base)) = migrations.first() else {
         return Ok(());
     };
 
-    if empty {
-        apply(c, base.as_ref()).with_context(|| format!("Migration {base}"))?;
+    let applied = sqll::Migrations::new()
+        .fresh_schema(base)
+        .run(c, migrations.iter().map(|(id, sql)| (*id, sql.as_str())))?;
 
-        for id in rest {
-            record(c, id.as_ref()).with_context(|| format!("Recording migration {id}"))?;
-        }
-
-        return Ok(());
-    }
-
-    let mut select = c.prepare("SELECT 1 FROM migrations WHERE id = ?")?;
-
-    for file in &ids {
-        let id = file.as_ref();
-
-        let result: Result<()> = (|| {
-            select.reset()?;
-            select.bind(id)?;
-
-            if select.next::<i64>()?.is_some() {
-                tracing::debug!(id, "Migration already applied");
-                return Ok(());
-            }
-
-            apply(c, id)
-        })();
-
-        result.with_context(|| format!("Migration {id}"))?;
+    if applied > 0 {
+        tracing::info!(applied, "Migrations applied");
     }
 
     Ok(())
 }
 
-/// Run one migration and record it.
-fn apply(c: &sqll::Connection, id: &str) -> Result<()> {
-    let asset = Migrations::get(id).with_context(|| format!("Migration file not found: {id}"))?;
-
-    let sql = std::str::from_utf8(asset.data.as_ref())
-        .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
-
-    c.execute(sql)
-        .with_context(|| format!("Executing migration {id}"))?;
-
-    record(c, id)?;
-
-    tracing::info!(id, "Migration applied");
-    Ok(())
-}
-
-/// Record a migration as applied without running it.
-fn record(c: &sqll::Connection, id: &str) -> Result<()> {
-    let applied_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let mut insert = c.prepare("INSERT INTO migrations (id, applied_at) VALUES (?, ?)")?;
-
-    insert
-        .execute((id, applied_at))
-        .with_context(|| format!("Recording migration {id}"))?;
-
-    Ok(())
-}
-
-/// Per-connection PRAGMA setup, run on every pooled connection.
 fn is_uri(path: &Path) -> bool {
     path.to_str().is_some_and(|path| path.starts_with("file:"))
 }
 
-fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
-    c.execute("PRAGMA foreign_keys = ON;")?;
-    c.execute("PRAGMA journal_mode = WAL;")?;
-    c.execute("PRAGMA synchronous = NORMAL;")?;
-    c.execute("PRAGMA busy_timeout = 5000;")?;
-    Ok(())
-}
-
 /// Apply a batch of ops to the write connection, as one transaction.
-fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
-    w.begin.execute(())?;
-
-    match apply_batch(w, ops) {
-        Ok(()) => {
-            w.commit.execute(())?;
-            Ok(())
-        }
-        Err(error) => {
-            if let Err(error) = w.rollback.execute(()) {
-                tracing::error!("Failed to roll back a failed batch: {error}");
-            }
-
-            Err(error)
-        }
-    }
+fn apply_ops(w: &mut ExclusiveGuard<Read, Write>, ops: Vec<Op>) -> Result<()> {
+    w.transaction(|w, _| apply_batch(w, ops))
 }
 
 /// Run each op in turn. Always called inside the transaction [`apply_ops`]
@@ -4050,7 +3966,6 @@ fn load_bus_taps(
 mod tests {
     use std::future::poll_fn;
     use std::task::Poll;
-    use std::time::Duration;
 
     use super::*;
     use api::Rule;
@@ -4619,6 +4534,102 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    /// Bind each variant and check the integer the column holds, then read
+    /// every integer from `-2` to `6` back and check it against `read`, which
+    /// is what the keyed `*_config` path decodes the same integer to.
+    fn assert_stored<T>(written: &[(T, i64)], read: impl Fn(i64) -> T) -> Result<()>
+    where
+        T: Copy + PartialEq + std::fmt::Debug + sqll::Bind + for<'stmt> sqll::FromColumn<'stmt>,
+    {
+        let c = sqll::Connection::open_in_memory()?;
+        let mut stmt = c.prepare("SELECT ?")?;
+
+        for &(variant, value) in written {
+            stmt.reset()?;
+            stmt.bind(variant)?;
+            assert_eq!(
+                stmt.next::<i64>()?,
+                Some(value),
+                "{variant:?} is stored as {value}"
+            );
+        }
+
+        for value in -2..=6 {
+            stmt.reset()?;
+            stmt.bind(value)?;
+            assert_eq!(stmt.next::<T>()?, Some(read(value)), "{value} reads back");
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn insertion_stored_integers_do_not_move() -> Result<()> {
+        use api::Insertion::*;
+        let written = [
+            (Unknown, 0),
+            (PreFader, 1),
+            (PreFaderEffects, 2),
+            (PostFader, 3),
+            (PostFaderEffects, 4),
+        ];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, api::Insertion::from_stored)
+    }
+
+    #[test]
+    fn fold_stored_integers_do_not_move() -> Result<()> {
+        use api::Fold::*;
+        let written = [(Refuse, 0), (Natural, 1)];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, api::Fold::from_stored)
+    }
+
+    #[test]
+    fn sample_format_stored_integers_do_not_move() -> Result<()> {
+        use api::SampleFormat::*;
+        let written = [(Float32, 0), (Int16, 1), (Int24, 2), (Int32, 3)];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, api::SampleFormat::from_stored)
+    }
+
+    #[test]
+    fn track_capture_stored_integers_do_not_move() -> Result<()> {
+        use api::TrackCapture::*;
+        let written = [(Both, 0), (Audio, 1), (Notes, 2)];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, api::TrackCapture::from_stored)
+    }
+
+    #[test]
+    fn kind_stored_integers_do_not_move() -> Result<()> {
+        let written = [
+            (Kind::Unknown, 0),
+            (Kind::Mono, 1),
+            (Kind::Stereo, 2),
+            (Kind::None, 3),
+        ];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, Kind::from_stored)
+    }
+
+    #[test]
+    fn signal_stored_integers_do_not_move() -> Result<()> {
+        use api::Signal::*;
+        let written = [(Audio, 0), (Midi, 1)];
+        assert!(written.iter().all(|&(v, n)| v.to_stored() == n));
+        assert_stored(&written, api::Signal::from_stored)
+    }
+
+    #[test]
+    fn direction_stored_integers_do_not_move() -> Result<()> {
+        use api::Direction::*;
+        assert_stored(&[(Input, 1), (Output, 2)], |value| match value {
+            2 => Output,
+            _ => Input,
+        })
     }
 
     /// What a person can be told about a failed write is read off the real
@@ -7746,7 +7757,7 @@ mod tests {
         let db = Db::open(&path)?;
         drop(db);
 
-        let mut embedded: Vec<String> = Migrations::iter().map(|id| id.to_string()).collect();
+        let mut embedded: Vec<String> = MigrationFiles::iter().map(|id| id.to_string()).collect();
         embedded.sort();
         assert!(!embedded.is_empty(), "there is at least one migration");
         assert_eq!(applied()?, embedded);
@@ -8393,21 +8404,6 @@ mod tests {
         );
 
         assert!(db.session_settings(SessionId::new(9)).await?.is_empty());
-
-        Ok(())
-    }
-
-    /// Which route a database takes is decided by whether it holds anything at
-    /// all, asked before the bookkeeping table exists so the question is not
-    /// circular.
-    #[test]
-    fn emptiness_is_decided_by_what_is_actually_there() -> Result<()> {
-        let c = OpenOptions::new().read_write().create().open(":memory:")?;
-
-        assert!(is_empty(&c)?, "a database with nothing in it is empty");
-
-        c.execute("CREATE TABLE anything (id INTEGER PRIMARY KEY)")?;
-        assert!(!is_empty(&c)?, "one table is enough to hold a schema");
 
         Ok(())
     }
