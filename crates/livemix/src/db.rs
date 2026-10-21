@@ -7769,6 +7769,168 @@ mod tests {
         Ok(())
     }
 
+    /// The base migration as it stood at 730fc7b6e, the parent of 8ab2b1636 which
+    /// added `2026-09-05-00-plugin-keys.sql`: the oldest schema a deployed desk
+    /// can have, since the base is edited in place.
+    const OLDEST_BASE: &str = include_str!("../tests-data/initial-before-plugin-keys.sql");
+
+    /// SQL with comments dropped, whitespace collapsed to one space and removed
+    /// around punctuation, leaving quoted text alone.
+    fn normalize_sql(sql: &str) -> String {
+        let mut out = String::new();
+        let mut chars = sql.chars().peekable();
+        let mut space = false;
+
+        while let Some(c) = chars.next() {
+            match c {
+                '-' if chars.peek() == Some(&'-') => {
+                    for c in chars.by_ref() {
+                        if c == '\n' {
+                            break;
+                        }
+                    }
+                    space = true;
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    let mut last = ' ';
+                    for c in chars.by_ref() {
+                        if last == '*' && c == '/' {
+                            break;
+                        }
+                        last = c;
+                    }
+                    space = true;
+                }
+                c if c.is_whitespace() => space = true,
+                c => {
+                    let punct = matches!(c, '(' | ')' | ',' | ';');
+                    let after_punct = out.ends_with(['(', ')', ',', ';']);
+
+                    if space && !out.is_empty() && !punct && !after_punct {
+                        out.push(' ');
+                    }
+
+                    space = false;
+                    out.push(c);
+
+                    if matches!(c, '\'' | '"' | '`') {
+                        for q in chars.by_ref() {
+                            out.push(q);
+                            if q == c {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        out
+    }
+
+    /// Every schema object outside the migrations table, keyed by `(type, name)`
+    /// with its `tbl_name` and normalized SQL.
+    fn schema_of(c: &sqll::Connection) -> Result<BTreeMap<(String, String), (String, String)>> {
+        let mut q = c.prepare(
+            "SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_master
+             WHERE tbl_name != 'migrations'",
+        )?;
+        let mut out = BTreeMap::new();
+
+        while let Some((ty, name, table, sql)) = q.next::<(String, String, String, String)>()? {
+            out.insert((ty, name), (table, normalize_sql(&sql)));
+        }
+
+        Ok(out)
+    }
+
+    /// Every row of every table outside the migrations table, each as a JSON
+    /// object of quoted values keyed by column name, so column order does not
+    /// matter.
+    fn rows_of(c: &sqll::Connection) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut tables = Vec::new();
+        let mut q = c.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+             AND name != 'migrations' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+        )?;
+
+        while let Some(name) = q.next::<String>()? {
+            tables.push(name);
+        }
+
+        let mut out = BTreeMap::new();
+
+        for table in tables {
+            let mut q = c.prepare(format!(
+                "SELECT name FROM pragma_table_info('{table}') ORDER BY name"
+            ))?;
+            let mut fields = Vec::new();
+
+            while let Some(column) = q.next::<String>()? {
+                fields.push(format!("'{column}', quote(\"{column}\")"));
+            }
+
+            let mut q = c.prepare(format!(
+                "SELECT json_object({}) FROM \"{table}\"",
+                fields.join(", ")
+            ))?;
+            let mut rows = Vec::new();
+
+            while let Some(row) = q.next::<String>()? {
+                rows.push(row);
+            }
+
+            rows.sort();
+            out.insert(table, rows);
+        }
+
+        Ok(out)
+    }
+
+    /// **The base is the whole schema.** A fresh desk gets the base alone; an
+    /// upgraded desk starts from the oldest deployed base and runs every dated
+    /// migration. Both must end with the same schema and the same seeded rows.
+    ///
+    /// The schema text is compared normalized because `sqlite_master` keeps the
+    /// text an ALTER leaves behind: `ALTER TABLE ports DROP COLUMN signal`
+    /// rewrites `ports` as `NOT NULL)` where the base has `NOT NULL\n)`, and
+    /// `ADD COLUMN` splices its text in. Column order is still compared.
+    #[test]
+    fn fresh_and_upgraded_databases_agree() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let open = |name: &str| -> Result<sqll::Connection> {
+            Ok(OpenOptions::new()
+                .read_write()
+                .create()
+                .open(dir.path().join(name))?)
+        };
+
+        let fresh = open("fresh.db")?;
+        do_migrations(&fresh)?;
+
+        let upgraded = open("upgraded.db")?;
+        sqll::Migrations::new().run(&upgraded, [("0000-00-00-00-initial.sql", OLDEST_BASE)])?;
+        do_migrations(&upgraded)?;
+
+        let fresh_schema = schema_of(&fresh)?;
+        let upgraded_schema = schema_of(&upgraded)?;
+        let keys: BTreeSet<_> = fresh_schema.keys().chain(upgraded_schema.keys()).collect();
+        let mut drift = Vec::new();
+
+        for key in keys {
+            let (f, u) = (fresh_schema.get(key), upgraded_schema.get(key));
+
+            if f != u {
+                drift.push(format!("{key:?}\n  fresh:    {f:?}\n  upgraded: {u:?}"));
+            }
+        }
+
+        assert!(drift.is_empty(), "schema drift:\n{}", drift.join("\n"));
+        assert_eq!(rows_of(&fresh)?, rows_of(&upgraded)?);
+        Ok(())
+    }
+
     /// **An existing desk's single tap comes back as both.** A track stored
     /// before playback and record taps were separate has only an `insertion`
     /// row; the migration backfills a `playback-insertion` row with the same
