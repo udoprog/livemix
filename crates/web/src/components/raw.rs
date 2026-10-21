@@ -711,7 +711,7 @@ impl Raw {
                 }
             }
             ConfigField::Trim => {
-                if let Some(trim) = value.and_then(|v| v.to_f64()) {
+                if let Some(trim) = value.and_then(|v| v.as_f64()) {
                     self.global.set_port_trim(id, api::clamp_trim(trim as f32));
                 }
             }
@@ -748,13 +748,13 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.to_f64()) {
+                if let Some(balance) = value.and_then(|v| v.as_f64()) {
                     self.global
                         .set_port_balance(id, api::clamp_balance(balance as f32));
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
                     self.global.set_port_analyze(id, analyze);
                 }
             }
@@ -764,7 +764,7 @@ impl Raw {
                 }
             }
             ConfigField::Monitor => {
-                if let Some(monitor) = value.and_then(|v| v.to_bool()) {
+                if let Some(monitor) = value.and_then(|v| v.as_bool()) {
                     self.global.set_port_monitor(id, monitor);
                 }
             }
@@ -816,13 +816,13 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.to_f64()) {
+                if let Some(balance) = value.and_then(|v| v.as_f64()) {
                     self.global
                         .set_bus_balance(id, api::clamp_balance(balance as f32));
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
                     self.global.set_bus_analyze(id, analyze);
                 }
             }
@@ -912,7 +912,7 @@ impl Raw {
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.and_then(|v| v.to_f64()) {
+                if let Some(balance) = value.and_then(|v| v.as_f64()) {
                     self.global.set_bus_input_balance(
                         bus,
                         port,
@@ -921,7 +921,7 @@ impl Raw {
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.and_then(|v| v.to_bool()) {
+                if let Some(analyze) = value.and_then(|v| v.as_bool()) {
                     self.global.set_bus_input_analyze(bus, port, analyze);
                 }
             }
@@ -939,7 +939,7 @@ impl Raw {
                 if let Some(value) = value {
                     let channels = match field {
                         ConfigField::Channels => map_of(value),
-                        _ => value.to_bool().map(|on| {
+                        _ => value.as_bool().map(|on| {
                             if on {
                                 ChannelMap::AUTO
                             } else {
@@ -1001,7 +1001,7 @@ impl Raw {
                 }
             }
             ConfigField::Enabled => {
-                if let Some(enabled) = value.and_then(|v| v.to_bool()) {
+                if let Some(enabled) = value.and_then(|v| v.as_bool()) {
                     self.global.set_plugin_enabled(host, id, enabled);
                 }
             }
@@ -1047,7 +1047,7 @@ impl Raw {
                 let Some(value) = value else {
                     return true;
                 };
-                let Some(name) = value.as_string() else {
+                let Some(name) = value.as_str().map(String::from) else {
                     return false;
                 };
 
@@ -1158,7 +1158,7 @@ impl Raw {
                 }
             }
             ConfigField::Armed => {
-                if let Some(armed) = value.and_then(|v| v.to_bool()) {
+                if let Some(armed) = value.and_then(|v| v.as_bool()) {
                     self.global.set_track_arm(id, armed);
                 }
             }
@@ -1181,12 +1181,12 @@ impl Raw {
 
                     let (gain, muted, soloed) = match field {
                         ConfigField::Gain => (
-                            value.to_f64().unwrap_or(f64::from(gain)) as f32,
+                            value.as_f64().unwrap_or(f64::from(gain)) as f32,
                             muted,
                             soloed,
                         ),
-                        ConfigField::Mute => (gain, value.to_bool().unwrap_or(muted), soloed),
-                        _ => (gain, muted, value.to_bool().unwrap_or(soloed)),
+                        ConfigField::Mute => (gain, value.as_bool().unwrap_or(muted), soloed),
+                        _ => (gain, muted, value.as_bool().unwrap_or(soloed)),
                     };
 
                     self.global.set_track_state(id, gain, muted, soloed);
@@ -1245,19 +1245,19 @@ impl Raw {
     ) {
         let (gain, mute, solo) = match field {
             ConfigField::Gain => (
-                value.to_f64().unwrap_or(f64::from(fader.gain)) as f32,
+                value.as_f64().unwrap_or(f64::from(fader.gain)) as f32,
                 fader.mute,
                 fader.solo,
             ),
             ConfigField::Mute => (
                 fader.gain,
-                value.to_bool().unwrap_or(fader.mute),
+                value.as_bool().unwrap_or(fader.mute),
                 fader.solo,
             ),
             _ => (
                 fader.gain,
                 fader.mute,
-                value.to_bool().unwrap_or(fader.solo),
+                value.as_bool().unwrap_or(fader.solo),
             ),
         };
 

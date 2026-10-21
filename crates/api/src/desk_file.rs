@@ -93,7 +93,6 @@ pub enum DeskFileError {
 /// The file itself.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskFile {
     pub format: String,
     pub version: u32,
@@ -257,44 +256,42 @@ impl DeskFile {
 /// Strips and the routes between them.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskStrips {
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub ports: Vec<DeskPort>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub direct_outs: Vec<DeskDirectOut>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub sends: Vec<DeskSend>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub bus_outputs: Vec<DeskBusOutput>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub links: Vec<DeskLink>,
 }
 
 /// One input or output strip.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskPort {
     pub id: PortId,
     pub direction: Direction,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub name: String,
     pub order: u32,
     pub channel: Channel,
     pub kind: Kind,
     pub midi_enabled: bool,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub text_color: Color,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub controllers: Vec<ControllerId>,
     pub gain: f32,
     pub trim: f32,
     pub output_gain: f32,
     pub output_delay: u32,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub report_latency: Option<bool>,
     #[musli(default)]
     pub auto_output_delay: bool,
@@ -306,30 +303,22 @@ pub struct DeskPort {
     pub meter: Insertion,
     pub monitor: bool,
     /// Whether the strip's rules make links. Written only where it does not.
-    #[musli(default = connected, skip_encoding_if = is_connected)]
+    #[musli(skip_default, default = connected)]
     pub connected: bool,
     /// Whether the strip offers to be disconnected. Written only where it does.
-    #[musli(default, skip_encoding_if = is_off)]
+    #[musli(skip_default)]
     pub disconnectable: bool,
     pub desktop: bool,
     pub device: bool,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub app_hold: crate::AppHold,
     pub width: u32,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub layout: Option<Value>,
 }
 
 fn connected() -> bool {
     true
-}
-
-fn is_connected(connected: &bool) -> bool {
-    *connected
-}
-
-fn is_off(flag: &bool) -> bool {
-    !*flag
 }
 
 /// A strip fed straight into an output strip.
@@ -372,7 +361,6 @@ pub struct DeskBusOutput {
 /// whole devices over the strip, or ports onto one channel of it.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskLink {
     pub port: PortId,
     pub target: LinkTarget,
@@ -384,28 +372,26 @@ pub struct DeskLink {
 /// Buses and DCAs.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskBuses {
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub buses: Vec<DeskBus>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub dcas: Vec<DeskDca>,
 }
 
 /// One bus.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskBus {
     pub id: BusId,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub name: String,
     pub order: u32,
     pub kind: Kind,
     pub midi_enabled: bool,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub text_color: Color,
     pub gain: f32,
     pub balance: f32,
@@ -415,63 +401,60 @@ pub struct DeskBus {
     pub meter: Insertion,
     pub desktop: bool,
     pub width: u32,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub layout: Option<Value>,
 }
 
 /// One DCA, and the strips it rides.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskDca {
     pub id: DcaId,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub name: String,
     pub order: u32,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub text_color: Color,
     pub gain: f32,
     pub mute: bool,
     pub solo: bool,
     pub desktop: bool,
     pub width: u32,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub layout: Option<Value>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub targets: Vec<DcaTarget>,
 }
 
 /// The plugins standing on one strip or bus.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskChain {
     pub host: ChainHost,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub plugins: Vec<DeskPlugin>,
 }
 
 /// One plugin, with every parameter it was set to.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskPlugin {
     pub id: PluginId,
     pub kind: PluginKind,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub name: String,
     pub insertion: Insertion,
     pub order: u32,
     pub enabled: bool,
     pub width: PluginWidth,
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub parameters: BTreeMap<ConfigKey, Value>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub keys: Vec<PluginKey>,
     pub ports: ChainPorts,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub taps: Vec<PluginTap>,
 }
 
@@ -479,9 +462,9 @@ pub struct DeskPlugin {
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct DeskControllers {
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub controllers: Vec<DeskController>,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub mappings: Vec<DeskMapping>,
 }
 
@@ -492,9 +475,9 @@ pub struct DeskController {
     pub id: ControllerId,
     #[musli(default, skip_encoding_if = empty_option)]
     pub name: Option<String>,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub text_color: Color,
     pub order: u32,
     pub advertise: bool,
@@ -509,11 +492,11 @@ pub struct DeskMapping {
     pub id: MidiBindingId,
     pub controller: ControllerId,
     pub control: ControlAddress,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub trigger: Trigger,
     pub mode: MidiMode,
     pub takeover: Takeover,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub range: Option<MidiRange>,
     pub enabled: bool,
 }
@@ -522,11 +505,10 @@ pub struct DeskMapping {
 /// it.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskLayouts {
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub strip_layouts: BTreeMap<StripTemplateId, Value>,
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub surfaces: BTreeMap<SurfaceId, Value>,
 }
 
@@ -534,14 +516,13 @@ pub struct DeskLayouts {
 /// it stores it.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskMixers {
     /// Whether these are only the mixers somebody chose out of more. Replacing
     /// with a partial set swaps just the mixers it holds and keeps the others;
     /// replacing with a whole one leaves the session exactly its mixers.
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     pub partial: bool,
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub mixers: BTreeMap<MixId, Value>,
 }
 
@@ -549,11 +530,10 @@ pub struct DeskMixers {
 /// that exported them.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-#[musli(global)]
 pub struct DeskSettings {
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub desk: BTreeMap<ConfigKey, Value>,
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     pub session: BTreeMap<ConfigKey, Value>,
 }
 
@@ -764,7 +744,7 @@ mod tests {
         let text = file.to_json().unwrap();
         let value: BTreeMap<String, Value> = musli::json::from_str(&text).unwrap();
         let mixers: BTreeMap<String, Value> = value["mixers"].decode().unwrap();
-        assert_eq!(mixers["partial"].to_bool(), Some(true), "{text}");
+        assert_eq!(mixers["partial"].as_bool(), Some(true), "{text}");
         let held: BTreeMap<MixId, Value> = mixers["mixers"].decode().unwrap();
         assert_eq!(held, BTreeMap::from([(mixer, stored)]), "{text}");
         assert_eq!(DeskFile::from_json(&text).unwrap(), file);

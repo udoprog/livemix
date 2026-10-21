@@ -1,19 +1,17 @@
-use musli::alloc::Global;
 use musli::{Context, Decode, Decoder, Encode, Encoder};
 
 use crate::{Rule, rule::InvalidPattern};
 
 // Compacting a file must not change the stored and wire rule formats.
-#[derive(Encode, Decode)]
+#[derive(PartialEq, Encode, Decode)]
 #[musli(Text, tag = "type", name_all = "kebab-case")]
-#[musli(global)]
 enum ExportRule {
     All {
-        #[musli(default, skip_encoding_if = Vec::is_empty)]
+        #[musli(skip_default)]
         rules: Vec<ExportRule>,
     },
     Any {
-        #[musli(default, skip_encoding_if = Vec::is_empty)]
+        #[musli(skip_default)]
         rules: Vec<ExportRule>,
     },
     Not {
@@ -22,13 +20,13 @@ enum ExportRule {
     #[musli(Text, name = "eq")]
     Equals {
         property: String,
-        #[musli(default, skip_encoding_if = String::is_empty)]
+        #[musli(skip_default)]
         value: String,
     },
     #[musli(Text, name = "match")]
     Matches {
         property: String,
-        #[musli(default, skip_encoding_if = String::is_empty)]
+        #[musli(skip_default)]
         pattern: String,
     },
     Set {
@@ -97,7 +95,7 @@ where
 
 pub(super) fn decode<'de, D>(decoder: D) -> Result<Rule, D::Error>
 where
-    D: Decoder<'de, Mode = musli::mode::Text, Allocator = Global>,
+    D: Decoder<'de, Mode = musli::mode::Text>,
 {
     let cx = decoder.cx();
     ExportRule::decode(decoder)?

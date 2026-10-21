@@ -220,15 +220,15 @@ enum StoredWindowKind {
 #[derive(Debug, Default, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredFilter {
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     from: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     to: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     bus: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     effect: Option<StoredEffect>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     chain: Option<StoredChain>,
     #[musli(default)]
     device: Option<String>,
@@ -297,89 +297,89 @@ impl StoredFilter {
 pub(super) struct StoredWindow {
     version: u32,
     kind: StoredWindowKind,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     view: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     plugin: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     filter: Option<StoredFilter>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     port: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     link: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     node: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     end: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     channel: Option<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     raw: Option<api::RawTarget>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     open: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     floating: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     dock: DockSide,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     region: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     maximized: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     x: f64,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     y: f64,
     width: f64,
     height: f64,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     sized: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     share: Option<f64>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     dock_order: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     z: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     arranged: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     section: Option<StoredSection>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     toggled: Vec<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     settings_tab: SettingsTab,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     config_target: Option<StoredConfigTarget>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     session_target: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     playlist: Vec<String>,
     /// Written only when switched off, since on is the default; a row that
     /// leaves it out reads as on, and so does an older row that stored `true`.
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     play_through: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     playlist_hidden: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     player_item: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     player_target: Option<api::TrackTarget>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     player_feed: api::Insertion,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     routing_kinds: RoutingKinds,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     routing_open: BTreeSet<Opened>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     dsp_view: DspView,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rta_attack: Attack,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rta_release: Release,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rta_hidden: BTreeSet<SampleTarget>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rta_view: RtaView,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rta_split: Option<f64>,
 }
 

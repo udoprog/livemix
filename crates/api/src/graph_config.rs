@@ -2,7 +2,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{AudioBackendKind, ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{AudioBackendKind, ConfigField, ConfigKey, ConfigScope, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
@@ -15,19 +15,19 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     quantum: Option<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     rate: Option<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     enforce: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     realtime: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     backend: Option<AudioBackendKind>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     latency_compensation: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     async_outputs: bool,
 }
 

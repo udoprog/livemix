@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version falls
 /// back to the default, which for this setting means the data directory livemix
@@ -17,27 +17,27 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     directory: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     peaks_directory: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     zoom_focus: ZoomFocus,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     return_on_stop: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     snap: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     grid: Option<f64>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     head_width: Option<u32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     editor_split: Option<f64>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     tempo: Option<Tempo>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     quantize_note: Option<NoteValue>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     quantize_grid: Option<f64>,
 }
 

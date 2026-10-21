@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use musli::{Decode, Encode};
 
-use crate::{Color, is_default};
+use crate::Color;
 
 /// The version a strip's layout and a layout template are stored at.
 pub const LAYOUT_VERSION: u32 = 1;
@@ -28,9 +28,9 @@ pub const SURFACE_ROWS: usize = 4;
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredLayout {
     pub version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub template: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub rows: Vec<StoredRow>,
 }
 
@@ -39,9 +39,9 @@ pub struct StoredLayout {
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredTemplate {
     pub version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub name: String,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub rows: Vec<StoredRow>,
 }
 
@@ -50,7 +50,7 @@ pub struct StoredTemplate {
 #[derive(Debug, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredRow {
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub cells: Vec<String>,
 }
 
@@ -59,15 +59,15 @@ pub struct StoredRow {
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredSurface {
     pub version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub name: String,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default = default_columns, skip_encoding_if = is_default_columns)]
+    #[musli(skip_default, default = default_columns)]
     pub columns: usize,
-    #[musli(default = default_rows, skip_encoding_if = is_default_rows)]
+    #[musli(skip_default, default = default_rows)]
     pub rows: usize,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub cells: Vec<StoredCell>,
 }
 
@@ -77,15 +77,15 @@ pub struct StoredSurface {
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredCell {
     pub address: String,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub col: usize,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub row: usize,
-    #[musli(default = one, skip_encoding_if = is_one)]
+    #[musli(skip_default, default = one)]
     pub w: usize,
-    #[musli(default = one, skip_encoding_if = is_one)]
+    #[musli(skip_default, default = one)]
     pub h: usize,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub widget: Option<String>,
 }
 
@@ -97,29 +97,29 @@ pub struct StoredCell {
 #[musli(Text, name_all = "kebab-case")]
 pub struct StoredMix {
     pub version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub name: String,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub color: Color,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_inputs: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_outputs: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_buses: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_dcas: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub page_size: usize,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub hidden: Vec<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub feeding: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub pages: BTreeMap<String, usize>,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_all_routes: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
+    #[musli(skip_default, default = shown)]
     pub show_config: bool,
 }
 
@@ -128,30 +128,14 @@ fn shown() -> bool {
     true
 }
 
-fn is_shown(value: &bool) -> bool {
-    *value
-}
-
 fn default_columns() -> usize {
     SURFACE_COLUMNS
-}
-
-fn is_default_columns(columns: &usize) -> bool {
-    *columns == SURFACE_COLUMNS
 }
 
 fn default_rows() -> usize {
     SURFACE_ROWS
 }
 
-fn is_default_rows(rows: &usize) -> bool {
-    *rows == SURFACE_ROWS
-}
-
 fn one() -> usize {
     1
-}
-
-fn is_one(value: &usize) -> bool {
-    *value == 1
 }

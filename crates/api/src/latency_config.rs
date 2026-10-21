@@ -2,9 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use musli::{Decode, Encode};
 
-use crate::{
-    ConfigField, ConfigKey, ConfigScope, LatencySpan, PortLatency, Value, ValueExt, is_default,
-};
+use crate::{ConfigField, ConfigKey, ConfigScope, LatencySpan, PortLatency, Value, ValueExt};
 
 /// Version 1 predates enabling and disabling devices and is not read.
 const VERSION: u32 = 2;
@@ -13,11 +11,11 @@ const VERSION: u32 = 2;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     inactive: BTreeSet<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     disabled: BTreeSet<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     highest: bool,
 }
 

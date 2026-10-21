@@ -169,7 +169,7 @@ pub struct TimingSample {
     pub min: u64,
     pub max: u64,
     pub health: HealthEvent,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub devices: Vec<DeviceWindow>,
 }
 
@@ -563,7 +563,6 @@ pub struct AddPortRequest {
 
 /// One of a port's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct PortConfigUpdatedEvent {
     pub port_id: PortId,
     pub key: ConfigKey,
@@ -572,7 +571,6 @@ pub struct PortConfigUpdatedEvent {
 
 /// One of a bus's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct BusConfigUpdatedEvent {
     pub bus_id: BusId,
     pub key: ConfigKey,
@@ -588,7 +586,6 @@ pub struct RemovePortRequest {
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetPortConfigRequest {
     pub port_id: PortId,
     pub key: ConfigKey,
@@ -627,7 +624,6 @@ pub struct RemoveBusRequest {
 
 /// Rename a bus.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetBusConfigRequest {
     pub bus_id: BusId,
     pub key: ConfigKey,
@@ -661,7 +657,6 @@ pub struct RemoveDcaRequest {
 
 /// Rename a DCA, or recolour it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetDcaConfigRequest {
     pub dca_id: DcaId,
     pub key: ConfigKey,
@@ -706,7 +701,6 @@ pub struct AddTrackRequest {
 
 /// Rename a track, or recolour it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetTrackConfigRequest {
     pub track_id: TrackId,
     pub key: ConfigKey,
@@ -1006,7 +1000,7 @@ pub struct ShapeSnippetRequest {
     pub snippet_id: SnippetId,
     pub part: u32,
     pub shape: FadeShape,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub fade: bool,
 }
 
@@ -1265,7 +1259,6 @@ pub struct DcaUpdatedEvent {
 
 /// One of a DCA's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct DcaConfigUpdatedEvent {
     pub dca_id: DcaId,
     pub key: ConfigKey,
@@ -1632,7 +1625,6 @@ pub struct SetPluginTapRequest {
 
 /// Set one of a plugin's settings.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetPluginSettingRequest<'de> {
     pub host: ChainHost,
     pub plugin_id: PluginId,
@@ -1642,7 +1634,6 @@ pub struct SetPluginSettingRequest<'de> {
 
 /// Incrementally configure one rendered analyzer view.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetAnalyzerSettingRequest<'de> {
     pub view_id: u32,
     pub target: Option<SampleTarget>,
@@ -1676,7 +1667,6 @@ pub struct RemovePluginOutViewRequest {
 
 /// Store one application-level JSON configuration value.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetConfigRequest {
     pub key: ConfigKey,
     pub value: Value,
@@ -1708,7 +1698,6 @@ pub struct RemoveRawRequest {
 
 /// One stored setting: the key it is keyed by, and the payload kept against it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct RawEntry {
     pub key: ConfigKey,
     pub value: Value,
@@ -1716,7 +1705,6 @@ pub struct RawEntry {
 
 /// What [`RawConfigRequest`] found.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct RawConfigResponse {
     pub present: bool,
     pub entries: Vec<RawEntry>,
@@ -1725,7 +1713,6 @@ pub struct RawConfigResponse {
 /// Write the chosen sections of the desk out as a desk file. What the session
 /// holds for itself is read from the session that asked.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct ExportDeskRequest {
     pub sections: Vec<DeskSection>,
     /// The mixers to write, where not every one: the file then says it holds
@@ -1793,7 +1780,6 @@ pub struct AddSessionResponse {
 /// Store one of a session's configuration values: its name, or one of its two
 /// colours.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetSessionConfigRequest {
     pub session_id: SessionId,
     pub key: ConfigKey,
@@ -1821,7 +1807,6 @@ pub struct SetSessionConfigResponse {
 
 /// Put one made thing — a mixer, a control surface — into another session.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SendToSessionRequest {
     pub session_id: SessionId,
     pub item: SessionItem,
@@ -1871,11 +1856,10 @@ pub struct ForceQuantumRequest {
 
 /// Wait for the next thing a controller sends, and map it onto a control.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetMidiLearnRequest {
     #[musli(default)]
     pub control: Option<ControlAddress>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub binding: Option<MidiBindingId>,
 }
 
@@ -2450,7 +2434,6 @@ pub struct GraphClockEvent {
 
 /// A plugin has been added, moved, or otherwise changed structurally.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct PluginUpdatedEvent {
     pub host: ChainHost,
     pub id: PluginId,
@@ -2475,7 +2458,6 @@ pub struct PluginRemovedEvent {
 
 /// An application-level JSON configuration value was loaded or changed.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct ConfigUpdatedEvent {
     pub key: ConfigKey,
     pub value: Value,
@@ -2497,7 +2479,6 @@ pub struct SessionUpdatedEvent {
 
 /// One of a session's configuration values, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SessionConfigUpdatedEvent {
     pub session_id: SessionId,
     pub key: ConfigKey,
@@ -2650,11 +2631,7 @@ pub struct GraphObjectRemovedEvent {
 
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
-/// `#[musli(global)]` because several of the events it carries hold a
-/// [`Value`], and an allocator pinned in a variant is pinned in the enum
-/// that holds it.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub enum StateEvent {
     Connected,
     Started,
@@ -2864,7 +2841,6 @@ impl TrackUpdatedEvent {
 
 /// One of a track's configuration values.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct TrackConfigUpdatedEvent {
     pub track_id: TrackId,
     pub key: ConfigKey,
@@ -3518,7 +3494,6 @@ impl Default for RepairRecordingResponse {
 
 /// Rename a recording, or move it into a different library folder.
 #[derive(Debug, Encode, Decode)]
-#[musli(global)]
 pub struct SetRecordingConfigRequest {
     pub recording_id: RecordingId,
     pub key: ConfigKey,

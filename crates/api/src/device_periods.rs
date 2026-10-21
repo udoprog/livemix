@@ -18,7 +18,7 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    #[musli(skip_default)]
     periods: BTreeMap<String, u32>,
 }
 

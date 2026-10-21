@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 
-use api::{ConfigField, ConfigKey, Direction, GraphNode, GraphPort, Props, Value, ValueExt};
+use api::{ConfigField, ConfigKey, Direction, GraphNode, GraphPort, Props, Value};
 
 use crate::network::{Messages, Receiver, Sender};
 
@@ -246,7 +246,7 @@ impl SharedState<'_> {
         self.config()
             .lock()
             .get(&KEY)
-            .and_then(|value| value.to_bool())
+            .and_then(|value| value.as_bool())
             .unwrap_or(false)
     }
 

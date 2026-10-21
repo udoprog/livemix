@@ -803,7 +803,7 @@ impl Track {
         };
 
         match field {
-            ConfigField::Name => match value.as_string() {
+            ConfigField::Name => match value.as_str().map(String::from) {
                 Some(name) if name != self.name => {
                     self.name = name;
                     true
@@ -1009,14 +1009,14 @@ impl Recording {
         };
 
         match field {
-            ConfigField::Name => match value.as_string() {
+            ConfigField::Name => match value.as_str().map(String::from) {
                 Some(name) if name != self.name => {
                     self.name = name;
                     true
                 }
                 _ => false,
             },
-            ConfigField::Folder => match value.as_string() {
+            ConfigField::Folder => match value.as_str().map(String::from) {
                 Some(folder) if folder != self.folder => {
                     self.folder = folder;
                     true

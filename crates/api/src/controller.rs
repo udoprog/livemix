@@ -2,9 +2,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{
-    Color, ConfigField, ConfigKey, ConfigScope, ControllerId, Value, ValueExt, is_default,
-};
+use crate::{Color, ConfigField, ConfigKey, ConfigScope, ControllerId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing rather than as a half-understood controller, which is the reading
@@ -67,19 +65,19 @@ impl core::str::FromStr for MidiProtocol {
 #[musli(Text, name_all = "kebab-case")]
 struct Stored<'de> {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     name: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     color: Color,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     text_color: Color,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     order: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     advertise: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     protocol: MidiProtocol,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     feedback: bool,
 }
 

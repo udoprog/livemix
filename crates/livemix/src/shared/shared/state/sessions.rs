@@ -16,7 +16,7 @@ impl Session {
         };
 
         match field {
-            ConfigField::Name => match value.as_string() {
+            ConfigField::Name => match value.as_str().map(String::from) {
                 Some(name) if name != self.name => {
                     self.name = name;
                     true

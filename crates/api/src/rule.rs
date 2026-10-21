@@ -49,8 +49,7 @@ use core::str::FromStr;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
-use musli::mode::{Binary, Text};
-use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
+use musli::{Decode, Encode};
 use regex_lite::Regex;
 
 mod lexer;
@@ -383,8 +382,10 @@ fn write_string(f: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
     f.write_str("\"")
 }
 
-/// A compiled regular expression, and the source it was compiled from.
-#[derive(Clone)]
+/// A compiled regular expression, and the source it was compiled from, which
+/// is what every encoding writes.
+#[derive(Clone, Encode, Decode)]
+#[musli(display)]
 pub struct Pattern {
     source: String,
     regex: Regex,
@@ -445,76 +446,6 @@ impl FromStr for Pattern {
     #[inline]
     fn from_str(source: &str) -> Result<Self, Self::Err> {
         Pattern::new(source)
-    }
-}
-
-impl Encode<Binary> for Pattern {
-    type Encode = Self;
-
-    const IS_BITWISE_ENCODE: bool = false;
-
-    #[inline]
-    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
-    where
-        E: Encoder<Mode = Binary>,
-    {
-        encoder.collect_string(self)
-    }
-
-    #[inline]
-    fn as_encode(&self) -> &Self::Encode {
-        self
-    }
-}
-
-impl Encode<Text> for Pattern {
-    type Encode = Self;
-
-    const IS_BITWISE_ENCODE: bool = false;
-
-    #[inline]
-    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
-    where
-        E: Encoder<Mode = Text>,
-    {
-        encoder.collect_string(self)
-    }
-
-    #[inline]
-    fn as_encode(&self) -> &Self::Encode {
-        self
-    }
-}
-
-impl<'de, A> Decode<'de, Binary, A> for Pattern
-where
-    A: Allocator,
-{
-    const IS_BITWISE_DECODE: bool = false;
-
-    #[inline]
-    fn decode<D>(decoder: D) -> Result<Self, D::Error>
-    where
-        D: Decoder<'de>,
-    {
-        let cx = decoder.cx();
-        decoder.decode_unsized(|source: &str| Pattern::new(source).map_err(|e| cx.custom(e)))
-    }
-}
-
-impl<'de, A> Decode<'de, Text, A> for Pattern
-where
-    A: Allocator,
-{
-    const IS_BITWISE_DECODE: bool = false;
-
-    #[inline]
-    fn decode<D>(decoder: D) -> Result<Self, D::Error>
-    where
-        D: Decoder<'de>,
-    {
-        let cx = decoder.cx();
-        decoder.decode_unsized(|source: &str| Pattern::new(source).map_err(|e| cx.custom(e)))
     }
 }
 

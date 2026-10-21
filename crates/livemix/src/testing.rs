@@ -294,7 +294,7 @@ pub(crate) fn assert_export_json(text: &str) {
                 assert!(!key.contains('_'), "non-kebab-case field: {key}");
                 assert!(!value.is_empty(), "null field: {key}");
                 assert!(
-                    value.as_string().is_none_or(|s| !s.is_empty()),
+                    value.as_str().is_none_or(|s| !s.is_empty()),
                     "empty string: {key}"
                 );
                 assert!(

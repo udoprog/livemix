@@ -3942,7 +3942,7 @@ impl ws::Handler for MyHandler {
                 ) {
                     let server = self.client.server();
                     let recording_id = request.recording_id;
-                    let value = api::ValueExt::as_string(&request.value).unwrap_or_default();
+                    let value = request.value.as_str().map(String::from).unwrap_or_default();
                     let renaming = field == Some(api::ConfigField::Name);
 
                     let placed = self

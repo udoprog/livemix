@@ -2,7 +2,7 @@
 
 use crate::{
     ConfigField, ConfigKey, ConfigScope, ControlAddress, ControllerId, McuControl, MidiBindingId,
-    MidiMode, MidiRange, Takeover, Value, ValueExt, is_default,
+    MidiMode, MidiRange, Takeover, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 
@@ -15,15 +15,15 @@ const VERSION: u32 = 5;
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Trigger {
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub channel: u8,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub controller: u8,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub note: bool,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub mcu: Option<McuControl>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub raw: bool,
 }
 
@@ -65,13 +65,13 @@ struct Stored<'de> {
     version: u32,
     controller: Option<&'de str>,
     control: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     trigger: Trigger,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     mode: MidiMode,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     takeover: Takeover,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     range: Option<MidiRange>,
     enabled: bool,
 }

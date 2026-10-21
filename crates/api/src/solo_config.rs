@@ -3,7 +3,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting. Adding a new
@@ -17,15 +17,15 @@ const VERSION: u32 = 2;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     insertion: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     exclusive: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     level_db: Option<f32>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     sum: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     duck_db: Option<f32>,
 }
 

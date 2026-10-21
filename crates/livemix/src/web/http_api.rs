@@ -13,8 +13,6 @@ use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use musli::{Decode, Encode};
 
-use api::ValueExt;
-
 use crate::shared::{ParamError, Shared};
 
 /// Every entity a listing answers with.
@@ -156,15 +154,15 @@ fn written_value(body: &[u8]) -> Option<String> {
         return (!text.is_empty()).then(|| text.to_owned());
     };
 
-    if let Some(text) = value.as_string() {
+    if let Some(text) = value.as_str().map(String::from) {
         return Some(text);
     }
 
-    if let Some(on) = value.to_bool() {
+    if let Some(on) = value.as_bool() {
         return Some(switch(on));
     }
 
-    value.to_f64().map(|number| number.to_string())
+    value.as_f64().map(|number| number.to_string())
 }
 
 fn switch(on: bool) -> String {

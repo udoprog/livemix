@@ -4,8 +4,6 @@
 
 use musli::{Decode, Encode};
 
-use crate::is_default;
-
 /// What kind of thing an [`Entity`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -91,17 +89,17 @@ pub struct Param {
     /// The part of the address after the entity, unique within it.
     pub name: String,
     /// What a person calls it, where that says more than `name`.
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub label: String,
     pub kind: ParamKind,
     pub value: f32,
     pub min: f32,
     pub max: f32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub unit: String,
     /// The value as it reads, unit and all.
     pub text: String,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub choices: Vec<String>,
 }
 
@@ -117,7 +115,7 @@ pub struct Entity {
     pub name: String,
     /// The `id` of the entity this one stands on: a send's bus, an effect's
     /// strip.
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub parent: Option<String>,
     pub params: Vec<Param>,
 }

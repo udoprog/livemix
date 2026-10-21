@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{Result, anyhow, bail};
-use api::ValueExt;
 use musli_web::tungstenite029::prelude::*;
 
 use crate::channel::{Kind, Selector};
@@ -157,17 +156,17 @@ impl Strips {
                     dcas.remove(&event.dca_id);
                 }
                 api::StateEvent::PortConfigUpdated(event) if event.key == name => {
-                    if let Some(name) = event.value.as_string() {
+                    if let Some(name) = event.value.as_str().map(String::from) {
                         names.insert(api::ControlTarget::Port { id: event.port_id }, name);
                     }
                 }
                 api::StateEvent::BusConfigUpdated(event) if event.key == name => {
-                    if let Some(name) = event.value.as_string() {
+                    if let Some(name) = event.value.as_str().map(String::from) {
                         names.insert(api::ControlTarget::Bus { id: event.bus_id }, name);
                     }
                 }
                 api::StateEvent::DcaConfigUpdated(event) if event.key == name => {
-                    if let Some(name) = event.value.as_string() {
+                    if let Some(name) = event.value.as_str().map(String::from) {
                         names.insert(api::ControlTarget::Dca { id: event.dca_id }, name);
                     }
                 }

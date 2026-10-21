@@ -4,8 +4,6 @@ use api::ValueExt;
 use musli::{Decode, Encode};
 use wasm_bindgen::JsCast;
 
-use crate::stored::is_default;
-
 /// Bumped when a stored payload would be read wrongly rather than merely
 /// incompletely.
 const VERSION: u32 = 1;
@@ -57,7 +55,7 @@ impl Theme {
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     theme: Theme,
 }
 

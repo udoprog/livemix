@@ -14,9 +14,9 @@ const VERSION: u32 = 3;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     local: Option<ControllerId>,
-    #[musli(default, skip_encoding_if = crate::is_default)]
+    #[musli(skip_default)]
     driving: bool,
 }
 

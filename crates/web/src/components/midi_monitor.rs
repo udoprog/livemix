@@ -16,7 +16,6 @@ use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuRow, OpenWindows, Ticker, WindowKind};
-use api::ValueExt;
 
 /// **A stable word for one source**, which is what a browser test finds a row
 /// by and what a key is built from. Not what a person reads: that is the port's
@@ -1211,7 +1210,7 @@ impl MidiMonitor {
             .configs()
             .borrow()
             .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
-            .and_then(|value| value.to_bool())
+            .and_then(|value| value.as_bool())
             .unwrap_or(true)
     }
 

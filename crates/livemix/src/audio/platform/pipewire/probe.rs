@@ -1827,7 +1827,6 @@ impl Drop for ProbeNode {
 struct Dump(Vec<Object>);
 
 #[derive(Debug, Clone, musli::Decode)]
-#[musli(global)]
 struct Object {
     id: u32,
     #[musli(Text, name = "type")]
@@ -1837,7 +1836,6 @@ struct Object {
 }
 
 #[derive(Debug, Clone, musli::Decode)]
-#[musli(global)]
 struct ObjectInfo {
     #[musli(default)]
     props: std::collections::BTreeMap<String, api::Value>,
@@ -1873,8 +1871,9 @@ impl Object {
 
         let value = self.info.as_ref()?.props.get(key)?;
         value
-            .as_string()
-            .or_else(|| value.to_bool().map(|b| b.to_string()))
+            .as_str()
+            .map(String::from)
+            .or_else(|| value.as_bool().map(|b| b.to_string()))
             .or_else(|| value.to_i64().map(|n| n.to_string()))
     }
 

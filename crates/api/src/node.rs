@@ -2,9 +2,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{
-    Color, ConfigField, ConfigKey, ConfigScope, NodeId, Style, Value, ValueExt, is_default,
-};
+use crate::{Color, ConfigField, ConfigKey, ConfigScope, NodeId, Style, Value, ValueExt};
 
 /// What this build writes. A row of another version is dropped rather than
 /// guessed at; see [`Node::decode`].
@@ -15,11 +13,11 @@ const VERSION: u32 = 1;
 struct Stored<'de> {
     version: u32,
     node: &'de str,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     name: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     color: Color,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     text_color: Color,
 }
 

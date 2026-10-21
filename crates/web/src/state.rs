@@ -248,7 +248,7 @@ impl Session {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, value.as_string()),
+            ConfigField::Name => set(&mut self.name, value.as_str().map(String::from)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             _ => false,
         }
@@ -297,10 +297,10 @@ impl Bus {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, value.as_string()),
+            ConfigField::Name => set(&mut self.name, value.as_str().map(String::from)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
-            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.to_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
@@ -361,9 +361,9 @@ impl Dca {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, value.as_string()),
+            ConfigField::Name => set(&mut self.name, value.as_str().map(String::from)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
@@ -404,7 +404,7 @@ impl Track {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, value.as_string()),
+            ConfigField::Name => set(&mut self.name, value.as_str().map(String::from)),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Height => match value.to_i64() {
                 Some(height) => set(
@@ -818,16 +818,16 @@ impl Port {
         };
 
         match field {
-            ConfigField::Name => set(&mut self.name, value.as_string()),
+            ConfigField::Name => set(&mut self.name, value.as_str().map(String::from)),
             ConfigField::Channel => set(&mut self.channel, value.decode::<Channel>()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            ConfigField::Desktop => set(&mut self.desktop, value.to_bool()),
-            ConfigField::Connected => set(&mut self.connected, value.to_bool()),
-            ConfigField::Disconnectable => set(&mut self.disconnectable, value.to_bool()),
-            ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.to_bool()),
-            ConfigField::Device => set(&mut self.device, value.to_bool()),
+            ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::Connected => set(&mut self.connected, value.as_bool()),
+            ConfigField::Disconnectable => set(&mut self.disconnectable, value.as_bool()),
+            ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.as_bool()),
+            ConfigField::Device => set(&mut self.device, value.as_bool()),
             ConfigField::AppHold => set(&mut self.app_hold, api::AppHold::from_value(value)),
-            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.to_bool()),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             ConfigField::Controller => set(&mut self.controllers, Some(read_controllers(value))),
@@ -6132,7 +6132,7 @@ impl Global {
         self.configs()
             .borrow()
             .get(&api::ConfigField::Virtual.key())
-            .and_then(|value| value.to_bool())
+            .and_then(|value| value.as_bool())
             .unwrap_or(false)
     }
 

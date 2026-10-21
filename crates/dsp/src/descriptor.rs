@@ -335,7 +335,7 @@ impl ParamDesc {
     pub fn decode(&self, value: &Value) -> f32 {
         match self.range {
             Range::Real { min, max, default } => {
-                let Some(raw) = value.to_f64() else {
+                let Some(raw) = value.as_f64() else {
                     return default;
                 };
 
@@ -371,7 +371,7 @@ impl ParamDesc {
     /// is not zero.
     pub fn decode_bool(&self, value: &Value) -> bool {
         match self.range {
-            Range::Bool { default } => value.to_bool().unwrap_or(default),
+            Range::Bool { default } => value.as_bool().unwrap_or(default),
             Range::Int { .. } => self.decode_i64(value) != 0,
             Range::Real { .. } => self.decode(value) != 0.0,
         }

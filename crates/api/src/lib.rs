@@ -1178,7 +1178,7 @@ macro_rules! id {
                     E: Encoder<Mode = M>,
                 {
                     if TypeId::of::<M>() == TypeId::of::<Text>() {
-                        return encoder.collect_string(self);
+                        return musli::display::encode(self, encoder);
                     }
 
                     encoder.encode_u64(self.0)
@@ -1203,11 +1203,7 @@ macro_rules! id {
                     D: Decoder<'de, Mode = M, Allocator = A>,
                 {
                     if TypeId::of::<M>() == TypeId::of::<Text>() {
-                        let cx = decoder.cx();
-
-                        return decoder.decode_unsized(|string: &str| {
-                            string.parse().map_err(|error| cx.custom(error))
-                        });
+                        return musli::display::decode(decoder);
                     }
 
                     Ok(Self(decoder.decode_u64()?))
@@ -2135,34 +2131,21 @@ impl ::sqll::BindValue for PluginKind {
 }
 
 /// Everything a keyed configuration value can be.
-pub type Value = musli::value::Value<Global>;
+pub use musli::value::Value;
 
-/// The allocator every [`Value`] is held in. Exported because the bounds that
-/// name one ([`ValueExt::decode`]) are written against it.
-pub use musli::alloc::Global;
-
-/// Reading a [`Value`] as the handful of things livemix stores in one, and
-/// writing one down.
+/// Reading a [`Value`] the ways its own accessors do not, and writing one
+/// down. A real or a toggle is read with [`Value::as_f64`] and
+/// [`Value::as_bool`], text with [`Value::as_str`].
 pub trait ValueExt {
     /// The value as whatever it was written from.
     fn decode<'de, T>(&'de self) -> Option<T>
     where
-        T: Decode<'de, Text, Global>;
+        T: Decode<'de, Text, musli::alloc::Global>;
 
-    /// The value as an integer, if it can be read as one. A real truncates,
-    /// which is musli's own rule for reading a number as an integer.
+    /// The value as an integer, if it can be read as one. Unlike
+    /// [`Value::as_i64`] a real truncates, which is how decoding one as an
+    /// integer reads it, so a stored `3.0` or `2.7` still loads.
     fn to_i64(&self) -> Option<i64>;
-
-    /// The value as a real. An integer widens, since the distinction is about
-    /// how it was written rather than what it denotes.
-    fn to_f64(&self) -> Option<f64>;
-
-    /// The value as a boolean, which is how a toggle is stored. A number is
-    /// not one.
-    fn to_bool(&self) -> Option<bool>;
-
-    /// The value as text, if it is text.
-    fn as_string(&self) -> Option<String>;
 
     /// The value as the JSON one row of a `*_config` table holds.
     fn to_json(&self) -> Option<String>;
@@ -2176,7 +2159,7 @@ impl ValueExt for Value {
     #[inline]
     fn decode<'de, T>(&'de self) -> Option<T>
     where
-        T: Decode<'de, Text, Global>,
+        T: Decode<'de, Text, musli::alloc::Global>,
     {
         musli::value::decode_text::<T>(self).ok()
     }
@@ -2184,21 +2167,6 @@ impl ValueExt for Value {
     #[inline]
     fn to_i64(&self) -> Option<i64> {
         self.decode::<i64>()
-    }
-
-    #[inline]
-    fn to_f64(&self) -> Option<f64> {
-        self.decode::<f64>()
-    }
-
-    #[inline]
-    fn to_bool(&self) -> Option<bool> {
-        self.decode::<bool>()
-    }
-
-    #[inline]
-    fn as_string(&self) -> Option<String> {
-        self.decode::<String>()
     }
 
     #[inline]
@@ -2370,7 +2338,7 @@ impl AppHold {
     /// Read a stored value; anything unknown is `None`, and a missing row is
     /// [`AppHold::Suggest`].
     pub fn from_value(value: &Value) -> Option<Self> {
-        let text = value.as_string()?;
+        let text = value.as_str()?;
         Self::ALL.into_iter().find(|hold| hold.as_str() == text)
     }
 
@@ -2392,7 +2360,7 @@ pub struct KeySource {
     pub insertion: Insertion,
     pub channels: ChannelMap,
     pub plugin: PluginId,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub output: Option<u8>,
 }
 
@@ -2474,7 +2442,7 @@ pub struct PluginKey {
     pub plugin: PluginId,
     /// Which of that plugin's declared outputs, where one is named rather than
     /// what leaves the plugin.
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub output: Option<u8>,
 }
 
@@ -4387,10 +4355,7 @@ macro_rules! channels {
             where
                 E: Encoder<Mode = Text>,
             {
-                match *self {
-                    $(Self::$variant => $variant_prop.encode(encoder),)*
-                    Self::Aux(n) => encoder.collect_string(&format_args!("AUX{n}")),
-                }
+                musli::display::encode(self, encoder)
             }
 
             #[inline]
@@ -4435,26 +4400,14 @@ macro_rules! channels {
             where
                 D: Decoder<'de>,
             {
-                let cx = decoder.cx();
+                musli::display::decode(decoder)
+            }
+        }
 
-                decoder.decode_unsized(|string: &str| {
-                    if let Some(rest) = string.strip_prefix("AUX") {
-                        let Ok(value) = rest.parse::<u32>() else {
-                            return Err(cx.message(&format_args!("Expected AUX number, got {rest}")));
-                        };
-
-                        let Some(value) = <$aux_ty>::new(value) else {
-                            return Err(cx.message(&format_args!("Invalid AUX channel value {value}")));
-                        };
-
-                        return Ok(Self::$aux(value));
-                    }
-
-                    match string {
-                        $($variant_prop => Ok(Self::$variant),)*
-                        fallback => Err(cx.message(&format_args!("Unknown channel {fallback}"))),
-                    }
-                })
+        impl fmt::Display for $name {
+            #[inline]
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.as_prop_value())
             }
         }
 
@@ -5030,7 +4983,7 @@ impl Encode<Text> for Color {
     where
         E: Encoder<Mode = Text>,
     {
-        encoder.collect_string(self)
+        musli::display::encode(self, encoder)
     }
 
     #[inline]
@@ -5065,12 +5018,7 @@ where
     where
         D: Decoder<'de>,
     {
-        let cx = decoder.cx();
-
-        decoder.decode_unsized(|string: &str| {
-            let color = string.parse().map_err(|error| cx.custom(error))?;
-            Ok(color)
-        })
+        musli::display::decode(decoder)
     }
 }
 
@@ -5772,7 +5720,7 @@ mod tests {
 
         let whole = value_from_json("120").expect("a stored number");
         assert_eq!(whole.decode::<i64>(), Some(120));
-        assert_eq!(whole.to_f64(), Some(120.0));
+        assert_eq!(whole.as_f64(), Some(120.0));
 
         assert_eq!(whole.decode::<Channel>(), None);
     }

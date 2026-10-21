@@ -5,7 +5,7 @@ use core::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means the introduction is
@@ -17,7 +17,7 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     cutoff: Option<String>,
 }
 

@@ -22,7 +22,6 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
-use crate::stored::is_default;
 use crate::ui::{ContextMenu, MenuItem};
 use crate::{Global, GlobalSamples};
 
@@ -49,18 +48,14 @@ const ANALYZER_VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct StoredAnalyzer {
     version: u32,
-    #[musli(default = default_range, skip_encoding_if = is_default_range)]
+    #[musli(skip_default, default = default_range)]
     range: AnalyzerRange,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     scheme: AnalyzerScheme,
 }
 
 fn default_range() -> AnalyzerRange {
     DEFAULT_RANGE
-}
-
-fn is_default_range(range: &AnalyzerRange) -> bool {
-    *range == DEFAULT_RANGE
 }
 
 /// How every analyzer on the surface is read: how far down its plot reaches,

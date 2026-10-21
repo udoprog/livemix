@@ -15,7 +15,6 @@ use crate::components::ballistics::{
 };
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
-use crate::stored::is_default;
 use crate::ui::said;
 use crate::{GlobalSamples, gain};
 
@@ -34,15 +33,15 @@ const METERS_VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct StoredMeters {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     attack: Attack,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     release: Release,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     peak: PeakHold,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     headroom: Headroom,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     silence: Silence,
 }
 

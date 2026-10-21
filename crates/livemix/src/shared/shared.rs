@@ -2263,7 +2263,7 @@ impl AtomicChainMeters {
 }
 
 fn set_flag(current: &mut bool, value: &Value) -> bool {
-    match value.to_bool() {
+    match value.as_bool() {
         Some(flag) if flag != *current => {
             *current = flag;
             true

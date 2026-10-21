@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, LogLevel, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, LogLevel, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means "wherever the server was
@@ -19,13 +19,13 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     bind: Option<Bind>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     satellite: bool,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     level: Option<LogLevel>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     http_api: bool,
 }
 

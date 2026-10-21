@@ -2,7 +2,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, ControlAddress, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, ControlAddress, Value, ValueExt};
 
 const VERSION: u32 = 1;
 
@@ -10,7 +10,7 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pinned: Vec<String>,
 }
 

@@ -14,7 +14,6 @@ use crate::components::{Choice, Expander, Note, Select, clock, form, row_with};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
-use crate::stored::is_default;
 use crate::ui::{Help, OpenWindows, WindowKind};
 
 /// How many columns the chart draws, whatever it is looking at.
@@ -57,18 +56,14 @@ const SPANS: [(u64, &str); 5] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct View {
-    #[musli(default = default_span, skip_encoding_if = is_default_span)]
+    #[musli(skip_default, default = default_span)]
     pub(crate) span: u64,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     pub(crate) end: Option<u64>,
 }
 
 fn default_span() -> u64 {
     View::DEFAULT.span
-}
-
-fn is_default_span(span: &u64) -> bool {
-    *span == View::DEFAULT.span
 }
 
 impl Default for View {

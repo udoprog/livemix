@@ -2482,7 +2482,7 @@ fn op_name(op: &Op) -> &'static str {
 /// instead, and the setting reads back as unset rather than as something
 /// stored that could be reset.
 pub(crate) fn blank(value: &Value) -> bool {
-    value.as_string().is_some_and(|text| text.is_empty())
+    value.as_str().is_some_and(|text| text.is_empty())
 }
 
 /// A value as the JSON one row of a `*_config` table holds.
@@ -3768,7 +3768,7 @@ fn plugin_from(
         }
 
         if field == ConfigField::Enabled {
-            if let Some(enabled) = value.to_bool() {
+            if let Some(enabled) = value.as_bool() {
                 plugin.enabled = enabled;
             }
 
@@ -7922,7 +7922,7 @@ mod tests {
         assert!(!plugin.enabled);
         for key in ["highpass.enabled", "band[1].enabled"] {
             let value = &plugin.settings[&key.parse::<ConfigKey>()?];
-            assert_eq!(value.to_bool(), Some(true), "{key}");
+            assert_eq!(value.as_bool(), Some(true), "{key}");
         }
 
         drop(db);
@@ -8631,7 +8631,7 @@ mod tests {
         assert!(!port(8).auto_output_delay);
         assert_eq!(
             port_value(&port(7).to_shared(), ConfigField::AutoOutputDelay)
-                .and_then(|v| v.to_bool()),
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
         assert_eq!(port(7).report_latency, Some(false));
@@ -8639,7 +8639,7 @@ mod tests {
         assert_eq!(port(8).report_latency, None);
 
         let stored = |id| port_value(&port(id).to_shared(), ConfigField::ReportLatency);
-        assert_eq!(stored(7).and_then(|v| v.to_bool()), Some(false));
+        assert_eq!(stored(7).and_then(|v| v.as_bool()), Some(false));
         assert!(stored(8).is_none(), "following the desk wrote a row");
 
         Ok(())
@@ -8696,7 +8696,7 @@ mod tests {
         assert!(!port(7).to_shared().connected);
         assert!(port(8).connected);
         assert_eq!(
-            port_value(&port(7).to_shared(), ConfigField::Connected).and_then(|v| v.to_bool()),
+            port_value(&port(7).to_shared(), ConfigField::Connected).and_then(|v| v.as_bool()),
             Some(false)
         );
 
@@ -8809,14 +8809,14 @@ mod tests {
             port_chain[0]
                 .settings
                 .get(&highpass_freq)
-                .and_then(|v| v.to_f64()),
+                .and_then(|v| v.as_f64()),
             Some(120.0)
         );
         assert_eq!(
             port_chain[0]
                 .settings
                 .get(&highpass_enabled)
-                .and_then(|v| v.to_bool()),
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
 

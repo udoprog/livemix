@@ -4,8 +4,7 @@ use core::hash::{Hash, Hasher};
 use core::mem::MaybeUninit;
 use core::str::FromStr;
 
-use musli::mode::{Binary, Text};
-use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
+use musli::{Decode, Encode};
 
 use crate::{ConfigField, ParseRawIdError, RawId};
 
@@ -20,8 +19,10 @@ pub enum ConfigSegment {
     Id(RawId),
 }
 
-/// A canonical, navigable configuration path.
-#[derive(Clone, Copy)]
+/// A canonical, navigable configuration path, written as its [`fmt::Display`]
+/// text in every encoding.
+#[derive(Clone, Copy, Encode, Decode)]
+#[musli(display)]
 pub struct ConfigKey {
     segments: [MaybeUninit<ConfigSegment>; MAX_SEGMENTS],
     len: usize,
@@ -168,76 +169,6 @@ impl fmt::Display for ConfigKey {
         }
 
         Ok(())
-    }
-}
-
-impl Encode<Binary> for ConfigKey {
-    type Encode = Self;
-
-    const IS_BITWISE_ENCODE: bool = false;
-
-    #[inline]
-    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
-    where
-        E: Encoder<Mode = Binary>,
-    {
-        encoder.collect_string(self)
-    }
-
-    #[inline]
-    fn as_encode(&self) -> &Self::Encode {
-        self
-    }
-}
-
-impl Encode<Text> for ConfigKey {
-    type Encode = Self;
-
-    const IS_BITWISE_ENCODE: bool = false;
-
-    #[inline]
-    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
-    where
-        E: Encoder<Mode = Text>,
-    {
-        encoder.collect_string(self)
-    }
-
-    #[inline]
-    fn as_encode(&self) -> &Self::Encode {
-        self
-    }
-}
-
-impl<'de, A> Decode<'de, Binary, A> for ConfigKey
-where
-    A: Allocator,
-{
-    const IS_BITWISE_DECODE: bool = false;
-
-    #[inline]
-    fn decode<D>(decoder: D) -> Result<Self, D::Error>
-    where
-        D: Decoder<'de>,
-    {
-        let cx = decoder.cx();
-        decoder.decode_unsized(|string: &str| string.parse().map_err(|e| cx.custom(e)))
-    }
-}
-
-impl<'de, A> Decode<'de, Text, A> for ConfigKey
-where
-    A: Allocator,
-{
-    const IS_BITWISE_DECODE: bool = false;
-
-    #[inline]
-    fn decode<D>(decoder: D) -> Result<Self, D::Error>
-    where
-        D: Decoder<'de>,
-    {
-        let cx = decoder.cx();
-        decoder.decode_unsized(|string: &str| string.parse().map_err(|e| cx.custom(e)))
     }
 }
 

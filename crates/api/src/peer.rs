@@ -2,7 +2,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{Bind, ConfigField, ConfigKey, ConfigScope, PeerId, Value, ValueExt, is_default};
+use crate::{Bind, ConfigField, ConfigKey, ConfigScope, PeerId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing and the row is dropped: a peer livemix has half-understood is a
@@ -16,7 +16,7 @@ struct Stored<'de> {
     version: u32,
     address: Option<Bind>,
     key: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     name: Option<&'de str>,
 }
 

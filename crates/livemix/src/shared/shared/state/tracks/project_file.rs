@@ -24,9 +24,9 @@ pub(crate) const PROJECT_VERSION: u32 = 1;
 pub(crate) struct ProjectFile {
     pub(crate) format: String,
     pub(crate) version: u32,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) name: String,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub(crate) lanes: Vec<LaneFile>,
 }
 
@@ -42,19 +42,19 @@ struct Envelope {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct LaneFile {
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) name: String,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) color: String,
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) text_color: String,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub(crate) target: Option<api::TrackTarget>,
     pub(crate) insertion: api::Insertion,
     pub(crate) playback_insertion: api::Insertion,
     pub(crate) audio_layout: api::TrackAudioLayout,
     pub(crate) channels: api::ChannelMap,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(skip_default)]
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
     pub(crate) capture: api::TrackCapture,
@@ -63,7 +63,7 @@ pub(crate) struct LaneFile {
     pub(crate) muted: bool,
     pub(crate) soloed: bool,
     pub(crate) height: u32,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub(crate) takes: Vec<TakeFile>,
 }
 
@@ -76,9 +76,9 @@ pub(crate) struct TakeFile {
     pub(crate) order: u32,
     pub(crate) muted: bool,
     /// Its own name, or empty for the name of the recording it plays.
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) name: String,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    #[musli(skip_default)]
     pub(crate) parts: Vec<PartFile>,
 }
 
@@ -89,7 +89,7 @@ pub(crate) struct PartFile {
     pub(crate) recording: RecordingId,
     /// What the recording was called on the desk that wrote the file, so a
     /// reader can tell which recording is meant.
-    #[musli(default, skip_encoding_if = String::is_empty)]
+    #[musli(skip_default)]
     pub(crate) recording_name: String,
     pub(crate) start: u64,
     pub(crate) offset: u64,

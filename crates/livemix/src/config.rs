@@ -230,7 +230,7 @@ impl Session {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -310,7 +310,7 @@ impl Port {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -323,17 +323,17 @@ impl Port {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.to_bool() {
+                if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
                 }
             }
             ConfigField::MidiEnabled => {
-                if let Some(enabled) = value.to_bool() {
+                if let Some(enabled) = value.as_bool() {
                     self.midi_enabled = enabled;
                 }
             }
             ConfigField::ControllerManaged => {
-                self.controller_managed = value.to_bool().unwrap_or(false);
+                self.controller_managed = value.as_bool().unwrap_or(false);
             }
             ConfigField::Controller => {
                 self.controllers = value
@@ -344,7 +344,7 @@ impl Port {
                     .collect();
             }
             ConfigField::Device => {
-                if let Some(device) = value.to_bool() {
+                if let Some(device) = value.as_bool() {
                     self.device = device;
                 }
             }
@@ -354,7 +354,7 @@ impl Port {
                 }
             }
             ConfigField::Virtual => {
-                if let Some(virtual_instrument) = value.to_bool() {
+                if let Some(virtual_instrument) = value.as_bool() {
                     self.virtual_instrument = virtual_instrument;
                 }
             }
@@ -377,12 +377,12 @@ impl Port {
                 }
             }
             ConfigField::Trim => {
-                if let Some(trim) = value.to_f64() {
+                if let Some(trim) = value.as_f64() {
                     self.trim = api::clamp_trim(trim as f32);
                 }
             }
             ConfigField::OutputGain => {
-                if let Some(gain) = value.to_f64()
+                if let Some(gain) = value.as_f64()
                     && self.direction == Direction::Output
                 {
                     self.output_gain = api::clamp_output_gain(gain as f32);
@@ -397,11 +397,11 @@ impl Port {
             }
             ConfigField::AutoOutputDelay => {
                 if self.direction == Direction::Output {
-                    self.auto_output_delay = value.to_bool().unwrap_or(false);
+                    self.auto_output_delay = value.as_bool().unwrap_or(false);
                 }
             }
             ConfigField::ReportLatency => {
-                if let Some(report) = value.to_bool()
+                if let Some(report) = value.as_bool()
                     && self.direction == Direction::Output
                 {
                     self.report_latency = Some(report);
@@ -415,27 +415,27 @@ impl Port {
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.to_f64() {
+                if let Some(gain) = value.as_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.to_bool() {
+                if let Some(mute) = value.as_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.to_bool() {
+                if let Some(solo) = value.as_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.to_f64() {
+                if let Some(balance) = value.as_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.to_bool() {
+                if let Some(analyze) = value.as_bool() {
                     self.analyze = analyze;
                 }
             }
@@ -445,19 +445,19 @@ impl Port {
                 }
             }
             ConfigField::Monitor => {
-                if let Some(monitor) = value.to_bool()
+                if let Some(monitor) = value.as_bool()
                     && self.direction == Direction::Output
                 {
                     self.monitor = monitor;
                 }
             }
             ConfigField::Connected => {
-                if let Some(connected) = value.to_bool() {
+                if let Some(connected) = value.as_bool() {
                     self.connected = connected;
                 }
             }
             ConfigField::Disconnectable => {
-                if let Some(disconnectable) = value.to_bool() {
+                if let Some(disconnectable) = value.as_bool() {
                     self.disconnectable = disconnectable;
                 }
             }
@@ -532,7 +532,7 @@ impl Dca {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -540,7 +540,7 @@ impl Dca {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.to_bool() {
+                if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
                 }
             }
@@ -558,17 +558,17 @@ impl Dca {
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.to_f64() {
+                if let Some(gain) = value.as_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.to_bool() {
+                if let Some(mute) = value.as_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.to_bool() {
+                if let Some(solo) = value.as_bool() {
                     self.solo = solo;
                 }
             }
@@ -639,32 +639,32 @@ impl BusInput {
 
         match field {
             ConfigField::Enabled => {
-                if let Some(enabled) = value.to_bool() {
+                if let Some(enabled) = value.as_bool() {
                     self.enabled = enabled;
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.to_f64() {
+                if let Some(gain) = value.as_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.to_f64() {
+                if let Some(balance) = value.as_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.to_bool() {
+                if let Some(mute) = value.as_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.to_bool() {
+                if let Some(solo) = value.as_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.to_bool() {
+                if let Some(analyze) = value.as_bool() {
                     self.analyze = analyze;
                 }
             }
@@ -760,7 +760,7 @@ impl Bus {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -768,12 +768,12 @@ impl Bus {
                 self.style.set_config(field, value);
             }
             ConfigField::Desktop => {
-                if let Some(desktop) = value.to_bool() {
+                if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
                 }
             }
             ConfigField::MidiEnabled => {
-                if let Some(enabled) = value.to_bool() {
+                if let Some(enabled) = value.as_bool() {
                     self.midi_enabled = Some(enabled);
                 }
             }
@@ -796,27 +796,27 @@ impl Bus {
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.to_f64() {
+                if let Some(gain) = value.as_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(mute) = value.to_bool() {
+                if let Some(mute) = value.as_bool() {
                     self.mute = mute;
                 }
             }
             ConfigField::Solo => {
-                if let Some(solo) = value.to_bool() {
+                if let Some(solo) = value.as_bool() {
                     self.solo = solo;
                 }
             }
             ConfigField::Balance => {
-                if let Some(balance) = value.to_f64() {
+                if let Some(balance) = value.as_f64() {
                     self.balance = api::clamp_balance(balance as f32);
                 }
             }
             ConfigField::Analyze => {
-                if let Some(analyze) = value.to_bool() {
+                if let Some(analyze) = value.as_bool() {
                     self.analyze = analyze;
                 }
             }
@@ -961,7 +961,7 @@ impl Track {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -1016,22 +1016,22 @@ impl Track {
                 }
             }
             ConfigField::Armed => {
-                if let Some(armed) = value.to_bool() {
+                if let Some(armed) = value.as_bool() {
                     self.armed = armed;
                 }
             }
             ConfigField::Gain => {
-                if let Some(gain) = value.to_f64() {
+                if let Some(gain) = value.as_f64() {
                     self.gain = gain as f32;
                 }
             }
             ConfigField::Mute => {
-                if let Some(muted) = value.to_bool() {
+                if let Some(muted) = value.as_bool() {
                     self.muted = muted;
                 }
             }
             ConfigField::Solo => {
-                if let Some(soloed) = value.to_bool() {
+                if let Some(soloed) = value.as_bool() {
                     self.soloed = soloed;
                 }
             }
@@ -1104,7 +1104,7 @@ impl Project {
 
         match field {
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
@@ -1114,7 +1114,7 @@ impl Project {
                 }
             }
             ConfigField::Folder => {
-                if let Some(folder) = value.as_string() {
+                if let Some(folder) = value.as_str().map(String::from) {
                     self.folder = folder;
                 }
             }
@@ -1166,7 +1166,7 @@ impl Recording {
 
         match field {
             ConfigField::File => {
-                if let Some(file) = value.as_string() {
+                if let Some(file) = value.as_str().map(String::from) {
                     self.file = file;
                 }
             }
@@ -1201,17 +1201,17 @@ impl Recording {
                 }
             }
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }
             ConfigField::Folder => {
-                if let Some(folder) = value.as_string() {
+                if let Some(folder) = value.as_str().map(String::from) {
                     self.folder = folder;
                 }
             }
             ConfigField::Removed => {
-                if let Some(removed) = value.to_bool() {
+                if let Some(removed) = value.as_bool() {
                     self.removed = removed;
                 }
             }
@@ -1265,12 +1265,12 @@ impl Snippet {
                 }
             }
             ConfigField::Mute => {
-                if let Some(muted) = value.to_bool() {
+                if let Some(muted) = value.as_bool() {
                     self.muted = muted;
                 }
             }
             ConfigField::Name => {
-                if let Some(name) = value.as_string() {
+                if let Some(name) = value.as_str().map(String::from) {
                     self.name = name;
                 }
             }

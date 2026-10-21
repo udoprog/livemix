@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api::{MidiControl, MidiMessage, MidiSubject, PortId, ValueExt};
+use api::{MidiControl, MidiMessage, MidiSubject, PortId};
 
 use super::SharedState;
 
@@ -142,7 +142,7 @@ impl SharedState<'_> {
         self.config()
             .lock()
             .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
-            .and_then(|value| value.to_bool())
+            .and_then(|value| value.as_bool())
             .unwrap_or(true)
     }
 

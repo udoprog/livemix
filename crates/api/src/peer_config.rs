@@ -3,7 +3,7 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as the defaults, which is a machine with no key — and therefore one that
@@ -19,17 +19,17 @@ pub const KEY_BYTES: usize = 32;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored<'de> {
     version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     key: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     name: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     machine: Option<MachineId>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     datagrams: Option<u16>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     datagram_host: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
+    #[musli(skip_default)]
     jitter: u32,
 }
 
