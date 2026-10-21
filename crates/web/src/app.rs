@@ -661,6 +661,7 @@ impl Component for App {
         match msg {
             Msg::WebSocketError(error) => self.raise_error(Error::from(error)),
             Msg::ConnectionUpdate(state) => {
+                let lost = self.open && matches!(state, ws::State::Closed);
                 self.open = matches!(state, ws::State::Open);
                 self.mismatch |= state.is_incompatible();
 
@@ -679,6 +680,12 @@ impl Component for App {
                     self.channel_retry = None;
                     self.channel_attempts = 0;
                     self.global.set_channel(ws::Channel::default());
+                }
+
+                if lost {
+                    // musli-web reports a dropped connection only as a state
+                    // change, so the mark that tells the person is raised here.
+                    return self.raise_error(Error::bare(Message::WebSocketError));
                 }
 
                 true
