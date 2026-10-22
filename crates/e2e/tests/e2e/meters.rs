@@ -403,3 +403,37 @@ pub async fn a_channel_of_notes_stands_its_rows_where_its_neighbours_do(
 
     Ok(())
 }
+
+/// The Input levels window, a row in it, the meter on that row, and the mark
+/// it puts on a muted strip.
+const LEVELS_WINDOW: &str = "[data-window='levels']";
+const LEVELS_ROWS: &str = "[data-window='levels'] [data-test='levels-row']";
+const LEVELS_METERS: &str = "[data-window='levels'] [data-test='levels-row'] line-meter";
+const LEVELS_MUTED: &str = "[data-window='levels'] [data-test='levels-muted']";
+
+/// **Input levels lists every strip with a meter of what arrives at it**: the
+/// two inputs made here and the bus every desk starts with. It says which of
+/// them is muted rather than dropping it.
+#[tracing::instrument(skip_all)]
+pub async fn input_levels_lists_every_strip_and_says_which_is_muted(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_both(driver).await?;
+
+    driver.open_window("toolbar-levels").await?;
+    driver.wait_count(LEVELS_WINDOW, 1).await?;
+    driver.wait_count(LEVELS_ROWS, 3).await?;
+    driver.wait_count(LEVELS_METERS, 3).await?;
+    driver.wait_count(LEVELS_MUTED, 0).await?;
+
+    driver.press_nth(STRIP_MUTES, 0).await?;
+    driver.wait_count(LEVELS_MUTED, 1).await?;
+    driver.wait_count(LEVELS_ROWS, 3).await?;
+    driver.snapshot("input-levels").await?;
+
+    driver.press_nth(STRIP_MUTES, 0).await?;
+    driver.wait_count(LEVELS_MUTED, 0).await?;
+    Ok(())
+}

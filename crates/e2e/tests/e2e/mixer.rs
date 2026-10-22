@@ -2360,6 +2360,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
                 "Tracks",
                 "Player",
                 "Library",
+                "Input levels",
                 "Routing",
                 "Rules",
                 "All controls",

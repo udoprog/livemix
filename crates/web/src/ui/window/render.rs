@@ -5,7 +5,7 @@
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, ControlList,
     Controllers, DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector,
-    Keyboard, KeyboardEvent, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig,
+    Keyboard, KeyboardEvent, Levels, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig,
     MidiMappings, MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc,
     RelatedItem, RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig,
     SessionId, Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind,
@@ -275,6 +275,7 @@ impl WindowManager {
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx, id),
             WindowKind::Library => html! { <Library menus={self.page_menus(id)} /> },
+            WindowKind::Levels => html! { <Levels /> },
             WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
             WindowKind::MidiMapping(mapping) => html! {
                 <MidiMappingConfig id={mapping} menus={self.page_menus(id)} />

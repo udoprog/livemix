@@ -396,6 +396,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
+    let entry_levels = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Levels);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Levels);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Levels.icon(),
+                "window-levels",
+                "toolbar-levels",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
     let entry_routing = {
         let id = WindowKind::Routing(RoutingFilter::default());
 
@@ -1122,6 +1146,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         {(*entry_tracks).clone()}
                         {(*entry_player).clone()}
                         {(*entry_library).clone()}
+                        {(*entry_levels).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-routing")}</menu-label>
                     <menu-group>

@@ -130,6 +130,9 @@ pub(crate) use self::keyboard::Keyboard;
 mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 
+mod levels;
+pub(crate) use self::levels::Levels;
+
 mod library;
 pub(crate) use self::library::Library;
 

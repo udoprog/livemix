@@ -757,6 +757,7 @@ impl Component for App {
                         self.global.foreign_links().borrow_mut().clear();
                         self.global.plugins().borrow_mut().clear();
                         self.open_windows = Rc::new(BTreeSet::new());
+                        self.global.restate_arriving();
                         self.global.set_desk_stated(false);
                         self.global.set_session_stated(false);
                         redraw = true;

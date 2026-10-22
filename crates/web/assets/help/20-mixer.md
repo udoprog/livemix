@@ -62,6 +62,14 @@ This demo is separate from your running mix.
 routing
 ```
 
+## Input levels
+
+A strip's meter reads where its **Meter tap** setting says, after the fader by
+default, so a muted or faded down strip shows nothing. To check that something
+is still reaching it, open **Input levels** from the windows menu. It lists
+every input, bus and output with a meter of what arrives there, before trim,
+effects, fader and mute, and says which strips are muted.
+
 ## DCAs
 
 Assign strips to a DCA in their settings. A DCA's gain multiplies the assigned

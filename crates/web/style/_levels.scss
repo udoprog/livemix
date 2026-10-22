@@ -1,0 +1,47 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.levels {
+    gap: $padding-lg;
+}
+
+.levels-section {
+    gap: $padding-xs;
+}
+
+.levels-heading {
+    @include section-label;
+}
+
+.levels-row {
+    min-height: $menu-row-height;
+    font-size: $font-size-menu;
+}
+
+.levels-label {
+    flex: 0 0 40%;
+}
+
+.levels-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &.muted {
+        color: $hint-color;
+    }
+}
+
+.levels-muted {
+    font-size: $font-size-caption;
+    color: $hint-color;
+    white-space: nowrap;
+}
+
+.levels-meter {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: $levels-size;
+}

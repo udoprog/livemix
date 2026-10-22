@@ -20,11 +20,11 @@ use crate::components::controllers;
 use crate::components::{
     ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, BarHost, Config, ConfigTarget, Confirm,
     ControlList, Controllers, Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard,
-    Library, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
-    MixView, MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView,
-    Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceSettings, SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of,
-    menu_key, nodes, player_choices, resolved, timecode,
+    Levels, Library, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix,
+    MixSettings, MixView, MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing,
+    Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface,
+    SurfaceId, SurfaceSettings, SurfaceView, Tracks, Waveform, continuation_from, continues,
+    fraction_of, menu_key, nodes, player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -64,6 +64,7 @@ pub(crate) enum WindowKind {
     Session,
     Player,
     Library,
+    Levels,
 }
 
 mod routing;
@@ -480,6 +481,7 @@ impl WindowKind {
             WindowKind::Plugin(..) => (560.0, 608.0),
             WindowKind::Player => (480.0, 512.0),
             WindowKind::Library => (720.0, 560.0),
+            WindowKind::Levels => (360.0, 560.0),
         };
 
         WinUi {
@@ -522,6 +524,7 @@ impl WindowKind {
             WindowKind::Keyboard => AttrValue::Static("keyboard"),
             WindowKind::Player => AttrValue::Static("player"),
             WindowKind::Library => AttrValue::Static("library"),
+            WindowKind::Levels => AttrValue::Static("levels"),
             WindowKind::Midi(..) => AttrValue::Static("midi"),
             WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
             WindowKind::MidiMonitor(..) => AttrValue::Static("midi-monitor"),
@@ -616,6 +619,7 @@ impl WindowKind {
             WindowKind::Keyboard => "musical-note",
             WindowKind::Player => "play",
             WindowKind::Library => "rectangle-stack",
+            WindowKind::Levels => "signal",
             WindowKind::Midi(..) => "musical-note",
             WindowKind::MidiMapping(_) => "adjustments-horizontal",
             WindowKind::MidiMonitor(..) => "signal",
@@ -646,6 +650,7 @@ impl WindowKind {
             WindowKind::Keyboard => l10n.text("window-keyboard").into(),
             WindowKind::Player => l10n.text("tracks-take-player").into(),
             WindowKind::Library => l10n.text("window-library").into(),
+            WindowKind::Levels => l10n.text("window-levels").into(),
             WindowKind::Midi(..) => l10n.text("window-midi").into(),
             WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping").into(),
             WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor").into(),
@@ -3960,6 +3965,7 @@ mod tests {
             WindowKind::Config,
             WindowKind::Session,
             WindowKind::Dsp,
+            WindowKind::Levels,
             WindowKind::Inspector,
             WindowKind::Controls,
             WindowKind::Rules(RulesFilter::All),

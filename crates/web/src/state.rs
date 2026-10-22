@@ -1826,6 +1826,8 @@ impl GlobalTimings {
 /// Deliberately not `Debug`: it now holds the socket and the requests in flight
 /// over it, neither of which has a useful rendering or wants one.
 struct GlobalState {
+    /// How many views on this page are showing what arrives at each strip.
+    arriving_watchers: Cell<usize>,
     configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     session_configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     config_seq: RefCell<BTreeMap<(api::ConfigScope, ConfigKey), u64>>,
@@ -1999,6 +2001,7 @@ impl GlobalState {
     #[inline]
     pub(crate) fn new(errors: ErrorSink) -> Self {
         Self {
+            arriving_watchers: Cell::new(0),
             channel: RefCell::new(ws::Channel::default()),
             pending: RefCell::new(VecDeque::new()),
             ports_changed: Topic::new(),
@@ -5758,6 +5761,40 @@ impl Global {
         );
     }
 
+    /// Start showing what arrives at each strip, asking the desk for it if
+    /// nothing on this page already is.
+    pub(crate) fn watch_arriving(&self) {
+        let watchers = self.state.arriving_watchers.get();
+        self.state.arriving_watchers.set(watchers + 1);
+
+        if watchers == 0 {
+            self.send_arriving(true);
+        }
+    }
+
+    /// Stop showing what arrives at each strip, telling the desk to stop
+    /// sending it once nothing on this page shows it.
+    pub(crate) fn unwatch_arriving(&self) {
+        let watchers = self.state.arriving_watchers.get().saturating_sub(1);
+        self.state.arriving_watchers.set(watchers);
+
+        if watchers == 0 {
+            self.send_arriving(false);
+        }
+    }
+
+    /// Ask again for what arrives at each strip, after a new connection that
+    /// knows nothing of the last one's asking.
+    pub(crate) fn restate_arriving(&self) {
+        if self.state.arriving_watchers.get() != 0 {
+            self.send_arriving(true);
+        }
+    }
+
+    fn send_arriving(&self, watch: bool) {
+        self.send(Message::UpdatingConfig, api::WatchArrivingRequest { watch });
+    }
+
     /// Say that a rendered analyzer has gone.
     #[inline]
     pub(crate) fn remove_analyzer_view(&self, view_id: u32) {
@@ -8443,6 +8480,30 @@ mod tests {
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    /// **The desk is asked for what arrives at each strip once, however many
+    /// views show it**, and told to stop only when the last of them goes.
+    #[test]
+    fn arriving_levels_are_asked_for_by_the_first_view_and_dropped_by_the_last() {
+        let global = global();
+        let asked = || global.state.pending.borrow().len();
+
+        global.watch_arriving();
+        assert_eq!(asked(), 1, "the first view asks");
+
+        global.watch_arriving();
+        global.unwatch_arriving();
+        assert_eq!(asked(), 1, "a second view coming and going says nothing");
+
+        global.restate_arriving();
+        assert_eq!(asked(), 2, "a new connection is asked again");
+
+        global.unwatch_arriving();
+        assert_eq!(asked(), 3, "the last view going tells the desk to stop");
+
+        global.restate_arriving();
+        assert_eq!(asked(), 3, "nothing is asked again with no view open");
     }
 
     /// **A link keeps the place it was first heard of in, whatever its id.**
