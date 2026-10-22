@@ -279,6 +279,12 @@ impl BusData {
                 .is_some_and(|player| player.player.insertion() == at)
         };
 
+        for channel in 0..scratch.len {
+            if let Some(block) = scratch.get(channel) {
+                analysis.feed_arriving(channel, block);
+            }
+        }
+
         tap(analysis, scratch, Insertion::PreFader);
         cue(solo, scratch, Insertion::PreFader);
         captures.capture_scratch(track, scratch, duration, Insertion::PreFader);

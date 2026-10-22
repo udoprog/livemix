@@ -86,6 +86,12 @@ impl GainSampler {
             for p in ports.values() {
                 self.samples
                     .push((SampleTarget::Port { id: p.id }, p.meter.load()));
+                self.samples.push((
+                    SampleTarget::Arriving {
+                        host: ChainHost::Port { id: p.id },
+                    },
+                    p.arriving.load(),
+                ));
 
                 Self::chain_ends(
                     &mut self.samples,
@@ -102,6 +108,12 @@ impl GainSampler {
             for b in buses.values() {
                 self.samples
                     .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
+                self.samples.push((
+                    SampleTarget::Arriving {
+                        host: ChainHost::Bus { id: b.id },
+                    },
+                    b.arriving.load(),
+                ));
 
                 Self::chain_ends(
                     &mut self.samples,

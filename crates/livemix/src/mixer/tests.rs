@@ -762,6 +762,56 @@ fn the_meter_attacks_and_then_releases() {
     );
 }
 
+/// What arrives at an input is read before its trim, fader and mute, so a
+/// muted input whose meter has fallen silent still shows its source.
+#[test]
+fn a_muted_input_still_shows_what_arrives() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    rig.set_trim(Target::Input(0), 0.25);
+    rig.set_mute(Target::Input(0), 1.0, true);
+    rig.feed(0, &[0.5; 64]);
+
+    for _ in 0..RELEASE {
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.meter(Target::Input(0)).left, 0.0);
+    assert_eq!(rig.arriving(Target::Input(0)).left, 0.5);
+}
+
+/// A bus and an output read what is summed into them before their own fader
+/// and mute.
+#[test]
+fn a_muted_bus_and_output_still_show_the_mix_arriving() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .direct(0, 0)
+        .build();
+
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.set_mute(Target::Output(0), 1.0, true);
+    rig.feed(0, &[0.5; 64]);
+
+    for _ in 0..RELEASE {
+        rig.cycle().expect("cycle");
+    }
+
+    for target in [Target::Bus(0), Target::Output(0)] {
+        assert_eq!(rig.meter(target).left, 0.0, "{target:?}");
+        assert_eq!(rig.arriving(target).left, 0.5, "{target:?}");
+    }
+}
+
 /// One bus, two destinations: both are handed the same finished mix.
 #[test]
 fn a_bus_delivers_the_same_mix_to_every_destination() {

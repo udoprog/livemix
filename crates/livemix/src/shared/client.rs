@@ -161,6 +161,8 @@ pub enum ClientEvent {
 #[derive(Default)]
 pub(crate) struct ClientSampling {
     samples: Vec<(SampleTarget, MeterLevels)>,
+    /// Whether this client asked for what arrives at every strip.
+    arriving: bool,
 }
 
 pub(super) struct Inner {
@@ -228,12 +230,16 @@ impl Inner {
         samples: impl IntoIterator<Item = (&'s SampleTarget, MeterLevels)>,
     ) {
         let mut sampling = self.sampling.lock();
+        let arriving = sampling.arriving;
 
         sampling.samples.clear();
 
-        sampling
-            .samples
-            .extend(samples.into_iter().map(|(id, sample)| (*id, sample)));
+        sampling.samples.extend(
+            samples
+                .into_iter()
+                .filter(|(id, _)| arriving || !matches!(id, SampleTarget::Arriving { .. }))
+                .map(|(id, sample)| (*id, sample)),
+        );
 
         self.samples_notify.notify_one();
     }
@@ -515,6 +521,11 @@ impl SharedClient {
     /// Keep server state alive without retaining this connection's presence or keys.
     pub(crate) fn server(&self) -> super::Shared {
         super::Shared::from_inner(self.inner.shared.clone())
+    }
+
+    /// Start or stop sending this client what arrives at every strip.
+    pub(crate) fn watch_arriving(&self, watch: bool) {
+        self.inner.sampling.lock().arriving = watch;
     }
 
     /// Get the index of the client.
@@ -835,5 +846,40 @@ mod tests {
                     && value.to_i64() == Some(96)
             )
         }));
+    }
+
+    /// What arrives at each strip goes only to a client that asked for it,
+    /// and stops when it says so.
+    #[test]
+    fn arriving_samples_reach_only_a_client_watching_them() {
+        let shared =
+            Shared::from_config(&Config::new(), Arc::new(crate::storage::Memory::new())).unwrap();
+        let client = shared.notify_client();
+
+        let port = SampleTarget::Port { id: PortId::new(1) };
+        let arriving = SampleTarget::Arriving {
+            host: ChainHost::Port { id: PortId::new(1) },
+        };
+
+        let sampled = |client: &super::SharedClient| {
+            client.inner.update_samples([
+                (&port, api::MeterLevels::default()),
+                (&arriving, api::MeterLevels::default()),
+            ]);
+
+            let mut out = Vec::new();
+            client.take_samples(&mut out);
+            out.into_iter()
+                .map(|(target, _)| target)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(sampled(&client), [port]);
+
+        client.watch_arriving(true);
+        assert_eq!(sampled(&client), [port, arriving]);
+
+        client.watch_arriving(false);
+        assert_eq!(sampled(&client), [port]);
     }
 }

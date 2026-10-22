@@ -443,6 +443,7 @@ struct Controls {
     polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
+    arriving: Arc<AtomicMeter>,
     chain_meters: Arc<AtomicChainMeters>,
     spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
@@ -1498,6 +1499,11 @@ impl Rig {
         self.controls(target).meter.load()
     }
 
+    /// What last arrived at a target, before anything it does to it.
+    pub fn arriving(&self, target: Target) -> MeterLevels {
+        self.controls(target).arriving.load()
+    }
+
     /// What one end of a target's chain last published, which is what the
     /// routing matrix draws on the `In chain` line of that strip.
     pub fn chain_meter(&self, target: Target, side: api::Direction) -> MeterLevels {
@@ -2382,6 +2388,8 @@ fn attach_input(
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+    let arriving = AtomicMeter::shared(MeterLevels::default());
+    d.analysis.attach_arriving(&arriving);
     d.dry.reserve_limit();
     d.post.reserve_limit();
 
@@ -2396,6 +2404,7 @@ fn attach_input(
         polarity,
         balance,
         meter,
+        arriving,
         chain_meters,
         spectra,
     }
@@ -2428,6 +2437,8 @@ fn attach_output(
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+    let arriving = AtomicMeter::shared(MeterLevels::default());
+    d.analysis.attach_arriving(&arriving);
 
     let chain_meters = AtomicChainMeters::shared();
     d.inserts.attach_meters(&chain_meters);
@@ -2440,6 +2451,7 @@ fn attach_output(
         polarity,
         balance,
         meter,
+        arriving,
         chain_meters,
         spectra,
     }
@@ -2485,6 +2497,8 @@ fn attach_bus(
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+    let arriving = AtomicMeter::shared(MeterLevels::default());
+    bus.analysis.attach_arriving(&arriving);
 
     let chain_meters = AtomicChainMeters::shared();
     bus.inserts.attach_meters(&chain_meters);
@@ -2497,6 +2511,7 @@ fn attach_bus(
         polarity,
         balance,
         meter,
+        arriving,
         chain_meters,
         spectra,
     }

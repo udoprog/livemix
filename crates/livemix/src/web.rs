@@ -3066,6 +3066,14 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::WatchArriving => {
+                let Some(request) = incoming.read::<api::WatchArrivingRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.watch_arriving(request.watch);
+                outgoing.write(api::Empty);
+            }
             api::Request::RemoveAnalyzerView => {
                 let Some(request) = incoming.read::<api::RemoveAnalyzerViewRequest>() else {
                     return Ok(());

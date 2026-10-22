@@ -499,6 +499,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type WatchArriving;
+    impl Endpoint for WatchArriving {
+        impl Request for WatchArrivingRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type RemoveAnalyzerView;
     impl Endpoint for RemoveAnalyzerView {
         impl Request for RemoveAnalyzerViewRequest;
@@ -1894,6 +1900,11 @@ pub enum SampleTarget {
     ChainIn { host: ChainHost },
     #[musli(Text, name = "chain-out")]
     ChainOut { host: ChainHost },
+    /// What arrives at a strip, before anything the strip does to it: trim,
+    /// effects, fader or mute. Sent only to a client that asks with
+    /// [`WatchArriving`].
+    #[musli(Text, name = "arriving")]
+    Arriving { host: ChainHost },
 }
 
 impl SampleTarget {
@@ -1905,7 +1916,8 @@ impl SampleTarget {
             | SampleTarget::PluginOut { .. }
             | SampleTarget::PluginIn { .. }
             | SampleTarget::ChainIn { .. }
-            | SampleTarget::ChainOut { .. } => Insertion::Unknown,
+            | SampleTarget::ChainOut { .. }
+            | SampleTarget::Arriving { .. } => Insertion::Unknown,
             _ => insertion,
         }
     }

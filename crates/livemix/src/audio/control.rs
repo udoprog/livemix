@@ -320,6 +320,7 @@ pub(crate) fn attach_port(
     dynamics.set_dcas(dcas);
     dynamics.attach(&p.control, p.state, is_new);
     analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
+    analysis.attach_arriving(&p.arriving);
     inserts.attach_meters(&p.chain_meters);
     balance.attach(&p.balance_control, p.balance, is_new);
 
@@ -411,6 +412,7 @@ pub(crate) fn attach_bus(
 
     d.analysis
         .attach(&bus.meter, &bus.spectra, bus.meter_insertion, bus.analyze);
+    d.analysis.attach_arriving(&bus.arriving);
 
     d.inserts.attach_meters(&bus.chain_meters);
 

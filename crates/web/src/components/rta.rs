@@ -851,7 +851,8 @@ impl Component for Rta {
                     | SampleTarget::PluginOut { .. }
                     | SampleTarget::PluginIn { .. }
                     | SampleTarget::ChainIn { .. }
-                    | SampleTarget::ChainOut { .. } => {}
+                    | SampleTarget::ChainOut { .. }
+                    | SampleTarget::Arriving { .. } => {}
                 }
 
                 return false;
@@ -1741,7 +1742,9 @@ impl Rta {
 /// it, the way its line on the routing matrix does.
 fn target_name(global: &Global, l10n: &Phrases, target: SampleTarget) -> AttrValue {
     let target = match target {
-        SampleTarget::ChainIn { host } | SampleTarget::ChainOut { host } => match host {
+        SampleTarget::ChainIn { host }
+        | SampleTarget::ChainOut { host }
+        | SampleTarget::Arriving { host } => match host {
             ChainHost::Port { id } => SampleTarget::Port { id },
             ChainHost::Bus { id } => SampleTarget::Bus { id },
         },
@@ -1787,9 +1790,9 @@ fn target_name(global: &Global, l10n: &Phrases, target: SampleTarget) -> AttrVal
             .find(|p| p.id == id)
             .map(|p| p.title(l10n))
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin").into()),
-        SampleTarget::ChainIn { .. } | SampleTarget::ChainOut { .. } => {
-            l10n.text("rta-unnamed-port").into()
-        }
+        SampleTarget::ChainIn { .. }
+        | SampleTarget::ChainOut { .. }
+        | SampleTarget::Arriving { .. } => l10n.text("rta-unnamed-port").into(),
     }
 }
 

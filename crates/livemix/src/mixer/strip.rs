@@ -354,6 +354,9 @@ pub(crate) struct Analysis {
     pub(crate) midi: PeakMeter,
     pub(crate) midi_message: api::MeterMessage,
     pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
+    /// What arrives at the strip, before trim, effects, fader or mute.
+    pub(crate) arriving: [PeakMeter; MAX_CHANNELS],
+    pub(crate) arriving_cell: Option<Arc<AtomicMeter>>,
     pub(crate) insertion: Insertion,
     pub(crate) configured: bool,
     pub(crate) channels: usize,
@@ -507,13 +510,13 @@ impl Analysis {
     pub(crate) fn decay(&mut self, multiplier: f32) {
         let idle = self.taps.iter().flatten().any(|tap| tap.idle_channels != 0);
 
-        if self.meter_cell.is_none() && !idle {
+        if self.meter_cell.is_none() && self.arriving_cell.is_none() && !idle {
             self.channels = 0;
             self.reset_cycle();
             return;
         }
 
-        for meter in &mut self.meters {
+        for meter in self.meters.iter_mut().chain(&mut self.arriving) {
             meter.decay_by(multiplier);
         }
 
@@ -592,13 +595,35 @@ impl Analysis {
         self.channels = self.channels.max(channel + 1);
     }
 
-    /// Publish the current meter levels to their shared cell for the UI.
+    /// Fold `block` into what channel `channel` reads as arriving. Nothing the
+    /// strip does reaches this reading, so a caller feeds it the signal as it
+    /// came in.
+    pub(crate) fn feed_arriving(&mut self, channel: usize, block: &[f32]) {
+        if self.arriving_cell.is_none() {
+            return;
+        }
+
+        if let Some(meter) = self.arriving.get_mut(channel) {
+            meter.attack(math::peak_abs(block));
+        }
+    }
+
+    /// Publish the current meter levels to their shared cells for the UI.
     #[inline]
     pub(crate) fn publish(&self) {
         if let Some(cell) = &self.meter_cell {
             cell.store(MeterLevels {
                 left: self.meters[0].level(),
                 right: self.meters[1].level(),
+                midi: self.midi.level(),
+                message: self.midi_message,
+            });
+        }
+
+        if let Some(cell) = &self.arriving_cell {
+            cell.store(MeterLevels {
+                left: self.arriving[0].level(),
+                right: self.arriving[1].level(),
                 midi: self.midi.level(),
                 message: self.midi_message,
             });
@@ -637,10 +662,17 @@ impl Analysis {
         self.set_taps(existing);
     }
 
+    /// Adopt the shared cell what arrives at this strip is published to.
+    pub(crate) fn attach_arriving(&mut self, cell: &Arc<AtomicMeter>) {
+        self.arriving_cell = Some(cell.clone());
+    }
+
     pub(crate) fn clear(&mut self) {
         self.meters = [PeakMeter::default(); MAX_CHANNELS];
         self.midi = PeakMeter::default();
         self.meter_cell = None;
+        self.arriving = [PeakMeter::default(); MAX_CHANNELS];
+        self.arriving_cell = None;
         self.insertion = Insertion::PostFaderEffects;
         self.configured = false;
         self.channels = 0;

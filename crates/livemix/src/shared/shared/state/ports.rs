@@ -116,6 +116,7 @@ pub struct Port {
     pub(crate) polarity_control: Arc<AtomicPolarity>,
     pub(crate) balance_control: Arc<AtomicValue>,
     pub(crate) meter: Arc<AtomicMeter>,
+    pub(crate) arriving: Arc<AtomicMeter>,
     pub(crate) chain_meters: Arc<AtomicChainMeters>,
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
@@ -207,6 +208,7 @@ impl Port {
             polarity_control: AtomicPolarity::shared(polarity),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
+            arriving: AtomicMeter::shared(MeterLevels::default()),
             chain_meters: AtomicChainMeters::shared(),
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
             state,

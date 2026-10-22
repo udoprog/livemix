@@ -220,6 +220,10 @@ fn finish_output(
             .is_some_and(|player| player.player.insertion() == at)
     };
 
+    for (channel, c) in channels.iter().enumerate() {
+        analysis.feed_arriving(channel, &c.buffer);
+    }
+
     tap(analysis, channels, Insertion::PreFader);
     cue(solo, channels, Insertion::PreFader);
     captures.capture_channels(track, channels, duration, Insertion::PreFader);
@@ -768,6 +772,10 @@ impl Processor {
 
             let (trim_start, trim_end) = trim.ramp();
             let count = super::audio_channels(channels);
+
+            for (channel, c) in channels.iter().take(count).enumerate() {
+                analysis.feed_arriving(channel, &c.buffer);
+            }
 
             for (channel, c) in channels.iter_mut().take(count).enumerate() {
                 let (balance_start, balance_end) = balance.ramp(channel, count);

@@ -1642,6 +1642,13 @@ pub struct SetAnalyzerSettingRequest<'de> {
     pub value: Value,
 }
 
+/// Start or stop receiving what arrives at every strip, as
+/// [`SampleTarget::Arriving`] samples.
+#[derive(Debug, Encode, Decode)]
+pub struct WatchArrivingRequest {
+    pub watch: bool,
+}
+
 /// Stop considering a rendered analyzer view's requirements.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveAnalyzerViewRequest {
