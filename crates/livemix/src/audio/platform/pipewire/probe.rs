@@ -259,8 +259,10 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
                 "node.name = \"Midi-Bridge\" and port.alias = \"Midi Through:Midi Through Port-0\"",
             )?,
             enabled: true,
+            exclusive: false,
             failed: false,
             links_itself: false,
+            also_linked: Vec::new(),
         },
     );
 
@@ -1413,6 +1415,223 @@ fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
             target().is_none(),
             "the app's target was left: {:?}",
             target()
+        );
+
+        Ok(())
+    })();
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+    result
+}
+
+/// The sink that appears mid-probe so WirePlumber rescans its links.
+const APP_RESCAN: &str = "livemix-app-probe-rescan";
+
+/// **An exclusive rule keeps an app it cannot move to itself alone.** A strip
+/// that is not a virtual device cannot take an app, so livemix links the app
+/// directly and the session manager keeps it on the default device too: the
+/// rule reports the second place and why. Made exclusive, the rule takes the
+/// session manager's link down, and takes it down again after a rescan
+/// links it back. Once the strip is a device the app is moved there instead,
+/// and the session manager's link into the strip is left standing.
+///
+/// Runs on a [`Testbed`] with WirePlumber, never the desktop's daemon.
+#[test]
+#[ignore = "starts a private PipeWire with WirePlumber; see the testbed module"]
+fn an_exclusive_rule_takes_down_the_session_managers_links() -> Result<()> {
+    let _bed = Testbed::start(Options {
+        session_manager: true,
+        ..Options::default()
+    })?;
+    let _speakers = ProbeNode::null_sink(APP_SPEAKERS)?;
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let strip = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+    state.set_port_config(
+        strip,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("probe exclusive")),
+    );
+    state.set_port_config(
+        strip,
+        api::ConfigField::Device.key(),
+        api::Value::from(false),
+    );
+    let rule = state
+        .add_graph_link_target(
+            strip,
+            api::LinkTarget::Node {
+                layout: api::Layout::Auto,
+            },
+            api::Rule::parse(&format!("node.name = \"{APP_PLAYER}\""))?,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no rule"))?;
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-exclusive-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    crate::audio::Identity::default(),
+                    false,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    let result = (|| -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tone = dir.path().join("tone.raw");
+        std::fs::write(&tone, vec![0u8; 48000 * 4 * 60])?;
+
+        let _player = ProbeChild(
+            Command::new("pw-cat")
+                .args([
+                    "--playback",
+                    "--raw",
+                    "--format",
+                    "f32",
+                    "--rate",
+                    "48000",
+                    "--channels",
+                    "1",
+                ])
+                .arg("--properties")
+                .arg(format!("node.name={APP_PLAYER}"))
+                .arg(&tone)
+                .spawn()?,
+        );
+
+        let elsewhere = |dump: &Dump| {
+            let Some(app) = dump.node(APP_PLAYER) else {
+                return (false, false);
+            };
+
+            let speakers = dump.node(APP_SPEAKERS).map(|node| node.id);
+            let out = dump
+                .links()
+                .into_iter()
+                .filter(|link| link.output_node == app.id)
+                .collect::<Vec<_>>();
+
+            let to_speakers = out.iter().any(|link| Some(link.input_node) == speakers);
+            let to_strip = out.iter().any(|link| Some(link.input_node) != speakers);
+            (to_strip, to_speakers)
+        };
+
+        let also = || {
+            state
+                .graph_links()
+                .lock()
+                .get(&rule)
+                .map(|gl| gl.also_linked.clone())
+                .unwrap_or_default()
+        };
+
+        let mut dump = Dump::default();
+        anyhow::ensure!(
+            wait_until_long(|| {
+                dump = Dump::read();
+                elsewhere(&dump) == (true, true)
+            }),
+            "the app was not linked to both the strip and the speakers: {:#?}",
+            dump.links()
+        );
+
+        let speakers = dump
+            .node(APP_SPEAKERS)
+            .map(|node| api::GlobalId::new(node.id))
+            .ok_or_else(|| anyhow::anyhow!("no speakers"))?;
+
+        anyhow::ensure!(
+            wait_until_long(|| {
+                also().iter().any(|a| {
+                    a.elsewhere == [api::Elsewhere::Node { node: speakers }]
+                        && a.unmoved == Some(api::Unmoved::NotDevice)
+                })
+            }),
+            "the rule did not report the speakers: {:?}",
+            also()
+        );
+
+        state.set_graph_link_exclusive(rule, true);
+
+        anyhow::ensure!(
+            wait_until_long(|| {
+                dump = Dump::read();
+                elsewhere(&dump) == (true, false)
+            }),
+            "the exclusive rule left the speakers linked: {:#?}",
+            dump.links()
+        );
+        anyhow::ensure!(
+            wait_until_long(|| also().is_empty()),
+            "the rule still reports: {:?}",
+            also()
+        );
+
+        let _rescan = ProbeNode::null_sink(APP_RESCAN)?;
+        thread::sleep(Duration::from_secs(1));
+
+        anyhow::ensure!(
+            wait_until_long(|| {
+                dump = Dump::read();
+                elsewhere(&dump) == (true, false)
+            }),
+            "after a rescan the speakers stayed linked: {:#?}",
+            dump.links()
+        );
+
+        state.set_port_config(
+            strip,
+            api::ConfigField::Device.key(),
+            api::Value::from(true),
+        );
+
+        let capture = super::device::device_node_name(strip, "probe exclusive");
+        let only_to_strip = |dump: &Dump| {
+            let (Some(app), Some(to)) = (dump.node(APP_PLAYER), dump.node(&capture)) else {
+                return false;
+            };
+
+            let out = dump
+                .links()
+                .into_iter()
+                .filter(|link| link.output_node == app.id)
+                .collect::<Vec<_>>();
+
+            !out.is_empty() && out.iter().all(|link| link.input_node == to.id)
+        };
+
+        anyhow::ensure!(
+            wait_until_long(|| {
+                dump = Dump::read();
+                only_to_strip(&dump)
+            }),
+            "the app was not moved to the strip's device: {:#?}",
+            dump.links()
+        );
+
+        thread::sleep(super::targets::TARGET_GRACE * 2);
+        dump = Dump::read();
+        anyhow::ensure!(
+            only_to_strip(&dump),
+            "the app's link into its own strip did not stand: {:#?}",
+            dump.links()
         );
 
         Ok(())

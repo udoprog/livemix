@@ -1699,8 +1699,10 @@ async fn handler(
                             direction: gl.direction,
                             rule: gl.rule.clone(),
                             enabled: gl.enabled,
+                            exclusive: gl.exclusive,
                             failed: gl.failed,
                             links_itself: gl.links_itself,
+                            also_linked: gl.also_linked.clone(),
                         },
                     ))?;
                 }
@@ -4160,6 +4162,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_graph_link_enabled(request.id, request.enabled);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetGraphLinkExclusive => {
+                let Some(request) = incoming.read::<api::SetGraphLinkExclusiveRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_graph_link_exclusive(request.id, request.exclusive);
                 outgoing.write(api::Empty);
             }
             api::Request::SetStripRecord => {

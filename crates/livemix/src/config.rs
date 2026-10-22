@@ -1300,6 +1300,7 @@ pub(crate) struct GraphLink {
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
+    pub(crate) exclusive: bool,
 }
 
 impl GraphLink {
@@ -1311,8 +1312,10 @@ impl GraphLink {
             direction: self.direction,
             rule: self.rule.clone(),
             enabled: self.enabled,
+            exclusive: self.exclusive,
             failed: false,
             links_itself: false,
+            also_linked: Vec::new(),
         }
     }
 }

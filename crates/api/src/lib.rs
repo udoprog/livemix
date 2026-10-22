@@ -409,6 +409,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetGraphLinkExclusive;
+    impl Endpoint for SetGraphLinkExclusive {
+        impl Request for SetGraphLinkExclusiveRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetGraphLinkLayout;
     impl Endpoint for SetGraphLinkLayout {
         impl Request for SetGraphLinkLayoutRequest;
@@ -5639,8 +5645,10 @@ mod tests {
                 direction: Direction::Input,
                 rule: rule.clone(),
                 enabled: true,
+                exclusive: false,
                 failed: false,
                 links_itself: false,
+                also_linked: Vec::new(),
             });
 
             let bytes = musli::descriptive::to_vec(&event).expect("an event encodes");

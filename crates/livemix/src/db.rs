@@ -1695,6 +1695,7 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                     direction: gl.direction,
                     rule: gl.rule.clone(),
                     enabled: gl.enabled,
+                    exclusive: gl.exclusive,
                 }
                 .encode()
             }) {
@@ -3047,6 +3048,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 direction: config.direction,
                 rule: config.rule,
                 enabled: config.enabled,
+                exclusive: config.exclusive,
             });
 
             continue;
@@ -8139,6 +8141,39 @@ mod tests {
         Ok(())
     }
 
+    /// **A first-version graph link loads after the upgrade as one that is
+    /// not exclusive**, rather than being refused with the old version.
+    #[tokio::test]
+    async fn first_version_graph_links_are_carried_forward() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-10-22-01-graph-link-exclusive.sql';
+                INSERT INTO ports (id, direction) VALUES (1, 0);
+                INSERT INTO port_config (port_id, key, value) VALUES
+                    (1, 'graph-link[0x1f]', '{"version":1,"direction":"in","enabled":true,"rule":{"type":"eq","property":"node.name","value":"spotify"},"target":{"type":"node","layout":{"type":"auto"}}}');
+            "#,
+            )?;
+        }
+
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+
+        let [link] = &config.graph_links[..] else {
+            panic!("one graph link, got {:?}", config.graph_links);
+        };
+
+        assert!(link.enabled);
+        assert!(!link.exclusive);
+        assert_eq!(link.rule, Rule::equals("node.name", "spotify"));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn removing_solo_safe_drops_obsolete_settings_and_control_setups() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -9295,6 +9330,7 @@ mod tests {
             direction: Direction::Input,
             rule: Rule::equals("node.name", "interface"),
             enabled: false,
+            exclusive: true,
         };
 
         {
@@ -9319,6 +9355,7 @@ mod tests {
         assert_eq!(link.target, config.target);
         assert_eq!(link.rule, config.rule);
         assert!(!link.enabled);
+        assert!(link.exclusive);
         Ok(())
     }
 
@@ -9358,6 +9395,7 @@ mod tests {
                             direction: Direction::Input,
                             rule: Rule::equals("node.name", "node"),
                             enabled: true,
+                            exclusive: false,
                         }
                         .encode()
                         .expect("a link encodes"),

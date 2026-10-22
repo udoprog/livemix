@@ -749,6 +749,7 @@ impl SharedState<'_> {
                 target: link.target,
                 rule: link.rule.clone(),
                 enabled: link.enabled,
+                exclusive: link.exclusive,
             });
         }
 
@@ -1612,8 +1613,10 @@ impl SharedState<'_> {
                         direction: port.direction,
                         rule: link.rule.clone(),
                         enabled: link.enabled,
+                        exclusive: link.exclusive,
                         failed: false,
                         links_itself: false,
+                        also_linked: Vec::new(),
                     },
                 );
 

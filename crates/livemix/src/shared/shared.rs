@@ -1369,8 +1369,10 @@ impl<'a> SharedState<'a> {
                     direction: p.direction,
                     rule,
                     enabled: true,
+                    exclusive: false,
                     failed: false,
                     links_itself: false,
+                    also_linked: Vec::new(),
                 },
             );
         }
@@ -1523,8 +1525,10 @@ impl<'a> SharedState<'a> {
                             Rule::equals("port.name", name),
                         ]),
                         enabled: true,
+                        exclusive: false,
                         failed: false,
                         links_itself: false,
+                        also_linked: Vec::new(),
                     },
                 );
                 written.push(new);
@@ -1626,6 +1630,26 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// Make a persistent graph link exclusive, or not.
+    pub(crate) fn set_graph_link_exclusive(&self, id: GraphLinkId, exclusive: bool) {
+        let port = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get_mut(&id) else {
+                return;
+            };
+
+            if gl.exclusive == exclusive {
+                return;
+            }
+
+            gl.exclusive = exclusive;
+            gl.port
+        };
+
+        self.notify(ClientEvent::GraphLinkUpdated(port, id));
+    }
+
     /// Record whether the daemon is currently refusing a persistent link, so
     /// the UI can show it rather than only a log line. Returns whether this
     /// is a change from what was last recorded, so a caller can warn once per
@@ -1665,6 +1689,27 @@ impl<'a> SharedState<'a> {
             }
 
             gl.links_itself = links_itself;
+            gl.port
+        };
+
+        self.notify(ClientEvent::GraphLinkUpdated(port, id));
+    }
+
+    /// Record which nodes a persistent link matches that are linked
+    /// somewhere besides its strip, so the UI can say where.
+    pub(crate) fn set_graph_link_also_linked(&self, id: GraphLinkId, also: Vec<api::AlsoLinked>) {
+        let port = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get_mut(&id) else {
+                return;
+            };
+
+            if gl.also_linked == also {
+                return;
+            }
+
+            gl.also_linked = also;
             gl.port
         };
 
@@ -2329,6 +2374,7 @@ pub(crate) struct GraphLink {
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
+    pub(crate) exclusive: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     /// Cleared once the link binds; retried automatically whenever the graph
     /// moves.
@@ -2336,6 +2382,9 @@ pub(crate) struct GraphLink {
     /// Whether the app at the other end links there on its own, so the rule
     /// is not needed.
     pub(crate) links_itself: bool,
+    /// The nodes the rule matches that are linked somewhere besides its
+    /// strip.
+    pub(crate) also_linked: Vec<api::AlsoLinked>,
 }
 
 impl GraphLink {

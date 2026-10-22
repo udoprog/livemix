@@ -367,6 +367,8 @@ pub struct DeskLink {
     #[musli(Text, with = export_rule)]
     pub rule: Rule,
     pub enabled: bool,
+    #[musli(skip_default)]
+    pub exclusive: bool,
 }
 
 /// Buses and DCAs.
@@ -632,9 +634,11 @@ mod tests {
                 target: LinkTarget::Port { channel: 0 },
                 rule,
                 enabled: false,
+                exclusive: false,
             };
             let json = musli::json::to_string(&link).unwrap();
             assert!(!json.contains(":[]"), "{json}");
+            assert!(!json.contains("exclusive"), "{json}");
             assert!(!json.contains(":\"\""), "{json}");
             assert!(json.contains("\"enabled\":false"), "{json}");
             assert_eq!(musli::json::from_str::<DeskLink>(&json).unwrap(), link);
@@ -650,8 +654,10 @@ mod tests {
             },
             rule: Rule::equals("node.name", "mic"),
             enabled: true,
+            exclusive: true,
         };
         let json = musli::json::to_string(&device).unwrap();
+        assert!(json.contains(r#""exclusive":true"#), "{json}");
         assert!(
             json.contains(r#""target":{"type":"node","layout":{"type":"from","channel":2}}"#),
             "{json}"

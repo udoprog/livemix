@@ -375,6 +375,7 @@ mod tests {
                 direction: api::Direction::Output,
                 rule: api::Rule::always(),
                 enabled: true,
+                exclusive: false,
             },
         );
         bridge.graph.created.insert(

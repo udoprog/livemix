@@ -132,7 +132,7 @@ pub struct GraphConnection {
 impl GraphConnection {
     /// Read one out of the properties a link global was announced with, or
     /// `None` for one that did not name both of its ends.
-    pub(crate) fn from_props(id: GlobalId, props: &Properties) -> Option<Self> {
+    pub fn from_props(id: GlobalId, props: &Properties) -> Option<Self> {
         let get = |key| props.get(key).and_then(|v| str::parse::<GlobalId>(v).ok());
 
         Some(Self {

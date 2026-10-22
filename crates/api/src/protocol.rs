@@ -2567,6 +2567,13 @@ pub struct SetGraphLinkEnabledRequest {
     pub enabled: bool,
 }
 
+/// Make a persistent graph link exclusive, or not.
+#[derive(Debug, Encode, Decode)]
+pub struct SetGraphLinkExclusiveRequest {
+    pub id: GraphLinkId,
+    pub exclusive: bool,
+}
+
 /// A graph link has been added or updated.
 #[derive(Debug, Encode, Decode)]
 pub struct GraphLinkUpdatedEvent {
@@ -2576,11 +2583,51 @@ pub struct GraphLinkUpdatedEvent {
     pub direction: Direction,
     pub rule: Rule,
     pub enabled: bool,
+    pub exclusive: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     pub failed: bool,
     /// Whether the app at the other end links there on its own, so the rule
     /// is not needed.
     pub links_itself: bool,
+    /// The nodes the rule matches that are linked somewhere besides its
+    /// strip.
+    pub also_linked: Vec<AlsoLinked>,
+}
+
+/// A node a rule matches that is linked somewhere besides the rule's strip.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct AlsoLinked {
+    pub node: GlobalId,
+    pub elsewhere: Vec<Elsewhere>,
+    /// Why livemix linked an app itself rather than moving it to the strip,
+    /// which would have taken it off wherever else it plays. `None` for an app
+    /// livemix moved and for anything that is not an app.
+    pub unmoved: Option<Unmoved>,
+}
+
+/// Where else a node a rule matches is linked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum Elsewhere {
+    /// Another livemix strip.
+    Strip { port: PortId },
+    /// A node outside livemix.
+    Node { node: GlobalId },
+}
+
+/// Why livemix linked an app to a strip itself instead of moving it there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum Unmoved {
+    /// The strip is not a virtual device, and only a device can take an app.
+    NotDevice,
+    /// The app does not let itself be moved.
+    Refuses,
+    /// The rule takes only some of the app's channels.
+    Partial,
+    /// The strip is set to link apps directly.
+    LinkDirectly,
 }
 
 /// A graph link has been removed.

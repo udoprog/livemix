@@ -7,7 +7,7 @@ use crate::{Direction, Rule, Value, ValueExt};
 
 /// What this build writes. A row of another version is refused whole; see
 /// [`GraphLinkConfig::decode`].
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// What a link is wired to on the strip's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
@@ -106,6 +106,7 @@ struct Stored {
     version: u32,
     direction: Direction,
     enabled: bool,
+    exclusive: bool,
     rule: Rule,
     target: LinkTarget,
 }
@@ -117,6 +118,9 @@ pub struct GraphLinkConfig {
     pub direction: Direction,
     pub rule: Rule,
     pub enabled: bool,
+    /// Whether livemix takes every other link off the ports the rule matches,
+    /// whoever made them.
+    pub exclusive: bool,
 }
 
 impl GraphLinkConfig {
@@ -134,6 +138,7 @@ impl GraphLinkConfig {
             direction: stored.direction,
             rule: stored.rule,
             enabled: stored.enabled,
+            exclusive: stored.exclusive,
         })
     }
 
@@ -143,6 +148,7 @@ impl GraphLinkConfig {
             version: VERSION,
             direction: self.direction,
             enabled: self.enabled,
+            exclusive: self.exclusive,
             rule: self.rule.clone(),
             target: self.target,
         })
@@ -170,6 +176,7 @@ mod tests {
                 direction: Direction::Input,
                 rule: Rule::equals("node.name", "mic"),
                 enabled: false,
+                exclusive: target.is_node(),
             };
 
             let value = config.encode().expect("a link encodes");
@@ -183,11 +190,13 @@ mod tests {
             direction: Direction::Input,
             rule: Rule::equals("node.name", "mic"),
             enabled: true,
+            exclusive: false,
         }
         .encode()
         .unwrap();
         let json = value.to_json().unwrap();
-        assert!(json.contains(r#""version":1"#), "{json}");
+        assert!(json.contains(r#""version":2"#), "{json}");
+        assert!(json.contains(r#""exclusive":false"#), "{json}");
         assert!(
             json.contains(r#""target":{"type":"node","layout":{"type":"auto"}}"#),
             "{json}"
@@ -201,6 +210,7 @@ mod tests {
             direction: Direction::Output,
             rule: Rule::always(),
             enabled: true,
+            exclusive: false,
         }
         .encode()
         .unwrap();
@@ -208,9 +218,15 @@ mod tests {
         let json = value
             .to_json()
             .unwrap()
-            .replace(r#""version":1"#, r#""version":2"#);
+            .replace(r#""version":2"#, r#""version":3"#);
         let value = crate::value_from_json(&json).unwrap();
         assert_eq!(GraphLinkConfig::decode(&value), None);
+
+        let first = crate::value_from_json(
+            r#"{"version":1,"direction":"in","enabled":true,"rule":{"type":"all"},"target":{"type":"port","channel":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(GraphLinkConfig::decode(&first), None);
 
         let unversioned = crate::value_from_json(
             r#"{"channel":0,"direction":"in","rule":{"type":"all"},"enabled":true}"#,

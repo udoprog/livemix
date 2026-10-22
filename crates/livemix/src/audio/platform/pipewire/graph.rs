@@ -6,7 +6,9 @@ use anyhow::Result;
 use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
 use std::time::{Duration, Instant};
 
-use client::{Direction, GlobalId, GraphLinkObjectId, LinkState, NodeState, Stream};
+use client::{
+    Direction, GlobalId, GraphConnection, GraphLinkObjectId, LinkState, NodeState, Stream,
+};
 use protocol::{Properties, prop};
 
 use crate::SharedClient;
@@ -24,6 +26,7 @@ pub(super) struct DesiredLink {
     pub(super) direction: api::Direction,
     pub(super) rule: api::Rule,
     pub(super) enabled: bool,
+    pub(super) exclusive: bool,
 }
 
 /// Where one end of a rule's link attaches, or why it does not.
@@ -113,6 +116,9 @@ pub(super) struct GraphLinkReconciler {
     /// The apps livemix pointed at a strip rather than linking them, by the
     /// rule and the app's node; see `targets`.
     pub(super) app_targets: HashMap<(GraphLinkId, GlobalId), AppTarget>,
+    /// Links somebody else made that an exclusive rule asked to have taken
+    /// down, so each is asked for once rather than on every pass.
+    pub(super) unlinking: HashSet<GlobalId>,
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
@@ -449,6 +455,7 @@ impl Bridge {
                 direction: gl.direction,
                 rule: gl.rule.clone(),
                 enabled: gl.enabled && connected,
+                exclusive: gl.exclusive,
             };
 
             if self.graph.desired.get(&id) != Some(&want) {
@@ -690,8 +697,13 @@ impl Bridge {
             .graph
             .desired
             .iter()
-            .map(|(&id, want)| (id, want.port, want.direction))
+            .map(|(&id, want)| (id, want.port, want.direction, want.exclusive))
             .collect::<Vec<_>>();
+
+        let endpoints = self.strip_endpoints(stream);
+        self.graph
+            .unlinking
+            .retain(|&id| stream.graph_connections().any(|c| c.id == id));
 
         let desired = &self.graph.desired;
         self.graph
@@ -707,7 +719,7 @@ impl Bridge {
         let mut visited = HashSet::new();
         let mut skipped = HashSet::new();
 
-        'links: for (glid, port, direction) in wants {
+        'links: for (glid, port, direction, exclusive) in wants {
             let mut targets = Vec::new();
 
             for wire in wanted.remove(&glid).unwrap_or_default() {
@@ -726,7 +738,19 @@ impl Bridge {
                 stream.watch_node_props(placed.wire.node)?;
             }
 
-            self.point_apps(glid, port, &mut targets, stream, now, &mut visited)?;
+            let matched = targets.iter().map(|placed| placed.wire).collect::<Vec<_>>();
+            let mut unmoved = HashMap::new();
+
+            self.point_apps(
+                glid,
+                port,
+                exclusive,
+                &mut targets,
+                stream,
+                now,
+                &mut visited,
+                &mut unmoved,
+            )?;
 
             for (key, unhealthy) in self.stale_wires(glid, &targets, now) {
                 if let Some(m) = self.graph.created.get_mut(&glid)
@@ -800,6 +824,32 @@ impl Bridge {
             if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
                 self.graph.created.remove(&glid);
             }
+
+            let elsewhere = elsewhere(
+                stream.graph_connections(),
+                &endpoints,
+                port,
+                direction,
+                &matched,
+            );
+
+            if exclusive {
+                for &(link, _, _) in &elsewhere {
+                    if stream.is_own_graph_link(link) || !self.graph.unlinking.insert(link) {
+                        continue;
+                    }
+
+                    tracing::info!(
+                        ?glid,
+                        ?link,
+                        "Taking down a link an exclusive rule shuts out"
+                    );
+                    stream.destroy_graph_connection(link)?;
+                }
+            }
+
+            let also = also_linked(&elsewhere, &unmoved);
+            client.shared().set_graph_link_also_linked(glid, also);
         }
 
         self.release_apps(stream, &visited, &skipped)?;
@@ -814,19 +864,25 @@ impl Bridge {
     /// **Point the apps a rule matches at the strip** where that is how they
     /// are best held (see `targets`), and take their wires out of `targets`
     /// for as long as livemix leaves their linking to the session manager.
+    #[allow(clippy::too_many_arguments)]
     fn point_apps(
         &mut self,
         glid: GraphLinkId,
         port: ApiPortId,
+        exclusive: bool,
         targets: &mut Vec<Placed>,
         stream: &mut Stream,
         now: Instant,
         visited: &mut HashSet<(GraphLinkId, GlobalId)>,
+        unmoved: &mut HashMap<GlobalId, api::Unmoved>,
     ) -> Result<()> {
-        let hold = self
-            .labels
-            .get(&port)
-            .map_or(api::AppHold::Suggest, |label| label.hold);
+        let hold = if exclusive {
+            api::AppHold::Enforce
+        } else {
+            self.labels
+                .get(&port)
+                .map_or(api::AppHold::Suggest, |label| label.hold)
+        };
 
         let Some(mapping) = self.to_port.get(&port) else {
             return Ok(());
@@ -918,6 +974,22 @@ impl Bridge {
                 && wires
                     .iter()
                     .all(|placed| (placed.wire.channel as usize) < audio && placed.node == ours);
+
+            let why = if !device {
+                Some(api::Unmoved::NotDevice)
+            } else if !movable {
+                Some(api::Unmoved::Refuses)
+            } else if !eligible {
+                Some(api::Unmoved::Partial)
+            } else if hold == api::AppHold::LinkDirectly {
+                Some(api::Unmoved::LinkDirectly)
+            } else {
+                None
+            };
+
+            if known && let Some(why) = why {
+                unmoved.insert(peer, why);
+            }
 
             let current = stream.metadata_target(peer).map(str::to_owned);
             let joining = stream
@@ -1258,6 +1330,72 @@ impl Bridge {
     }
 }
 
+/// **The links on the nodes a rule matches that land anywhere but its strip**:
+/// each link, the matched node, and where the link goes, on the side the rule
+/// faces (what a matched node plays for an input strip, what it records for an
+/// output strip).
+fn elsewhere<'a>(
+    connections: impl IntoIterator<Item = &'a GraphConnection>,
+    endpoints: &HashMap<GlobalId, (ApiPortId, u32)>,
+    port: ApiPortId,
+    direction: api::Direction,
+    matched: &[WantedWire],
+) -> Vec<(GlobalId, GlobalId, api::Elsewhere)> {
+    let nodes = matched.iter().map(|wire| wire.node).collect::<HashSet<_>>();
+
+    let mut out = Vec::new();
+
+    for c in connections {
+        let (peer, far_node, far_port) = match direction {
+            api::Direction::Input => (c.output_node, c.input_node, c.input_port),
+            api::Direction::Output => (c.input_node, c.output_node, c.output_port),
+        };
+
+        if !nodes.contains(&peer) {
+            continue;
+        }
+
+        let place = match endpoints.get(&far_port) {
+            Some(&(strip, _)) if strip == port => continue,
+            Some(&(strip, _)) => api::Elsewhere::Strip { port: strip },
+            None => api::Elsewhere::Node {
+                node: api::GlobalId::new(far_node.get()),
+            },
+        };
+
+        out.push((c.id, peer, place));
+    }
+
+    out.sort_by_key(|&(link, ..)| link);
+    out
+}
+
+/// What a rule reports of the nodes it matches that are linked elsewhere.
+fn also_linked(
+    elsewhere: &[(GlobalId, GlobalId, api::Elsewhere)],
+    unmoved: &HashMap<GlobalId, api::Unmoved>,
+) -> Vec<api::AlsoLinked> {
+    let mut by_node = BTreeMap::<GlobalId, Vec<api::Elsewhere>>::new();
+
+    for &(_, peer, place) in elsewhere {
+        by_node.entry(peer).or_default().push(place);
+    }
+
+    by_node
+        .into_iter()
+        .map(|(node, mut elsewhere)| {
+            elsewhere.sort();
+            elsewhere.dedup();
+
+            api::AlsoLinked {
+                node: api::GlobalId::new(node.get()),
+                elsewhere,
+                unmoved: unmoved.get(&node).copied(),
+            }
+        })
+        .collect()
+}
+
 /// Copy what an object announced itself with onto the wire.
 pub(super) fn props(props: &Properties) -> api::Props {
     props
@@ -1352,8 +1490,10 @@ mod tests {
                 direction: api::Direction::Input,
                 rule: api::Rule::always(),
                 enabled: true,
+                exclusive: false,
                 failed: false,
                 links_itself: false,
+                also_linked: Vec::new(),
             },
         );
 
@@ -1431,6 +1571,7 @@ mod tests {
                 direction: api::Direction::Input,
                 rule: api::Rule::parse(rule).expect("a rule"),
                 enabled: true,
+                exclusive: false,
             },
         );
     }
@@ -1539,8 +1680,10 @@ mod tests {
                 direction: api::Direction::Input,
                 rule: api::Rule::parse("node.name = \"interface\"").expect("a rule"),
                 enabled: true,
+                exclusive: false,
                 failed: false,
                 links_itself: false,
+                also_linked: Vec::new(),
             },
         );
 
@@ -2217,5 +2360,149 @@ mod tests {
                 .contains_key(&(rule, (0, GlobalId::new(11)))),
             "a link that carries forgets its remakes"
         );
+    }
+
+    fn connection(id: u32, from: (u32, u32), to: (u32, u32)) -> GraphConnection {
+        let [a, b, c, d] = [from.0, from.1, to.0, to.1].map(|n| n.to_string());
+
+        let props = properties(&[
+            (prop::LINK_OUTPUT_NODE.as_str(), a.as_str()),
+            (prop::LINK_OUTPUT_PORT.as_str(), b.as_str()),
+            (prop::LINK_INPUT_NODE.as_str(), c.as_str()),
+            (prop::LINK_INPUT_PORT.as_str(), d.as_str()),
+        ]);
+
+        GraphConnection::from_props(GlobalId::new(id), &props).expect("a link names both ends")
+    }
+
+    /// Spotify (node 40, ports 41 and 42) matched by an input strip whose
+    /// endpoint is port 101, while another strip owns port 201.
+    fn spotify() -> (HashMap<GlobalId, (ApiPortId, u32)>, Vec<WantedWire>) {
+        let endpoints = HashMap::from([
+            (GlobalId::new(101), (STRIP, 0)),
+            (GlobalId::new(201), (ApiPortId::new(6), 0)),
+        ]);
+
+        let matched = [41, 42]
+            .into_iter()
+            .enumerate()
+            .map(|(channel, port)| WantedWire {
+                channel: channel as u32,
+                node: GlobalId::new(40),
+                port: GlobalId::new(port),
+            })
+            .collect();
+
+        (endpoints, matched)
+    }
+
+    #[test]
+    fn a_matched_app_playing_to_another_strip_and_a_device_is_reported() {
+        let (endpoints, matched) = spotify();
+
+        let connections = [
+            connection(1, (40, 41), (100, 101)),
+            connection(2, (40, 41), (200, 201)),
+            connection(3, (40, 42), (300, 301)),
+            connection(4, (50, 51), (200, 201)),
+            connection(5, (300, 302), (40, 43)),
+        ];
+
+        let found = elsewhere(
+            &connections,
+            &endpoints,
+            STRIP,
+            api::Direction::Input,
+            &matched,
+        );
+
+        assert_eq!(
+            found,
+            [
+                (
+                    GlobalId::new(2),
+                    GlobalId::new(40),
+                    api::Elsewhere::Strip {
+                        port: ApiPortId::new(6)
+                    }
+                ),
+                (
+                    GlobalId::new(3),
+                    GlobalId::new(40),
+                    api::Elsewhere::Node {
+                        node: api::GlobalId::new(300)
+                    }
+                ),
+            ],
+            "its own strip, another app and what plays into the app are left out"
+        );
+
+        let unmoved = HashMap::from([(GlobalId::new(40), api::Unmoved::NotDevice)]);
+
+        assert_eq!(
+            also_linked(&found, &unmoved),
+            [api::AlsoLinked {
+                node: api::GlobalId::new(40),
+                elsewhere: vec![
+                    api::Elsewhere::Strip {
+                        port: ApiPortId::new(6)
+                    },
+                    api::Elsewhere::Node {
+                        node: api::GlobalId::new(300)
+                    },
+                ],
+                unmoved: Some(api::Unmoved::NotDevice),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_output_strip_looks_at_what_else_feeds_the_matched_device() {
+        let (endpoints, matched) = spotify();
+
+        let connections = [
+            connection(1, (100, 101), (40, 41)),
+            connection(2, (60, 61), (40, 42)),
+            connection(3, (40, 43), (70, 71)),
+        ];
+
+        let found = elsewhere(
+            &connections,
+            &endpoints,
+            STRIP,
+            api::Direction::Output,
+            &matched,
+        );
+
+        assert_eq!(
+            found,
+            [(
+                GlobalId::new(2),
+                GlobalId::new(40),
+                api::Elsewhere::Node {
+                    node: api::GlobalId::new(60)
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn a_matched_node_linked_only_to_its_strip_is_not_reported() {
+        let (endpoints, matched) = spotify();
+        let connections = [
+            connection(1, (40, 41), (100, 101)),
+            connection(2, (40, 42), (100, 101)),
+        ];
+
+        let found = elsewhere(
+            &connections,
+            &endpoints,
+            STRIP,
+            api::Direction::Input,
+            &matched,
+        );
+
+        assert!(found.is_empty());
+        assert!(also_linked(&found, &HashMap::new()).is_empty());
     }
 }

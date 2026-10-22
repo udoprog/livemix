@@ -380,6 +380,7 @@ mod tests {
                             direction: link.direction,
                             rule: link.rule.clone(),
                             enabled: link.enabled,
+                            exclusive: link.exclusive,
                         },
                     )
                 })
@@ -620,6 +621,7 @@ mod tests {
                 rule: Rule::parse(&format!("node.name == {:?}", api::VIRTUAL_INSTRUMENT_NAME))
                     .expect("rule"),
                 enabled: true,
+                exclusive: false,
             },
         );
         bridge.feeds_dirty = true;
@@ -707,6 +709,7 @@ mod tests {
             direction: Direction::Input,
             rule: Rule::parse(rule).expect("a rule"),
             enabled: true,
+            exclusive: false,
         }
     }
 

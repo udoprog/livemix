@@ -65,6 +65,7 @@ pub(crate) fn entries(
                     direction: link.direction,
                     rule: link.rule.clone(),
                     enabled: link.enabled,
+                    exclusive: link.exclusive,
                 })
                 .encode()
                 {
