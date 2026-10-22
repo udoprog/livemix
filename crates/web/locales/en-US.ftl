@@ -2313,6 +2313,15 @@ rules-showing-gone = Narrowed to
 rules-showing-gone-name = something that has been removed
 rules-link-failed = The device refused this connection. Press the button beside it to try again. See Log for why.
 rules-links-itself = The app at the other end connects here by itself, so this rule is not needed. You can remove it and let the app keep the connection.
+rules-exclusive-off-hint = Make this rule exclusive: livemix takes down every other connection on what it matches, and keeps matching apps on this strip.
+rules-exclusive-on-hint = Exclusive: livemix takes down every other connection on what this rule matches. Press to allow other connections again. Connections already taken down are not restored.
+rules-also-linked = { $node } is also connected to { $places }.
+rules-also-unnamed = something unnamed
+rules-also-not-device = Turn on Virtual device in this strip's settings so the app can be moved here.
+rules-also-refuses = The app does not let itself be moved, so make this rule exclusive to take the other connections down.
+rules-also-partial = This rule connects only some of its channels, so it is not moved here.
+rules-also-link-directly = Apps is set to Link directly on this strip, so it is not moved here.
+rules-also-exclusive = Make this rule exclusive to take the other connections down.
 
 ## Graph inspector (inspector.rs)
 

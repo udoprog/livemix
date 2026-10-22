@@ -86,7 +86,8 @@ pub use self::storage::Storage;
 
 mod application;
 pub use self::application::{
-    Application, ArmedChannels, DeferrableChannels, Exit, LatencyFixture, LibraryFixture,
+    Application, ArmedChannels, DeferrableChannels, Exit, GraphLinkFixture, LatencyFixture,
+    LibraryFixture,
 };
 
 /// How a test starts one of these without recording into, and reaping, the

@@ -1741,10 +1741,10 @@ impl Component for App {
                         direction,
                         rule,
                         enabled,
-                        exclusive: _,
+                        exclusive,
                         failed,
                         links_itself,
-                        also_linked: _,
+                        also_linked,
                     }) => {
                         self.global.put_graph_link(
                             id,
@@ -1754,8 +1754,10 @@ impl Component for App {
                                 direction,
                                 rule,
                                 enabled,
+                                exclusive,
                                 failed,
                                 links_itself,
+                                also_linked,
                                 seen: 0,
                             },
                         );

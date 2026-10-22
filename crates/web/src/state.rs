@@ -1252,10 +1252,14 @@ pub(crate) struct GraphLink {
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
+    pub(crate) exclusive: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     pub(crate) failed: bool,
     /// Whether the app at the other end links there on its own.
     pub(crate) links_itself: bool,
+    /// The nodes the rule matches that are linked somewhere besides its
+    /// strip.
+    pub(crate) also_linked: Vec<api::AlsoLinked>,
     /// When this page first heard of the link, counting up. Ids are random, so
     /// this is what keeps a channel's rules in the order they were added: a
     /// new rule lands last, beside the press that added it. Kept across
@@ -2825,8 +2829,10 @@ impl Global {
                     direction,
                     rule,
                     enabled: true,
+                    exclusive: false,
                     failed: false,
                     links_itself: false,
+                    also_linked: Vec::new(),
                     seen: 0,
                 },
             );
@@ -2975,8 +2981,10 @@ impl Global {
                     direction,
                     rule: Rule::all([node_rule, Rule::equals("port.name", name.as_str())]),
                     enabled: true,
+                    exclusive: false,
                     failed: false,
                     links_itself: false,
+                    also_linked: Vec::new(),
                     seen: 0,
                 },
             );
@@ -3031,6 +3039,21 @@ impl Global {
         self.send(
             Message::UpdatingGraphLinks,
             api::SetGraphLinkEnabledRequest { id, enabled },
+        );
+    }
+
+    /// Make a rule exclusive, so livemix takes every other link off what it
+    /// matches, or not.
+    pub(crate) fn set_graph_link_exclusive(&self, id: GraphLinkId, exclusive: bool) {
+        if let Some(gl) = self.graph_links().borrow_mut().get_mut(&id) {
+            gl.exclusive = exclusive;
+        }
+
+        self.graph_changed();
+
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::SetGraphLinkExclusiveRequest { id, exclusive },
         );
     }
 
@@ -8437,8 +8460,10 @@ mod tests {
             direction: api::Direction::Input,
             rule,
             enabled: true,
+            exclusive: false,
             failed: false,
             links_itself: false,
+            also_linked: Vec::new(),
             seen: 0,
         };
 

@@ -4087,8 +4087,10 @@ mod tests {
                 direction: api::Direction::Input,
                 rule: Rule::equals("node.name", "Minilab3"),
                 enabled: true,
+                exclusive: false,
                 failed: false,
                 links_itself: false,
+                also_linked: Vec::new(),
                 seen: 0,
             },
         )]);

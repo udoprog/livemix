@@ -309,6 +309,7 @@ e2e::harness! {
         a_rules_matches_stay_folded_until_it_is_opened(graph),
         a_device_rule_is_added_and_survives_a_reload(audio_graph),
         a_port_rule_takes_a_device_over_from_its_device_rule(audio_graph),
+        a_rule_says_where_else_its_match_is_connected(audio_graph),
     },
     rta::{
         the_analyzer_gives_its_height_to_its_plot,

@@ -140,7 +140,8 @@
     opacity: var(--rules-action-opacity, 0);
 
     &.wanted,
-    &.off {
+    &.off,
+    &.exclusive {
         opacity: 1;
     }
 }

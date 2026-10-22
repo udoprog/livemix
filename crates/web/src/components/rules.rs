@@ -57,6 +57,7 @@ pub(crate) enum Msg {
     Commit(RuleId),
     Revert(RuleId),
     SetEnabled(GraphLinkId, bool),
+    SetExclusive(GraphLinkId, bool),
     SetLayout(GraphLinkId, Layout),
     Remap(GraphLinkId, GlobalId),
     Reapply(GraphLinkId),
@@ -191,6 +192,10 @@ impl Component for Rules {
             }
             Msg::SetEnabled(id, enabled) => {
                 self.global.set_graph_link_enabled(id, enabled);
+                true
+            }
+            Msg::SetExclusive(id, exclusive) => {
+                self.global.set_graph_link_exclusive(id, exclusive);
                 true
             }
             Msg::SetLayout(id, layout) => {
@@ -1162,6 +1167,26 @@ impl Rules {
             }
         };
 
+        let exclusive = {
+            let held = gl.exclusive;
+            let onexclusive = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetExclusive(link, !held));
+
+            html! {
+                <Toggle
+                    class={classes!("btn", "quiet", "row-press", "rules-action", held.then_some("exclusive"))}
+                    title={self.l10n.text(if held { "rules-exclusive-on-hint" } else { "rules-exclusive-off-hint" })}
+                    test="rule-exclusive"
+                    active={held}
+                    pressed={held}
+                    onclick={onexclusive}
+                >
+                    <icon name={if held { "lock-closed" } else { "lock-open" }} class="toggle-glyph" aria-hidden="true" />
+                </Toggle>
+            }
+        };
+
         let reapply = html! {
             <button
                 type="button"
@@ -1211,6 +1236,7 @@ impl Rules {
                     }
                     {detail}
                     {switch}
+                    {exclusive}
                     {reapply}
                     {remove}
                 </row>
@@ -1229,6 +1255,10 @@ impl Rules {
                     </span>
                 }
 
+                if enabled {
+                    {for gl.also_linked.iter().map(|also| self.also_linked(also, gl.exclusive))}
+                }
+
                 if links_itself {
                     <span class="rules-notice" data-test="rule-links-itself">
                         <icon name="information-circle" class="rules-notice-icon" aria-hidden="true" />
@@ -1244,6 +1274,57 @@ impl Rules {
                     }
                 }
             </column>
+        }
+    }
+
+    /// **Where else something a rule matches is connected**, and what would
+    /// take it off there.
+    fn also_linked(&self, also: &api::AlsoLinked, exclusive: bool) -> Html {
+        let node = graph_end_name(&self.global, crossing::Endpoints::Node { id: also.node })
+            .unwrap_or_else(|| self.l10n.text("rules-also-unnamed").to_string());
+
+        let places = also
+            .elsewhere
+            .iter()
+            .map(|place| match *place {
+                api::Elsewhere::Strip { port } => self
+                    .global
+                    .ports()
+                    .borrow()
+                    .get(&port)
+                    .map(|port| port.name.clone())
+                    .unwrap_or_else(|| self.l10n.text("rules-also-unnamed").to_string()),
+                api::Elsewhere::Node { node } => {
+                    graph_end_name(&self.global, crossing::Endpoints::Node { id: node })
+                        .unwrap_or_else(|| self.l10n.text("rules-also-unnamed").to_string())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let remedy = match also.unmoved {
+            Some(api::Unmoved::NotDevice) => Some("rules-also-not-device"),
+            Some(api::Unmoved::Refuses) => Some("rules-also-refuses"),
+            Some(api::Unmoved::Partial) => Some("rules-also-partial"),
+            Some(api::Unmoved::LinkDirectly) => Some("rules-also-link-directly"),
+            None if !exclusive => Some("rules-also-exclusive"),
+            None => None,
+        };
+
+        let line = self.l10n.msg(
+            "rules-also-linked",
+            &args([("node", node), ("places", places)]),
+        );
+
+        html! {
+            <span class="rules-notice" data-test="rule-also-linked" data-unmoved={also.unmoved.map(unmoved_name)}>
+                <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
+                {line}
+                if let Some(remedy) = remedy {
+                    {" "}
+                    {self.l10n.text(remedy)}
+                }
+            </span>
         }
     }
 
@@ -1350,4 +1431,14 @@ fn marker(text: &str, span: Span) -> String {
     let mut out = " ".repeat(before);
     out.extend(std::iter::repeat_n('~', width));
     out
+}
+
+/// The name e2e reads a notice's reason by.
+fn unmoved_name(unmoved: api::Unmoved) -> &'static str {
+    match unmoved {
+        api::Unmoved::NotDevice => "not-device",
+        api::Unmoved::Refuses => "refuses",
+        api::Unmoved::Partial => "partial",
+        api::Unmoved::LinkDirectly => "link-directly",
+    }
 }

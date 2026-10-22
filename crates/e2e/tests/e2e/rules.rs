@@ -722,3 +722,68 @@ pub async fn a_port_rule_takes_a_device_over_from_its_device_rule(
         .await?;
     Ok(())
 }
+
+/// **A rule says where else what it matches is connected, and what would take
+/// it off there**, and a rule made exclusive stays exclusive after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_rule_says_where_else_its_match_is_connected(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ALSO: &str = "[data-test='rule-also-linked']";
+    const EXCLUSIVE: &str = "[data-test='rule-exclusive']";
+
+    open_rules(driver).await?;
+
+    driver.press_nth(DEVICE_ADD, 0).await?;
+    driver.wait_count(DEVICE_INPUT, 1).await?;
+    write_rule(
+        driver,
+        DEVICE_INPUT,
+        0,
+        &format!("node.name = \"{}\"", Session::MIC),
+    )
+    .await?;
+
+    driver.wait_count(ALSO, 0).await?;
+    session.report_also_linked(
+        Session::MIC_NODE,
+        Session::INTERFACE_NODE,
+        Some(api::Unmoved::NotDevice),
+    )?;
+
+    driver
+        .wait_texts(
+            ALSO,
+            [
+                "e2e-mic is also connected to e2e-interface. Turn on Virtual device in \
+              this strip's settings so the app can be moved here.",
+            ],
+        )
+        .await?;
+    driver
+        .wait_count(&format!("{ALSO}[data-unmoved='not-device']"), 1)
+        .await?;
+    driver.snapshot("rules-also-linked").await?;
+
+    driver
+        .wait_count(&format!("{EXCLUSIVE}[aria-pressed='false']"), 1)
+        .await?;
+    driver.press_nth(EXCLUSIVE, 0).await?;
+    driver
+        .wait_count(&format!("{EXCLUSIVE}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
+    driver.wait_count(DEVICE_INPUT, 1).await?;
+    driver
+        .wait_count(&format!("{EXCLUSIVE}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.press_nth(EXCLUSIVE, 0).await?;
+    driver
+        .wait_count(&format!("{EXCLUSIVE}[aria-pressed='false']"), 1)
+        .await?;
+    Ok(())
+}

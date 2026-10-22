@@ -138,6 +138,48 @@ impl LatencyFixture {
     }
 }
 
+/// **A way to say what a running desk's rules match is also linked to**, as
+/// the audio backend would, for a browser scenario run without one. A
+/// production run never uses it.
+#[derive(Clone)]
+pub struct GraphLinkFixture(Arc<std::sync::OnceLock<Shared>>);
+
+impl GraphLinkFixture {
+    /// Report every rule on the desk as matching the graph node `node`, which
+    /// is also linked to the node `elsewhere`. Refused until the desk has
+    /// started.
+    pub fn also_linked(
+        &self,
+        node: u32,
+        elsewhere: u32,
+        unmoved: Option<api::Unmoved>,
+    ) -> anyhow::Result<()> {
+        let shared = self.0.get().context("the desk has not started")?;
+        let state = shared.shared();
+        let links = state
+            .graph_links()
+            .lock()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+
+        for link in links {
+            state.set_graph_link_also_linked(
+                link,
+                vec![api::AlsoLinked {
+                    node: api::GlobalId::new(node),
+                    elsewhere: vec![api::Elsewhere::Node {
+                        node: api::GlobalId::new(elsewhere),
+                    }],
+                    unmoved,
+                }],
+            );
+        }
+
+        Ok(())
+    }
+}
+
 /// One connection's held-back ports and buses, until this is asked to let
 /// them go.
 #[derive(Clone)]
@@ -378,6 +420,13 @@ impl Application {
     #[inline]
     pub fn latency_fixture(&self) -> LatencyFixture {
         LatencyFixture(self.library_fixture.0.clone())
+    }
+
+    /// Say what this desk's rules match is also linked to once it runs. See
+    /// [`GraphLinkFixture`].
+    #[inline]
+    pub fn graph_link_fixture(&self) -> GraphLinkFixture {
+        GraphLinkFixture(self.library_fixture.0.clone())
     }
 
     /// Report what the DSP is doing to a system tray icon.

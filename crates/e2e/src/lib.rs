@@ -135,6 +135,9 @@ pub struct Session {
     library: livemix::LibraryFixture,
     /// Links latency devices to the desk; see [`Self::link_latency_devices`].
     latency: livemix::LatencyFixture,
+    /// Says what a rule's matches are also linked to; see
+    /// [`Self::report_also_linked`].
+    links: livemix::GraphLinkFixture,
     protocol_version: Option<u32>,
     protocol_probe: bool,
 }
@@ -173,7 +176,7 @@ impl Session {
         let protocol_version = Some(api::PROTOCOL_VERSION);
         let protocol_probe = false;
         let logs = std::sync::Arc::new(logging::Memory::new());
-        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency, links)) = Self::spawn(
             listener,
             db.clone(),
             setup,
@@ -197,6 +200,7 @@ impl Session {
             channels,
             library,
             latency,
+            links,
             protocol_version,
             protocol_probe,
         })
@@ -220,6 +224,7 @@ impl Session {
             livemix::DeferrableChannels,
             livemix::LibraryFixture,
             livemix::LatencyFixture,
+            livemix::GraphLinkFixture,
         ),
     ) {
         let (tx, rx) = oneshot::channel::<()>();
@@ -288,6 +293,7 @@ impl Session {
         let channels = app.deferrable_channels();
         let library = app.library_fixture();
         let latency = app.latency_fixture();
+        let links = app.graph_link_fixture();
 
         let app = app.with_shutdown(async move {
             let _ = rx.await;
@@ -299,7 +305,7 @@ impl Session {
             tokio::spawn(async move { app.run().await }),
             midi_tx,
             storage,
-            (channels, library, latency),
+            (channels, library, latency, links),
         )
     }
 
@@ -749,7 +755,7 @@ impl Session {
 
         // Only the runtime mode survives; one-shot graph/device fixtures must
         // not be replayed over the state this session has since changed.
-        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency, links)) = Self::spawn(
             listener,
             self.db.clone(),
             crate::Setup {
@@ -768,6 +774,7 @@ impl Session {
         self.channels = channels;
         self.library = library;
         self.latency = latency;
+        self.links = links;
 
         Ok(())
     }
@@ -783,7 +790,7 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency, links)) = Self::spawn(
             listener,
             db.clone(),
             crate::Setup {
@@ -810,6 +817,7 @@ impl Session {
             channels,
             library,
             latency,
+            links,
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
         }));
@@ -941,6 +949,17 @@ impl Session {
     /// report lasts until the server stops.
     pub fn link_latency_devices(&self, devices: &[(&str, &str)]) -> Result<()> {
         self.latency.link(devices)
+    }
+
+    /// **Report every rule on the desk as matching `node`, also linked to
+    /// `elsewhere`**, as the audio backend would, with why it was not moved.
+    pub fn report_also_linked(
+        &self,
+        node: u32,
+        elsewhere: u32,
+        unmoved: Option<api::Unmoved>,
+    ) -> Result<()> {
+        self.links.also_linked(node, elsewhere, unmoved)
     }
 
     /// **Put a WAV straight into the desk's takes folder** at `name`, which

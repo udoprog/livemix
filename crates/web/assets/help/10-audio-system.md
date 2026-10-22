@@ -51,6 +51,21 @@ anywhere, so it may also keep playing to your default device.
 Disconnecting the strip, or turning the connection off, points the
 application back at your default device.
 
+When something a connection picks up is also connected somewhere else, for
+example a music player that plays to the strip and to your default device,
+**Rules** says so under the connection, with what would take it off there.
+Usually that is turning on **Virtual device** for the strip.
+
+To keep a strip as the only place something is connected, make its connection
+**exclusive** with the lock beside it in **Rules**. livemix then points
+matching applications at the strip, as with **Enforce**, and takes down every
+other connection on what the connection matches, whoever made it, such as
+another application recording from the same microphone. Your desktop's sound
+system may make such a connection again when devices come and go, and livemix
+takes it down again each time, so the other side can hear a short blip.
+Making the connection not exclusive leaves the connections it took down
+alone.
+
 ## Make a channel selectable by applications
 
 Every input and output strip is a virtual device unless you turn **Virtual

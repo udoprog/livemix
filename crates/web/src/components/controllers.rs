@@ -1285,8 +1285,10 @@ mod tests {
                 direction: api::Direction::Input,
                 rule,
                 enabled,
+                exclusive: false,
                 failed,
                 links_itself: false,
+                also_linked: Vec::new(),
                 seen: 0,
             },
         );
