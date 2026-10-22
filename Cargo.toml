@@ -10,7 +10,3 @@ members = [
 inherits = "release"
 lto = "thin"
 codegen-units = 1
-
-# Unreleased versions of these crates, until they are published.
-[patch.crates-io]
-phrasebook = { path = "../phrasebook" }
