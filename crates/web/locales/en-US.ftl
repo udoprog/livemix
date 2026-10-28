@@ -2671,6 +2671,7 @@ player-zoom = Waveform zoom
 player-zoom-in = Zoom in
 player-zoom-out = Zoom out
 player-zoom-fit = Show the whole recording
+player-follow = Follow the playhead, paging the view to keep it in sight
 tracks-take-player-position = Playback position
 tracks-take-player-target = Output
 tracks-take-player-feed = Feed

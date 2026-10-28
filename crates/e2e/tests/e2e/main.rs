@@ -537,6 +537,7 @@ e2e::harness! {
         a_takes_menu_play_follows_a_take_that_is_still_recording(internal_audio),
         a_takes_menu_player_draws_a_waveform_you_can_scrub(internal_audio),
         the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(internal_audio),
+        the_take_players_scroll_survives_moving_its_window(internal_audio),
         a_live_recording_lane_grows_and_stays_aligned_with_its_audio(internal_audio),
         the_take_player_is_moved_resized_and_docked_like_any_window(internal_audio),
         the_take_players_playlist_is_added_to_loaded_from_and_removed_from(internal_audio),

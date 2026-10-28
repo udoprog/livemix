@@ -39,6 +39,7 @@ pub use take_player::{
     the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
     the_take_players_playlist_is_reordered_from_the_keyboard,
     the_take_players_playlist_plays_through_only_when_switched_on,
+    the_take_players_scroll_survives_moving_its_window,
     the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed,
     two_tabs_agree_when_a_take_reaches_its_end,
     two_tabs_stay_in_sync_and_each_survives_its_own_reload,

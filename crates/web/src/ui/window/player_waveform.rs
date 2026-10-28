@@ -47,6 +47,9 @@ const MAX_ZOOM: f64 = 8192.0;
 /// The widest the zoomed track may be laid out, in CSS pixels.
 const MAX_TRACK_PX: f64 = 8_000_000.0;
 
+/// Where this browser remembers whether the player follows its playhead.
+const FOLLOW_KEY: &str = "player-follow-playhead";
+
 /// The fewest recording frames the deepest zoom leaves each device pixel: the
 /// finest peak bucket spread over four pixels, drawn as flat steps.
 const FINEST_FRAMES_PER_COLUMN: f64 = api::PEAK_BUCKET as f64 / 4.0;
@@ -58,10 +61,12 @@ pub(crate) enum WaveMsg {
     Zoom { factor: f64, anchor: Option<f64> },
     /// Back to the whole take.
     Fit,
+    /// Move the view along by this many CSS pixels of the zoomed track.
+    Pan(f64),
     /// The scroll box moved; read where to.
     Scrolled,
-    /// Keep the playhead in view again, as a seek from the bar asks.
-    Follow,
+    /// Turn following the playhead on or off.
+    ToggleFollow,
 }
 
 /// What the open player's waveform has asked for and been given, kept apart
@@ -85,10 +90,9 @@ pub(super) struct PlayerWaveform {
     zoom: f64,
     /// Where the bar's left edge sits, as a fraction of the take.
     start: f64,
-    /// Whether the scroll box was moved away from the playhead, which stops
-    /// it being paged along until the playhead is back in view or a seek from
-    /// the bar asks for it.
-    unfollowed: bool,
+    /// Whether the view is paged along to keep the playhead in sight. Moving
+    /// the view by hand turns it off, as on the timeline.
+    follow: bool,
     /// Whether `start` or `zoom` moved on the view's own account and the
     /// scroll box has yet to be put there. Only then is it put there: the
     /// box otherwise leads, and a render landing between a scroll and its
@@ -110,12 +114,26 @@ impl fmt::Debug for PlayerWaveform {
             .field("retried", &self.retried)
             .field("zoom", &self.zoom)
             .field("start", &self.start)
-            .field("unfollowed", &self.unfollowed)
+            .field("follow", &self.follow)
             .finish()
     }
 }
 
 impl PlayerWaveform {
+    pub(super) fn new() -> Self {
+        Self {
+            follow: load_follow(),
+            ..Self::default()
+        }
+    }
+
+    fn stop_following(&mut self) {
+        if self.follow {
+            self.follow = false;
+            store_follow(false);
+        }
+    }
+
     fn zoom(&self) -> f64 {
         self.zoom.max(1.0)
     }
@@ -141,11 +159,10 @@ impl PlayerWaveform {
         start..end
     }
 
-    /// Page the view along to `head` (a fraction of the take) unless the
-    /// scroll box was moved away from it, the way a lane follows its
-    /// playhead.
+    /// Page the view along to `head` (a fraction of the take) while
+    /// following, the way a lane follows its playhead.
     fn follow(&mut self, head: f64) {
-        if self.unfollowed || self.zoom() <= 1.0 {
+        if !self.follow || self.zoom() <= 1.0 {
             return;
         }
 
@@ -171,12 +188,31 @@ fn max_zoom(frames: u64, columns: f64, width: f64) -> f64 {
     finest.min(widest).min(MAX_ZOOM).max(1.0)
 }
 
-/// A wheel turn's `deltaY` in pixels, whatever unit the browser gave it in.
-fn wheel_pixels(event: &WheelEvent, page: f64) -> f64 {
+/// One of a wheel turn's deltas in pixels, whatever unit the browser gave it
+/// in.
+fn wheel_pixels(event: &WheelEvent, delta: f64, page: f64) -> f64 {
     match event.delta_mode() {
-        WheelEvent::DOM_DELTA_LINE => event.delta_y() * 16.0,
-        WheelEvent::DOM_DELTA_PAGE => event.delta_y() * page.max(1.0),
-        _ => event.delta_y(),
+        WheelEvent::DOM_DELTA_LINE => delta * 16.0,
+        WheelEvent::DOM_DELTA_PAGE => delta * page.max(1.0),
+        _ => delta,
+    }
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+}
+
+/// Following is on until it has been turned off in this browser.
+fn load_follow() -> bool {
+    storage()
+        .and_then(|storage| storage.get_item(FOLLOW_KEY).ok().flatten())
+        .as_deref()
+        != Some("0")
+}
+
+fn store_follow(follow: bool) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(FOLLOW_KEY, if follow { "1" } else { "0" });
     }
 }
 
@@ -394,7 +430,7 @@ impl WindowManager {
                 }
 
                 let anchor = anchor.unwrap_or_else(|| {
-                    if !waveform.unfollowed && waveform.shows(head) {
+                    if waveform.follow && waveform.shows(head) {
                         (head - waveform.start) * was
                     } else {
                         0.5
@@ -405,8 +441,11 @@ impl WindowManager {
                 waveform.zoom = zoom;
                 waveform.start = point - anchor / zoom;
                 waveform.clamp_start();
-                waveform.unfollowed = !waveform.shows(head);
                 waveform.moved = true;
+
+                if !waveform.shows(head) {
+                    waveform.stop_following();
+                }
             }
             WaveMsg::Fit => {
                 if waveform.zoom() <= 1.0 {
@@ -415,8 +454,25 @@ impl WindowManager {
 
                 waveform.zoom = 1.0;
                 waveform.start = 0.0;
-                waveform.unfollowed = false;
                 waveform.moved = true;
+            }
+            WaveMsg::Pan(pixels) => {
+                let width = css_width(&waveform.bar) * waveform.zoom();
+
+                if width <= 0.0 {
+                    return false;
+                }
+
+                let was = waveform.start;
+                waveform.start += pixels / width;
+                waveform.clamp_start();
+
+                if waveform.start == was {
+                    return false;
+                }
+
+                waveform.moved = true;
+                waveform.stop_following();
             }
             WaveMsg::Scrolled => {
                 let Some(scroller) = waveform.scroller.cast::<web_sys::Element>() else {
@@ -437,11 +493,11 @@ impl WindowManager {
 
                 waveform.start = left / width;
                 waveform.clamp_start();
-                waveform.unfollowed = !waveform.shows(head);
+                waveform.stop_following();
             }
-            WaveMsg::Follow => {
-                waveform.unfollowed = false;
-                return false;
+            WaveMsg::ToggleFollow => {
+                waveform.follow = !waveform.follow;
+                store_follow(waveform.follow);
             }
         }
 
@@ -452,6 +508,10 @@ impl WindowManager {
     /// Put the scroll box where the view moved to after a render has laid
     /// out the track at its zoomed width. The scroll this sets comes back as
     /// a `Scrolled` that already matches the view, so it changes nothing.
+    ///
+    /// Moving the window carries the box to another place in the page, which
+    /// drops it back to its left edge without a scroll event, so a box found
+    /// there while the view is scrolled is put back too.
     pub(super) fn settle_player_scroll(&mut self) {
         let Some(player) = &mut self.player else {
             return;
@@ -464,15 +524,15 @@ impl WindowManager {
         };
 
         let laid_out = scroller.scroll_width();
+        let target = (waveform.start * f64::from(laid_out)).round();
+        let dropped = scroller.scroll_left() == 0 && target >= 1.0;
 
-        if !waveform.moved && waveform.laid_out == laid_out {
+        if !waveform.moved && waveform.laid_out == laid_out && !dropped {
             return;
         }
 
         waveform.moved = false;
         waveform.laid_out = laid_out;
-
-        let target = (waveform.start * f64::from(laid_out)).round();
 
         if (f64::from(scroller.scroll_left()) - target).abs() >= 1.0 {
             scroller.set_scroll_left(target as i32);
@@ -580,10 +640,7 @@ impl WindowManager {
 
         let seek = move |fraction: f64| {
             let frame = (fraction * frames as f64).round().min(frames as f64) as u64;
-            vec![
-                Msg::PlayerWave(WaveMsg::Follow),
-                Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)),
-            ]
+            Msg::PlayerControl(api::TakePlayerCommand::Seek(frame))
         };
 
         let onpointerdown = {
@@ -596,32 +653,48 @@ impl WindowManager {
                     let _ = element.set_pointer_capture(e.pointer_id());
                 }
 
-                fraction_of(&track, &e).map(seek).unwrap_or_default()
+                fraction_of(&track, &e).map(seek)
             })
         };
 
         let onpointermove = ctx.link().batch_callback(move |e: PointerEvent| {
             if e.buttons() == 0 {
-                return Vec::new();
+                return None;
             }
 
             e.stop_propagation();
 
-            fraction_of(&track, &e).map(seek).unwrap_or_default()
+            fraction_of(&track, &e).map(seek)
         });
 
+        // As on the timeline: the wheel zooms, and a sideways or Ctrl wheel
+        // pans.
         let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
-            if !e.ctrl_key() {
-                return None;
+            let page = css_width(&bar);
+            let across = if e.ctrl_key() {
+                e.delta_y()
+            } else {
+                e.delta_x()
+            };
+
+            if across != 0.0 {
+                if zoom <= 1.0 {
+                    return None;
+                }
+
+                e.prevent_default();
+                return Some(Msg::PlayerWave(WaveMsg::Pan(wheel_pixels(
+                    &e, across, page,
+                ))));
             }
 
-            e.prevent_default();
-
-            let delta = wheel_pixels(&e, css_width(&bar));
+            let delta = wheel_pixels(&e, e.delta_y(), page);
 
             if delta == 0.0 {
                 return None;
             }
+
+            e.prevent_default();
 
             Some(Msg::PlayerWave(WaveMsg::Zoom {
                 factor: (-delta / WHEEL_PER_DOUBLING).exp2(),
@@ -655,10 +728,7 @@ impl WindowManager {
                                 "End" => frames,
                                 _ => return Vec::new(),
                             };
-                            vec![
-                                Msg::PlayerWave(WaveMsg::Follow),
-                                Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)),
-                            ]
+                            vec![Msg::PlayerControl(api::TakePlayerCommand::Seek(frame))]
                         }
                     };
                     event.prevent_default();
@@ -703,7 +773,8 @@ impl WindowManager {
     }
 
     /// The buttons that zoom the player's waveform in, out, and back to the
-    /// whole take; unavailable until there is a waveform to zoom.
+    /// whole take, and the switch that follows the playhead; unavailable
+    /// until there is a waveform to zoom.
     pub(super) fn player_zoom_view(&self, ctx: &Context<Self>) -> Html {
         let Some(player) = &self.player else {
             return Html::default();
@@ -743,11 +814,25 @@ impl WindowManager {
             }
         };
 
+        let follow = self.l10n.text("player-follow");
+
         html! {
             <div class="player-zoom" role="group" aria-label={self.l10n.text("player-zoom")}>
                 {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
                 {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
+                <button
+                    type="button"
+                    class={classes!("btn", (!ready).then_some("disabled"))}
+                    disabled={!ready}
+                    aria-pressed={waveform.follow.to_string()}
+                    title={follow.clone()}
+                    aria-label={follow}
+                    data-test="take-player-follow"
+                    onclick={ctx.link().callback(|_: web_sys::MouseEvent| Msg::PlayerWave(WaveMsg::ToggleFollow))}
+                >
+                    <icon name="viewfinder-circle" />
+                </button>
             </div>
         }
     }

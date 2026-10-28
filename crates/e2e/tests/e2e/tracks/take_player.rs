@@ -610,8 +610,10 @@ fn color_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// **The player's waveform zooms in and out, scrolls when zoomed, and a press
 /// on it still seeks to what is under the pointer; its playhead stands apart
 /// from both the wave and the empty bar.** Zooming in has to fetch finer peaks
-/// for the view rather than stretch the whole take's, and a seek from the
-/// keyboard brings a view that was scrolled away back to the playhead.
+/// for the view rather than stretch the whole take's. The wheel zooms and a
+/// Ctrl or sideways wheel pans, as on the timeline. Scrolling away turns
+/// following the playhead off, so a seek leaves the view where it is until
+/// Follow is pressed again.
 #[tracing::instrument(skip_all)]
 pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
     driver: &mut TestDriver,
@@ -624,6 +626,7 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
     const ZOOM_IN: &str = "[data-test='take-player-zoom-in']";
     const ZOOM_OUT: &str = "[data-test='take-player-zoom-out']";
     const ZOOM_FIT: &str = "[data-test='take-player-zoom-fit']";
+    const FOLLOW: &str = "[data-test='take-player-follow']";
     const SETTINGS_WINDOW: &str = "[data-window='settings']";
 
     ensure_take_plays(TAKE_RATE)?;
@@ -675,6 +678,16 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
     ensure!(!driver.find_one_by(ZOOM_OUT).await?.enabled().await?);
     let coarse = player_bucket(driver).await?;
 
+    if driver
+        .find_one_by(FOLLOW)
+        .await?
+        .attr("aria-pressed")
+        .await?
+        != "true"
+    {
+        driver.find_one_by(FOLLOW).await?.click().await?;
+    }
+
     driver.find_one_by(ZOOM_IN).await?.click().await?;
     driver.find_one_by(ZOOM_IN).await?.click().await?;
 
@@ -724,28 +737,87 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
         "seeking inside the view moved it"
     );
 
+    ensure!(
+        driver
+            .find_one_by(FOLLOW)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "false",
+        "scrolling the view away left the player following its playhead"
+    );
+
     driver.press_key_on(TAKE_PLAYER_WAVEFORM, "Home").await?;
 
     driver
+        .wait_until("a seek to the start", async || {
+            Ok(player_elapsed(driver).await? < 0.1)
+        })
+        .await?;
+
+    ensure!(
+        player_view(driver).await? == (start, end),
+        "a seek moved the view while not following"
+    );
+
+    driver.find_one_by(FOLLOW).await?.click().await?;
+
+    driver
         .wait_until(
-            "a seek to the start to bring the view back with it",
-            async || Ok(player_elapsed(driver).await? < 0.1 && player_view(driver).await?.0 == 0),
+            "pressing Follow to bring the view to the playhead",
+            async || Ok(player_view(driver).await?.0 == 0),
         )
         .await?;
+
+    ensure!(
+        driver
+            .find_one_by(FOLLOW)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "true"
+    );
 
     ensure!(driver.wheel_over(&bar, 0.0, 400.0, true).await?);
 
     driver
+        .wait_until("a ctrl+wheel to pan the view along", async || {
+            Ok(player_view(driver).await?.0 > 0)
+        })
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(FOLLOW)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "false",
+        "panning the view away left the player following its playhead"
+    );
+
+    let (panned, _) = player_view(driver).await?;
+    ensure!(driver.wheel_over(&bar, -200.0, 0.0, false).await?);
+
+    driver
+        .wait_until("a sideways wheel to pan the view back", async || {
+            Ok(player_view(driver).await?.0 < panned)
+        })
+        .await?;
+
+    ensure!(driver.wheel_over(&bar, 0.0, 400.0, false).await?);
+
+    driver
         .wait_until(
-            "a ctrl+wheel down to zoom back out to the whole take",
+            "a wheel down to zoom back out to the whole take",
             async || Ok(player_view(driver).await? == (0, FRAMES)),
         )
         .await?;
 
-    ensure!(driver.wheel_over(&bar, 0.0, -400.0, true).await?);
+    ensure!(driver.wheel_over(&bar, 0.0, -400.0, false).await?);
 
     driver
-        .wait_until("a ctrl+wheel up to zoom in", async || {
+        .wait_until("a wheel up to zoom in", async || {
             let (start, end) = player_view(driver).await?;
             Ok(end - start < FRAMES / 2)
         })
@@ -760,6 +832,121 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
         .await?;
 
     ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **Moving the player's window keeps its zoomed waveform scrolled where it
+/// was.** Moving a window carries its body to another place in the page, and
+/// a scroll box carried that way starts again at its left edge unless the
+/// view puts it back.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_players_scroll_survives_moving_its_window(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_RATE: u32 = 48_000;
+    const FRAMES: u64 = TAKE_RATE as u64 * 20;
+    const TITLE: &str = "[data-window='player'] .window-title";
+    const FLOATING: &str = "[data-window='player'].window-floating";
+    const SCROLL: &str = "[data-test='take-player-scroll']";
+    const TRACK: &str = "[data-test='take-player-track']";
+    const ZOOM_IN: &str = "[data-test='take-player-zoom-in']";
+    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
+
+    async fn scrolled_to_end(driver: &TestDriver) -> Result<bool> {
+        let scroll = driver.find_one_by(SCROLL).await?;
+        let left: f64 = scroll.prop("scrollLeft").await?.parse()?;
+        let width: f64 = scroll.prop("scrollWidth").await?.parse()?;
+        let client: f64 = scroll.prop("clientWidth").await?.parse()?;
+        Ok(width > client && (left + client - width).abs() <= 2.0)
+    }
+
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, FRAMES as u32).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(FLOATING, 1).await?;
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    driver.wait_count(TAKE_PLAYER_STOP, 1).await?;
+    driver.find_one_by(TAKE_PLAYER_STOP).await?.click().await?;
+    driver.wait_count(TAKE_PLAYER_STOP, 0).await?;
+
+    driver.find_one_by(ZOOM_IN).await?.click().await?;
+    driver.find_one_by(ZOOM_IN).await?.click().await?;
+
+    driver
+        .wait_until("two zoom-ins to show a quarter of the take", async || {
+            let (start, end) = player_view(driver).await?;
+            Ok((end - start).abs_diff(FRAMES / 4) <= 2)
+        })
+        .await?;
+
+    let track = driver.find_one_by(TRACK).await?;
+    driver.scroll_to_far_end(&track).await?;
+
+    driver
+        .wait_until("scrolling to show the end of the take", async || {
+            Ok(player_view(driver).await?.1 == FRAMES && scrolled_to_end(driver).await?)
+        })
+        .await?;
+
+    let before = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+
+    let title = driver.find_one_by(TITLE).await?;
+    title.drag_by(-200, -40).await?;
+    driver.move_held(-40, -20).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the player to move with its titlebar", async || {
+            let now = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+            Ok(now.x < before.x - 100.0)
+        })
+        .await?;
+
+    driver
+        .wait_until("the moved player to stay scrolled to the end", async || {
+            scrolled_to_end(driver).await
+        })
+        .await?;
+
+    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let title = driver.find_one_by(TITLE).await?;
+    let from = title.rect().await?.icenter();
+    let middle = (
+        (row.x + row.width / 2.0) as i64,
+        (row.y + row.height / 2.0) as i64,
+    );
+    let edge = ((row.x + 12.0) as i64, middle.1);
+
+    title.drag_by(middle.0 - from.0, middle.1 - from.1).await?;
+    driver
+        .move_held(edge.0 - middle.0, edge.1 - middle.1)
+        .await?;
+    driver.wait_count(LEFT_DROP, 1).await?;
+    driver.drop_held().await?;
+
+    driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
+
+    driver
+        .wait_until(
+            "the docked player to stay scrolled to the end",
+            async || scrolled_to_end(driver).await,
+        )
+        .await?;
+
+    ensure!(
+        player_view(driver).await?.1 == FRAMES,
+        "docking the player moved its view"
+    );
 
     close_player(driver).await?;
 
