@@ -553,6 +553,7 @@ e2e::harness! {
         pitch_view_survives_reload,
         restored_tracks_view_keeps_editing_usable,
         tracks_view_defaults_when_storage_is_obsolete_or_blocked,
+        a_take_dragged_with_ctrl_is_copied_to_another_track,
         restored_tracks_view_keeps_lane_reordering(desk),
         follow_pages_the_view_and_yields_to_manual_panning,
         a_grid_can_be_any_interval_in_seconds,

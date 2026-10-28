@@ -949,7 +949,7 @@ impl Tracks {
                         class="tracks-take tracks-editor-take"
                         data-test="editor-take"
                         data-snippet={snippet.id.to_string()}
-                        key={snippet.id}
+                        key={placed.key()}
                         style={format!(
                             "left: {left:.4}%; width: {width:.4}%; \
                              --take-top: 0%; --take-height: 100%"

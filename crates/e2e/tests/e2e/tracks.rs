@@ -6099,6 +6099,66 @@ pub async fn restored_tracks_view_keeps_editing_usable(
     Ok(())
 }
 
+/// **A take dragged with Ctrl held is copied to where it is dropped, on
+/// another track, and the original stays where it was.** While the drag is
+/// held the copy is shown landing beside the original rather than instead of
+/// it, and Ctrl+click without a drag still only adds the take to the selection
+/// or takes it back out.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_dragged_with_ctrl_is_copied_to_another_track(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const CONTROL: char = '\u{e009}';
+    let selected = format!("{TAKE}.selected");
+
+    import_take_of(driver, session, 44_100 * 5).await?;
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let take = driver.find_one_by(TAKE).await?;
+    take.extend_click().await?;
+    driver.wait_count(&selected, 1).await?;
+    take.extend_click().await?;
+    driver.wait_count(&selected, 0).await?;
+
+    let lanes = driver.find_all(LANE).await?;
+    ensure!(lanes.len() == 2);
+    let heads = driver.find_all(LANE_HEAD).await?;
+    let down = heads[1].rect().await?.y - heads[0].rect().await?.y;
+    let at = take.attr("data-at").await?;
+
+    driver.hold_key(CONTROL).await?;
+    take.drag_by(0, down as i64).await?;
+
+    driver
+        .wait_until("the held copy to show beside the original", async || {
+            Ok(lanes[0].count(TAKE).await? == 1 && lanes[1].count(TAKE).await? == 1)
+        })
+        .await?;
+
+    driver.drop_held().await?;
+    driver.release_key(CONTROL).await?;
+
+    driver
+        .wait_until("the copy to land on the second track", async || {
+            Ok(lanes[0].count(TAKE).await? == 1 && lanes[1].count(TAKE).await? == 1)
+        })
+        .await?;
+
+    for lane in &lanes {
+        let landed = lane.find_one_by(TAKE).await?.attr("data-at").await?;
+        ensure!(
+            landed == at,
+            "a take moved in time: {landed} rather than {at}"
+        );
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 async fn close_tracks(driver: &TestDriver) -> Result<()> {
     driver.close_window("[data-window='tracks']").await?;
     driver.wait_count("[data-window='tracks']", 0).await

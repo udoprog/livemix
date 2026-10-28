@@ -139,8 +139,17 @@ impl Tracks {
 
         let mut here = Vec::new();
 
+        let copying = drag.is_some_and(|d| d.copy);
+
         let mut push = |index: usize, snippet: &'a Snippet| {
             let carried = self.selected.contains(&snippet.id) && !snippet.recording;
+
+            if carried && copying && index == lane {
+                here.push(Placed {
+                    left: true,
+                    ..placed_at(snippet)
+                });
+            }
 
             let lands = if carried {
                 index.saturating_add_signed(crossing)
@@ -162,6 +171,7 @@ impl Tracks {
                 snippet,
                 at,
                 ord: snippet.ord,
+                left: false,
             });
         };
 

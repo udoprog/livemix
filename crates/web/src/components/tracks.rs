@@ -320,6 +320,9 @@ pub(crate) struct Drag {
     from_lane: usize,
     to_lane: usize,
     restack: i32,
+    /// Whether dropping copies the carried takes rather than moving them,
+    /// which Ctrl held at the last pointer move says.
+    copy: bool,
 }
 
 /// A library recording currently over a lane, before it becomes a take.
@@ -383,10 +386,15 @@ impl Band {
 /// What a press on the surface has begun, before it is known which it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Gesture {
+    /// A press on a take. Pressed with Ctrl, the take joins the selection at
+    /// once so a drag carries it, and a click that never becomes a drag takes
+    /// it back out if it was already `selected`.
     Take {
         snippet: SnippetId,
         grab: u64,
         lane: usize,
+        extend: bool,
+        selected: bool,
     },
     Sweep {
         at: u64,
@@ -832,6 +840,7 @@ impl TakePresses {
                         snippet: snippet_id,
                         grab: fraction_of(&ruler, &e)?,
                         extend: e.ctrl_key() || e.shift_key() || e.meta_key(),
+                        copy: e.ctrl_key() || e.meta_key(),
                     })
                 })
             },
@@ -1014,6 +1023,9 @@ pub(crate) struct Placed<'a> {
     snippet: &'a Snippet,
     at: u64,
     ord: u32,
+    /// The take a copy is being dragged out of, drawn where it stays beside
+    /// the copy carried to where it would land.
+    left: bool,
 }
 
 /// A take exactly as the model holds it, for the walks no gesture is steering.
@@ -1022,10 +1034,19 @@ fn placed_at(snippet: &Snippet) -> Placed<'_> {
         snippet,
         at: snippet.at,
         ord: snippet.ord,
+        left: false,
     }
 }
 
 impl Placed<'_> {
+    fn key(&self) -> String {
+        if self.left {
+            format!("{}-left", self.snippet.id)
+        } else {
+            self.snippet.id.to_string()
+        }
+    }
+
     /// The stretch of the transport it covers, which is what decides whether two
     /// takes can share a row.
     #[inline]
@@ -1167,6 +1188,7 @@ pub(crate) enum Msg {
         snippet: SnippetId,
         grab: f64,
         extend: bool,
+        copy: bool,
     },
     PressSurface {
         at: f64,
@@ -1177,6 +1199,7 @@ pub(crate) enum Msg {
     PanAcross(f64),
     Moved {
         shifted: bool,
+        copying: bool,
         at: f64,
         y: f64,
         held: bool,
@@ -2357,8 +2380,11 @@ impl Component for Tracks {
                 snippet,
                 grab,
                 extend,
+                copy,
             } => {
-                if extend {
+                let draggable = self.draggable(snippet);
+
+                if extend && !(copy && draggable) {
                     if !self.selected.remove(&snippet) {
                         self.selected.insert(snippet);
                     }
@@ -2366,19 +2392,24 @@ impl Component for Tracks {
                     return true;
                 }
 
-                if !self.selected.contains(&snippet) {
+                let selected = self.selected.contains(&snippet);
+
+                if !selected && !extend {
                     self.selected.clear();
-                    self.selected.insert(snippet);
                 }
+
+                self.selected.insert(snippet);
 
                 let grab = self.frames_of(grab);
 
                 let lane = self.lane_of(snippet).unwrap_or(0);
 
-                self.pressed = self.draggable(snippet).then_some(Gesture::Take {
+                self.pressed = draggable.then_some(Gesture::Take {
                     snippet,
                     grab,
                     lane,
+                    extend,
+                    selected,
                 });
                 true
             }
@@ -2667,6 +2698,7 @@ impl Component for Tracks {
                 y,
                 held,
                 shifted,
+                copying,
             } => {
                 self.shifted = shifted;
 
@@ -2762,6 +2794,7 @@ impl Component for Tracks {
                         snippet,
                         grab: from,
                         lane,
+                        ..
                     }) => {
                         let over = self.lane_at(y);
 
@@ -2772,18 +2805,22 @@ impl Component for Tracks {
                             from_lane: lane,
                             to_lane: lane,
                             restack: 0,
+                            copy: copying,
                         });
 
                         let mut drag = Drag {
                             to,
                             to_lane: over.unwrap_or(was.to_lane),
                             restack: 0,
+                            copy: copying,
                             ..was
                         };
 
                         self.drag = Some(drag);
 
-                        drag.restack = self.pushed(drag, y);
+                        if !copying {
+                            drag.restack = self.pushed(drag, y);
+                        }
 
                         self.drag = Some(drag);
 
@@ -3236,6 +3273,20 @@ impl Component for Tracks {
                 }
 
                 let Some(drag) = self.drag.take() else {
+                    if let Some(Gesture::Take {
+                        snippet,
+                        extend: true,
+                        selected,
+                        ..
+                    }) = pressed
+                    {
+                        if selected {
+                            self.selected.remove(&snippet);
+                        }
+
+                        return true;
+                    }
+
                     if let Some(Gesture::Take { snippet, .. }) = pressed
                         && self.selected.len() > 1
                     {
@@ -3255,27 +3306,53 @@ impl Component for Tracks {
                     return true;
                 }
 
-                let moves = {
+                let landed = {
                     let tracks = self.global.tracks().borrow();
                     let column = tracks.values().map(|t| t.id).collect::<Vec<_>>();
-                    let mut moves = Vec::new();
+                    let mut landed = Vec::new();
 
                     for (lane, track) in tracks.values().enumerate() {
                         let to = column.get(lane.saturating_add_signed(lanes)).copied();
 
                         for snippet in track.snippets.values() {
-                            if self.selected.contains(&snippet.id) {
-                                moves.push(api::MoveSnippetRequest {
-                                    snippet_id: snippet.id,
-                                    at: snippet.at.saturating_add_signed(delta),
-                                    track_id: to,
-                                });
+                            if self.selected.contains(&snippet.id)
+                                && !(drag.copy && snippet.recording)
+                            {
+                                landed.push((
+                                    snippet.id,
+                                    snippet.at.saturating_add_signed(delta),
+                                    to,
+                                ));
                             }
                         }
                     }
 
-                    moves
+                    landed
                 };
+
+                if drag.copy {
+                    self.global.copy_snippets(
+                        landed
+                            .into_iter()
+                            .map(|(snippet_id, at, track_id)| api::CopySnippetRequest {
+                                snippet_id,
+                                at,
+                                track_id,
+                            })
+                            .collect(),
+                    );
+
+                    return true;
+                }
+
+                let moves = landed
+                    .into_iter()
+                    .map(|(snippet_id, at, track_id)| api::MoveSnippetRequest {
+                        snippet_id,
+                        at,
+                        track_id,
+                    })
+                    .collect();
 
                 self.global.move_snippets(
                     moves,
@@ -3450,6 +3527,7 @@ impl Component for Tracks {
                 y: down_of(&lanes_ref, &e)?,
                 held: e.buttons() != 0,
                 shifted: e.shift_key(),
+                copying: e.ctrl_key() || e.meta_key(),
             })
         });
 
@@ -4004,6 +4082,8 @@ mod tests {
             snippet,
             grab: 10,
             lane: 0,
+            extend: false,
+            selected: true,
         });
         let mut drag = Some(Drag {
             snippet,
@@ -4012,6 +4092,7 @@ mod tests {
             from_lane: 0,
             to_lane: 1,
             restack: 2,
+            copy: false,
         });
         assert!(cancel_take(&mut pressed, &mut drag));
         assert!(pressed.is_none() && drag.is_none());

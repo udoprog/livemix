@@ -3173,6 +3173,7 @@ shortcuts-pick-take = Select a take
 shortcuts-add-take = Add a take to the selection
 shortcuts-sweep-takes = Drag to select takes
 shortcuts-move-take = Move a take in time or to another track
+shortcuts-copy-take = Copy a take to where it is dropped, in time or on another track
 shortcuts-trim-take = Trim a take's start or end
 shortcuts-move-lane = Reorder a track
 shortcuts-seek = Move the playhead

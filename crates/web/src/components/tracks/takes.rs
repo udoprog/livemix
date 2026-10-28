@@ -172,7 +172,7 @@ impl Tracks {
                 data-snippet={snippet_id.to_string()}
                 data-at={at.to_string()}
                 data-len={snippet.len().to_string()}
-                key={snippet_id}
+                key={take.key()}
                 {onpointerdown}
                 {oncontextmenu}
                 {title}

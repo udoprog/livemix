@@ -326,6 +326,12 @@ pub(crate) const BINDINGS: &[Binding] = &[
         description: "shortcuts-move-take",
     },
     Binding {
+        id: "copy-take",
+        area: Area::Timeline,
+        chords: &[Chord::on(CTRL, Act::Drag, On::Take)],
+        description: "shortcuts-copy-take",
+    },
+    Binding {
         id: "trim-take",
         area: Area::Timeline,
         chords: &[Chord::on(BARE, Act::Drag, On::TakeEdge)],
