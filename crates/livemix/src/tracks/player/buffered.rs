@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 
 use super::{Frames, Player, ReadResult, Source};
 use crate::tracks::file::incremental::Reader;
-use crate::tracks::{Consumer, Files, Producer, Ring};
+use crate::tracks::{Consumer, Files, Producer, Ring, file, flac, wav};
 
 #[cfg(test)]
 mod tests;
@@ -72,7 +72,7 @@ impl Buffered {
         path: PathBuf,
         insertion: api::Insertion,
     ) -> Result<Arc<Player>> {
-        let mut reader = Reader::open(files.storage(), &path)?;
+        let mut reader = Stream::open(&files, &path)?;
         reader.read_available(&mut [], false)?;
         let spec = reader.spec().context("WAV header is unavailable")?;
         let channels = u8::try_from(spec.channels)
@@ -242,7 +242,7 @@ impl Frames for Cursor {
 struct Worker {
     control: Weak<Control>,
     producer: Producer,
-    reader: Option<Reader>,
+    reader: Option<Stream>,
     position: u64,
     generation: u64,
     failed: bool,
@@ -256,7 +256,7 @@ impl Worker {
             self.generation = generation;
             self.position = control.requested.load(Ordering::Relaxed);
             if let Some(reader) = &mut self.reader {
-                reader.seek(self.position);
+                reader.seek(self.position)?;
             }
             control.end.store(u64::MAX, Ordering::Release);
             control.acknowledged.store(generation, Ordering::Release);
@@ -268,8 +268,8 @@ impl Worker {
             return Ok(());
         }
         if self.reader.is_none() {
-            let mut reader = Reader::open(source.files.storage(), &source.path)?;
-            reader.seek(self.position);
+            let mut reader = Stream::open(&source.files, &source.path)?;
+            reader.seek(self.position)?;
             self.reader = Some(reader);
         }
         let Some(reader) = &mut self.reader else {
@@ -308,5 +308,67 @@ impl Worker {
             }
         }
         Ok(())
+    }
+}
+
+/// A take as the worker reads it: a WAV through the incremental reader, which
+/// also follows one still being recorded, or a finished FLAC.
+enum Stream {
+    Wav(Reader),
+    Flac(flac::Reader),
+}
+
+impl Stream {
+    fn open(files: &Files, path: &std::path::Path) -> Result<Self> {
+        if !file::is_flac(path) {
+            return Ok(Self::Wav(Reader::open(files.storage(), path)?));
+        }
+
+        let handle = files
+            .storage()
+            .open(path)
+            .with_context(|| format!("Opening {}", path.display()))?;
+        let reader = flac::Reader::new(handle).context("FLAC header is unavailable")?;
+        Ok(Self::Flac(reader))
+    }
+
+    fn spec(&self) -> Option<wav::WavSpec> {
+        match self {
+            Self::Wav(reader) => reader.spec(),
+            Self::Flac(reader) => Some(reader.spec()),
+        }
+    }
+
+    fn final_frames(&self) -> Option<u64> {
+        match self {
+            Self::Wav(reader) => reader.final_frames(),
+            Self::Flac(reader) => Some(reader.duration()),
+        }
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<()> {
+        match self {
+            Self::Wav(reader) => {
+                reader.seek(frame);
+                Ok(())
+            }
+            Self::Flac(reader) => reader.seek(frame),
+        }
+    }
+
+    /// A FLAC is only ever a finished take, so `recording` does not apply.
+    fn read_available(&mut self, out: &mut [f32], recording: bool) -> Result<ReadResult> {
+        match self {
+            Self::Wav(reader) => reader.read_available(out, recording),
+            Self::Flac(reader) => {
+                let width = usize::from(reader.spec().channels.max(1));
+                let whole = out.len() / width * width;
+                let read = reader.read(&mut out[..whole])?;
+                Ok(ReadResult {
+                    frames: read / width,
+                    finished: reader.finished(),
+                })
+            }
+        }
     }
 }

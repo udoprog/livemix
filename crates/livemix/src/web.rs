@@ -261,7 +261,9 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
         "Player load was superseded" => api::TakePlayerError::Busy,
         "Bus has no audio channels" | "Port has no audio channels" => api::TakePlayerError::NoAudio,
         "No take is loaded" | "No such bus" | "No such port" => api::TakePlayerError::Missing,
-        "WAV header is unavailable" => api::TakePlayerError::Unreadable,
+        "WAV header is unavailable" | "FLAC header is unavailable" => {
+            api::TakePlayerError::Unreadable
+        }
         "unsupported player channel count" => api::TakePlayerError::UnsupportedChannels,
         "completed WAV has no final length" => api::TakePlayerError::Unreadable,
         "take is too long to load into memory" => api::TakePlayerError::TooLong,
@@ -6193,6 +6195,10 @@ mod tests {
                 api::TakePlayerError::Unreadable,
             ),
             (
+                "FLAC header is unavailable",
+                api::TakePlayerError::Unreadable,
+            ),
+            (
                 "unsupported player channel count",
                 api::TakePlayerError::UnsupportedChannels,
             ),
@@ -7632,7 +7638,7 @@ mod tests {
             "the recorded frame count should follow the repaired file"
         );
 
-        let reader = file::open(&*memory, std::path::Path::new("/takes/wrapped.wav")).unwrap();
+        let reader = file::open_wav(&*memory, std::path::Path::new("/takes/wrapped.wav")).unwrap();
         assert_eq!(
             reader.header_mismatch(),
             None,

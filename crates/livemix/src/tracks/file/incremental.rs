@@ -301,7 +301,7 @@ mod tests {
         reader.seek(0);
         poll(&mut reader, &mut out, false, 2, false);
         assert_eq!(out[..4], [0.25, -0.5, 0.75, -1.0]);
-        let mut finished = super::super::open(&Disk, &path).unwrap();
+        let mut finished = super::super::open_wav(&Disk, &path).unwrap();
         assert_eq!(finished.duration(), 5);
         assert_eq!(finished.samples::<f32>().count(), 10);
     }

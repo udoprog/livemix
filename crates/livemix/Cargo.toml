@@ -69,6 +69,7 @@ mime_guess = { version = "2.0.5", default-features = false }
 clap = { version = "4.5.45", features = ["derive", "string"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }
 directories-next = "2.0.0"
+symphonia = { version = "0.5.5", default-features = false, features = ["flac"] }
 
 [dev-dependencies]
 sweep = { path = "../sweep" }
@@ -78,6 +79,7 @@ divan = "0.1.21"
 # `crates/e2e` already reads a downloaded export with -- so a unit test can
 # prove a real zip reader accepts the zip64 records without a browser.
 zip = { version = "8.6.0", default-features = false }
+flacenc = { version = "0.5.1", default-features = false }
 
 [[bench]]
 name = "cycle"

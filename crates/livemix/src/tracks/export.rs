@@ -818,4 +818,74 @@ mod tests {
 
         Ok(())
     }
+
+    /// **A take kept as FLAC exports the very same WAV as the take kept as a
+    /// WAV**, alone and as part of its whole lane.
+    #[test]
+    fn a_flac_take_exports_the_same_wav_as_its_wav() -> anyhow::Result<()> {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        use super::{render, take};
+        use crate::storage::Memory;
+        use crate::tracks::{flac, wav};
+
+        const FRAMES: u64 = 10_000;
+
+        let config = crate::config::Config::new();
+        let memory = Arc::new(Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone())?;
+        let state = shared.shared();
+        state.set_tracks_directory(PathBuf::from("/takes"));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a track");
+        state
+            .tracks()
+            .lock()
+            .get_mut(&track_id)
+            .expect("the track")
+            .name = String::from("Lane");
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .expect("a recording");
+        state.finish_recording(recording_id, snippet_id, FRAMES);
+
+        let samples = flac::testing::noise(FRAMES as usize * 2, 24);
+        flac::testing::write_pair(
+            &*memory,
+            Path::new("/takes/take.wav"),
+            Path::new("/takes/take.flac"),
+            &samples,
+            2,
+            24,
+        );
+
+        let export = |file: &str| -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+            {
+                let mut recordings = state.recordings().lock();
+                let recording = recordings.get_mut(&recording_id).expect("the recording");
+                recording.file = file.to_string();
+                recording.format = api::SampleFormat::Int24;
+            }
+
+            let one = take(&shared, snippet_id)?.expect("an audio take");
+            let lane = render(&shared, track_id)?.expect("a lane with audio");
+            Ok((one.bytes, lane.bytes))
+        };
+
+        let (from_wav, lane_from_wav) = export("take.wav")?;
+        let (from_flac, lane_from_flac) = export("take.flac")?;
+
+        let mut reader = wav::Reader::new(std::io::Cursor::new(&from_flac))?;
+        assert_eq!(reader.duration(), FRAMES);
+        let first = reader.samples::<f32>().next().expect("a sample")?;
+        assert_eq!(first, samples[0] as f32 / 8_388_608.0);
+
+        assert!(from_wav == from_flac, "the single take exports differ");
+        assert!(lane_from_wav == lane_from_flac, "the lane exports differ");
+
+        Ok(())
+    }
 }

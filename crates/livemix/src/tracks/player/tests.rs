@@ -643,6 +643,44 @@ fn finished_take_restarts_and_seeks_through_the_stream() {
     assert_eq!(heard, samples);
 }
 
+/// **A finished FLAC take plays and seeks like the same take as a WAV.**
+#[test]
+fn finished_flac_take_streams_and_seeks_like_its_wav() {
+    let memory = Memory::new();
+    let ints: Vec<_> = crate::tracks::flac::testing::noise(3_000, 16)
+        .into_iter()
+        .map(|sample| if sample == 0 { 1 } else { sample })
+        .collect();
+    crate::tracks::flac::testing::write_pair(
+        &memory,
+        Path::new("/takes/done.wav"),
+        Path::new("/takes/done.flac"),
+        &ints,
+        1,
+        16,
+    );
+    let samples: Vec<_> = ints.iter().map(|&n| n as f32 / 32_768.0).collect();
+
+    let player = completed(memory, "/takes/done.flac").unwrap();
+    let state = player.state(48_000, 0);
+    assert_eq!((state.position, state.frames), (0, 3_000));
+    player.command(Command::Play);
+    assert_eq!(drain(&player, 3_000), samples);
+    assert!(!player.state(48_000, 0).playing);
+
+    let mut playback = player.attach();
+    let poll = || player.source.poll(&Default::default());
+    player.command(Command::Seek(2_500));
+    player.command(Command::Play);
+    let mut heard = Vec::new();
+    for _ in 0..200 {
+        poll();
+        heard.extend(render(&mut playback, 48_000));
+    }
+    let heard: Vec<_> = heard.into_iter().filter(|&s| s != 0.0).collect();
+    assert_eq!(heard, samples[2_500..]);
+}
+
 #[tokio::test]
 async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loads() {
     let config = crate::config::Config::new();

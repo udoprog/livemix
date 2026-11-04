@@ -4,19 +4,86 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use api::RecordingId;
+use musli::{Decode, Encode};
 
 use crate::storage::{Handle, Storage};
 
-use super::wav;
+use super::{flac, wav};
 
 pub(crate) mod incremental;
 
-/// A take being written, and one being read.
+/// A take being written.
 pub(crate) type Writer = wav::Writer<BufWriter<Box<dyn Handle>>>;
-pub(crate) type Reader = wav::Reader<BufReader<Box<dyn Handle>>>;
-use musli::{Decode, Encode};
+pub(crate) type WavReader = wav::Reader<BufReader<Box<dyn Handle>>>;
+
+/// A take being read, in whichever container its file is kept.
+pub(crate) enum Reader {
+    Wav(WavReader),
+    Flac(flac::Reader),
+}
+
+impl Reader {
+    pub(crate) fn spec(&self) -> wav::WavSpec {
+        match self {
+            Reader::Wav(reader) => reader.spec(),
+            Reader::Flac(reader) => reader.spec(),
+        }
+    }
+
+    pub(crate) fn duration(&self) -> u64 {
+        match self {
+            Reader::Wav(reader) => reader.duration(),
+            Reader::Flac(reader) => reader.duration(),
+        }
+    }
+
+    pub(crate) fn seek(&mut self, frame: u64) -> Result<()> {
+        match self {
+            Reader::Wav(reader) => reader.seek(frame),
+            Reader::Flac(reader) => reader.seek(frame),
+        }
+    }
+
+    /// Fill `out` with interleaved samples from the current position, scaled
+    /// to -1..1, returning how many were read.
+    ///
+    /// A WAV is scaled by the recording's own `format`, as it always has been.
+    /// A FLAC holds integers only, so it is scaled by its own bit depth
+    /// whatever `format` says.
+    fn read(&mut self, format: api::SampleFormat, out: &mut [f32]) -> Result<usize> {
+        let reader = match self {
+            Reader::Wav(reader) => reader,
+            Reader::Flac(reader) => return reader.read(out),
+        };
+
+        let mut read = 0;
+
+        if format.is_float() {
+            for (n, sample) in reader.samples::<f32>().take(out.len()).enumerate() {
+                out[n] = sample.context("Reading a sample")?;
+                read = n + 1;
+            }
+        } else {
+            let scale = format.scale();
+
+            for (n, sample) in reader.samples::<i32>().take(out.len()).enumerate() {
+                out[n] = sample.context("Reading a sample")? as f32 / scale;
+                read = n + 1;
+            }
+        }
+
+        Ok(read)
+    }
+}
+
+/// Whether the take at `path` is kept as FLAC rather than WAV. A recording's
+/// file names its container, so this goes by the name alone.
+pub(crate) fn is_flac(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case(flac::FLAC))
+}
 
 /// How many frames one bucket of the finest level stands for, and how many
 /// levels a summary is kept at.
@@ -494,8 +561,25 @@ pub(crate) fn create(
         .with_context(|| anyhow::anyhow!("Opening {} for writing", path.display()))
 }
 
-/// Open a take for reading.
+/// Open a take for reading, as a WAV or a FLAC by its file's name.
 pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
+    if !is_flac(path) {
+        return Ok(Reader::Wav(open_wav(storage, path)?));
+    }
+
+    let file = storage
+        .open(path)
+        .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
+
+    let reader = flac::Reader::new(file)
+        .with_context(|| anyhow::anyhow!("Reading the header of {}", path.display()))?;
+
+    Ok(Reader::Flac(reader))
+}
+
+/// Open a take that must be a WAV, for what only a WAV has: its header's
+/// own account of its length, and a repair.
+pub(crate) fn open_wav(storage: &dyn Storage, path: &Path) -> Result<WavReader> {
     let file = storage
         .open(path)
         .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
@@ -530,23 +614,7 @@ pub(crate) fn read_frames(
         .seek(offset)
         .with_context(|| anyhow::anyhow!("Seeking to frame {offset}"))?;
 
-    let mut read = 0;
-
-    if format.is_float() {
-        for (n, sample) in reader.samples::<f32>().take(out.len()).enumerate() {
-            out[n] = sample.context("Reading a sample")?;
-            read = n + 1;
-        }
-    } else {
-        let scale = format.scale();
-
-        for (n, sample) in reader.samples::<i32>().take(out.len()).enumerate() {
-            out[n] = sample.context("Reading a sample")? as f32 / scale;
-            read = n + 1;
-        }
-    }
-
-    Ok(read / channels)
+    Ok(reader.read(format, out)? / channels)
 }
 
 /// The same, for a take that is not as wide as where it is going.
@@ -670,42 +738,20 @@ pub(crate) fn rebuild_peaks_with_progress(
     let mut published = 0usize;
     let mut bucket_seen = peaks.shape().0;
 
-    let scale = format.scale();
+    loop {
+        let read = reader
+            .read(format, &mut block[n..])
+            .context("Reading the take's audio")?;
+        n += read;
+        samples += read as u64;
 
-    let mut fold = |sample: Result<f32>,
-                    peaks: &mut PeakWriter,
-                    n: &mut usize,
-                    published: &mut usize,
-                    bucket_seen: &mut u32|
-     -> Result<()> {
-        block[*n] = sample?;
-        *n += 1;
-        samples += 1;
-
-        if *n == block.len() {
+        if n == block.len() {
             peaks.push(&block);
-            *n = 0;
-            publish_progress(peaks, published, bucket_seen, &mut progress);
+            n = 0;
+            publish_progress(&peaks, &mut published, &mut bucket_seen, &mut progress);
             measured(samples / u64::from(channels.max(1)), total);
-        }
-
-        Ok(())
-    };
-
-    if format.is_float() {
-        for sample in reader.samples::<f32>() {
-            fold(
-                sample.context("Reading a sample"),
-                &mut peaks,
-                &mut n,
-                &mut published,
-                &mut bucket_seen,
-            )?;
-        }
-    } else {
-        for sample in reader.samples::<i32>() {
-            let sample = sample.context("Reading a sample").map(|s| s as f32 / scale);
-            fold(sample, &mut peaks, &mut n, &mut published, &mut bucket_seen)?;
+        } else if read == 0 {
+            break;
         }
     }
 
@@ -936,7 +982,9 @@ pub(crate) fn check(
     let reader = open(storage, audio)?;
     let mut issues = Vec::new();
 
-    if let Some((declared_frames, actual_frames)) = reader.header_mismatch() {
+    if let Reader::Wav(reader) = &reader
+        && let Some((declared_frames, actual_frames)) = reader.header_mismatch()
+    {
         issues.push(FileIssue::HeaderLength {
             declared_frames,
             actual_frames,
@@ -1033,7 +1081,14 @@ pub(crate) fn repair(
 ) -> Result<u64> {
     let path = directory.join(file);
 
-    let mut reader = open(storage, &path)?;
+    if is_flac(&path) {
+        bail!(
+            "{} is a FLAC take, which has no header to repair",
+            path.display()
+        );
+    }
+
+    let mut reader = open_wav(storage, &path)?;
 
     if reader.unsupported_layout() && accept_loss != Some(reader.loss_token()) {
         return Err(anyhow::Error::new(LossPreviewMismatch).context(format!(
@@ -1642,7 +1697,7 @@ mod tests {
         use crate::storage::{Memory, Storage};
         use crate::tracks::wav;
 
-        use super::super::{FileIssue, check, open, rebuild_peaks, repair, store_peaks};
+        use super::super::{FileIssue, check, open_wav, rebuild_peaks, repair, store_peaks};
 
         const DIR: &str = "/takes";
         fn summary() -> std::path::PathBuf {
@@ -1951,7 +2006,7 @@ mod tests {
                 .expect("the exact accepted token should be honored");
             assert_eq!(frames, 50);
 
-            let reader = open(&storage, &Path::new(DIR).join("extra.wav")).unwrap();
+            let reader = open_wav(&storage, &Path::new(DIR).join("extra.wav")).unwrap();
             assert!(
                 !reader.unsupported_layout(),
                 "the rewrite should have dropped the LIST chunk it warned about"
@@ -2043,7 +2098,7 @@ mod tests {
             let frames = repair(&storage, Path::new(DIR), "wrapped.wav", None).unwrap();
             assert_eq!(frames, 50);
 
-            let mut reader = open(&storage, &Path::new(DIR).join("wrapped.wav")).unwrap();
+            let mut reader = open_wav(&storage, &Path::new(DIR).join("wrapped.wav")).unwrap();
             assert_eq!(
                 reader.header_mismatch(),
                 None,
@@ -2146,7 +2201,7 @@ mod tests {
                 .expect("the exact accepted token should be honored");
             assert_eq!(frames, 50);
 
-            let reader = open(&storage, &Path::new(DIR).join("masked.wav")).unwrap();
+            let reader = open_wav(&storage, &Path::new(DIR).join("masked.wav")).unwrap();
             assert!(
                 !reader.unsupported_layout(),
                 "the rewrite should have replaced the mask with the writer's own zeroed one"

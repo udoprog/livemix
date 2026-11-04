@@ -7,6 +7,7 @@ pub(crate) use self::ring::{
 };
 
 pub(crate) mod file;
+pub(crate) mod flac;
 
 pub(crate) mod wav;
 
