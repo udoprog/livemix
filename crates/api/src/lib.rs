@@ -1024,6 +1024,12 @@ api::define! {
         type Response<'de> = RemoveRecordingResponse;
     }
 
+    pub type ConvertRecording;
+    impl Endpoint for ConvertRecording {
+        impl Request for ConvertRecordingRequest;
+        type Response<'de> = ConvertRecordingResponse;
+    }
+
     pub type DeleteRecording;
     impl Endpoint for DeleteRecording {
         impl Request for DeleteRecordingRequest;

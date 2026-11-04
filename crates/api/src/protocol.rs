@@ -2999,6 +2999,7 @@ pub enum RecordingHistoryAction {
     Retired,
     Restored,
     Relinked,
+    Converted,
 }
 
 /// Whether an operation completed and, when it did not, why.
@@ -3190,6 +3191,9 @@ pub enum RetiredPass {
     /// goes back into the library under its own id rather than onto a fresh
     /// lane, so whatever still named it plays again.
     LibraryRemoved,
+    /// A WAV replaced by the FLAC its recording was converted to. Restoring
+    /// one brings it back as a recording of its own, beside the FLAC one.
+    Converted,
 }
 
 /// Ask for every take that has been set aside and not yet removed for good.
@@ -3689,6 +3693,31 @@ pub struct RemoveRecordingRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct DeleteRecordingRequest {
     pub recording_id: RecordingId,
+}
+
+/// **Convert a WAV recording in the Library to FLAC.** The FLAC is checked
+/// against the WAV before the recording is pointed at it, and the WAV is
+/// then put in Trash under [`RetiredPass::Converted`]. Refused for a
+/// recording still being written, removed, or naming no file.
+#[derive(Debug, Encode, Decode)]
+pub struct ConvertRecordingRequest {
+    pub recording_id: RecordingId,
+}
+
+/// Whether a conversion ran, and why not when it did not.
+#[derive(Debug, Encode, Decode)]
+pub struct ConvertRecordingResponse {
+    pub converted: bool,
+    pub refusal: Option<ActionRefusal>,
+}
+
+impl Default for ConvertRecordingResponse {
+    fn default() -> Self {
+        Self {
+            converted: false,
+            refusal: Some(ActionRefusal::Failed),
+        }
+    }
 }
 
 /// Whether a removal ran, and why not when it did not.

@@ -802,6 +802,7 @@ e2e::harness! {
         a_recording_removed_without_its_audio_is_in_trash,
         trash_names_a_recording_as_the_library_does,
         trash_sorts_by_its_column_headings,
+        a_recording_is_converted_to_flac_and_its_wav_goes_to_trash,
     },
     library_failure_report::{
         failed_uploads_open_a_scrollable_keyboard_report,

@@ -100,6 +100,7 @@ pub(crate) fn operation_label(
                 api::RecordingHistoryAction::Retired => "recording-operation-removing",
                 api::RecordingHistoryAction::Restored => "recording-operation-restoring",
                 api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
+                api::RecordingHistoryAction::Converted => "recording-operation-converting",
             })
             .into();
     }
@@ -112,6 +113,7 @@ pub(crate) fn operation_label(
         api::RecordingHistoryAction::Retired => "library-history-retired",
         api::RecordingHistoryAction::Restored => "library-history-restored",
         api::RecordingHistoryAction::Relinked => "library-history-relinked",
+        api::RecordingHistoryAction::Converted => "library-history-converted",
     })
     .into()
 }

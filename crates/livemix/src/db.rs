@@ -2764,6 +2764,7 @@ fn retired_pass_key(pass: api::RetiredPass) -> &'static str {
         api::RetiredPass::AfterRecording => "after-recording",
         api::RetiredPass::Forgotten => "forgotten",
         api::RetiredPass::LibraryRemoved => "library-removed",
+        api::RetiredPass::Converted => "converted",
     }
 }
 
@@ -2774,6 +2775,7 @@ fn retired_pass_from_key(key: &str) -> api::RetiredPass {
         "after-recording" => api::RetiredPass::AfterRecording,
         "forgotten" => api::RetiredPass::Forgotten,
         "library-removed" => api::RetiredPass::LibraryRemoved,
+        "converted" => api::RetiredPass::Converted,
         _ => api::RetiredPass::Startup,
     }
 }

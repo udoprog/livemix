@@ -44,6 +44,7 @@ pub(crate) fn recording_progress(props: &Props) -> Html {
             api::RecordingHistoryAction::Restored => "recording-operation-restoring",
             api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
             api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
+            api::RecordingHistoryAction::Converted => "recording-operation-converting",
         }
     });
     let value = measured

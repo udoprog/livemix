@@ -395,10 +395,13 @@ impl Component for LibraryRemoved {
                 api::RetiredPass::AfterRecording => "retired-pass-after-recording",
                 api::RetiredPass::Forgotten => "retired-pass-forgotten",
                 api::RetiredPass::LibraryRemoved => "retired-pass-library-removed",
+                api::RetiredPass::Converted => "retired-pass-converted",
             });
 
             let restore_label = self.l10n.text(match take.pass {
-                api::RetiredPass::LibraryRemoved => "retired-restore-library-action",
+                api::RetiredPass::LibraryRemoved | api::RetiredPass::Converted => {
+                    "retired-restore-library-action"
+                }
                 _ => "retired-restore-action",
             });
 

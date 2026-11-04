@@ -6,6 +6,10 @@
 //! for sample, the recording is pointed at the FLAC, and only then is the
 //! WAV removed. A crash anywhere before that last step leaves the WAV in
 //! place and named, and one after it leaves the FLAC.
+//!
+//! A take converted from the Library goes the same way, except that its WAV
+//! is put in Trash rather than removed. Restoring it from there brings it
+//! back as a recording of its own beside the FLAC one, which keeps playing.
 
 use std::path::Path;
 
@@ -21,6 +25,15 @@ use super::{file, flac};
 /// of reading and encoding, and several lanes stopping together should not
 /// take every core from the rest of the desk.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What becomes of a take's WAV once the recording reads from its FLAC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Replaced {
+    /// Removed: it was only ever the take being recorded.
+    Removed,
+    /// Put in Trash, where it can be restored.
+    Trashed,
+}
 
 /// What became of a take asked to be compressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +66,19 @@ pub(crate) fn spawn_owed(shared: &Shared) {
 /// **Compress one finished take to FLAC.** On any failure the FLAC is
 /// removed and the WAV take stays exactly as it was.
 pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
+    to_flac(shared, recording_id, Replaced::Removed).await
+}
+
+/// **Convert a WAV take in the Library to FLAC**, putting its WAV in Trash.
+pub(crate) async fn convert(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
+    to_flac(shared, recording_id, Replaced::Trashed).await
+}
+
+async fn to_flac(
+    shared: &Shared,
+    recording_id: RecordingId,
+    replaced: Replaced,
+) -> Result<Compressed> {
     let _one = ONE_AT_A_TIME.lock().await;
 
     let state = shared.shared();
@@ -94,23 +120,42 @@ pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Re
     encoded.with_context(|| format!("Compressing {}", wav.display()))?;
 
     let moving = shared.clone();
+    let switched = wav_file.clone();
 
-    state
+    let compressed = state
         .library_work()
         .run("take-compress-switch", move || {
-            switch(&moving, recording_id, &wav_file, &flac_file)
+            switch(&moving, recording_id, &switched, &flac_file, replaced)
         })
         .await
-        .context("The switch to FLAC did not finish")?
+        .context("The switch to FLAC did not finish")??;
+
+    if compressed == Compressed::Flac && replaced == Replaced::Trashed {
+        let pass = api::RetiredPass::Converted;
+        let directory = files.directory().to_owned();
+        let recorded = super::retired::record(state.db().as_ref(), &directory, &wav, pass).await;
+        let storage = files.storage.clone();
+
+        blocking::spawn("take-compress-trash", move || {
+            super::retired::retire(&*storage, &directory, &wav, pass, recorded)
+        })
+        .await
+        .context("Putting the converted WAV in Trash did not finish")?
+        .with_context(|| format!("Putting {wav_file} in Trash"))?;
+    }
+
+    Ok(compressed)
 }
 
-/// Point the recording at its FLAC and remove the WAV, under the Library's
-/// admission so no move, removal or relink runs at the same time.
+/// Point the recording at its FLAC, removing the WAV when that is what
+/// becomes of it, under the Library's admission so no move, removal or
+/// relink runs at the same time.
 fn switch(
     shared: &Shared,
     recording_id: RecordingId,
     wav_file: &str,
     flac_file: &str,
+    replaced: Replaced,
 ) -> Result<Compressed> {
     let state = shared.shared();
     let files = state.track_files();
@@ -141,6 +186,10 @@ fn switch(
             state.switch_recording_file(recording_id, flac_file, wav_file);
             anyhow::bail!("Could not record the switch to FLAC: {error:?}");
         }
+    }
+
+    if replaced == Replaced::Trashed {
+        return Ok(Compressed::Flac);
     }
 
     if let Err(error) = storage.remove(&wav) {

@@ -597,3 +597,62 @@ pub async fn trash_names_a_recording_as_the_library_does(
 
     Ok(())
 }
+
+/// **Convert to FLAC replaces a recording's WAV with a FLAC**: the recording
+/// stays in the Library, now kept as FLAC, its WAV goes to Trash, and
+/// restoring that WAV brings it back as a second recording beside it.
+#[tracing::instrument(skip_all)]
+pub async fn a_recording_is_converted_to_flac_and_its_wav_goes_to_trash(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const CONVERT: &str = "[data-test='library-menu-convert']";
+
+    let id = session.add_take("one.wav", 44_100, 4_410)?;
+    let wav = session.take_path(id);
+    let flac = wav.with_extension("flac");
+    let row = format!("{LIBRARY_ROW}[data-recording-id='{id}']");
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    driver.context_press_nth(&row, 0).await?;
+    driver.wait_count(CONVERT, 1).await?;
+    driver.press_nth(CONVERT, 0).await?;
+
+    driver
+        .wait_until("the recording to be kept as FLAC", async || {
+            Ok(session.storage().exists(&flac))
+        })
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    ensure!(
+        session.storage().exists(&wav),
+        "the WAV is set aside in Trash, not deleted"
+    );
+
+    driver.context_press_nth(&row, 0).await?;
+    driver
+        .wait_count("[data-test='library-menu-details']", 1)
+        .await?;
+    driver.wait_count(CONVERT, 0).await?;
+    driver.close_menu().await?;
+
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 1).await?;
+    driver
+        .press_nth("[data-test='library-removed-restore']", 0)
+        .await?;
+    driver.wait_count(REMOVED_ROW, 0).await?;
+    driver
+        .press_nth("[data-test='library-removed-back']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 2).await?;
+    ensure!(
+        session.storage().exists(&flac),
+        "restoring the WAV leaves the FLAC recording as it is"
+    );
+
+    Ok(())
+}

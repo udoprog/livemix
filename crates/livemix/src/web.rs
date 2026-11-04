@@ -147,6 +147,80 @@ async fn repair_with_history(
     response
 }
 
+async fn convert_with_history(
+    server: &Shared,
+    origin: ChannelId,
+    cache: &crate::tracks::peaks::Cache,
+    id: api::RecordingId,
+) -> api::ConvertRecordingResponse {
+    let shared = server.shared_from(origin);
+    let Some(operation) =
+        begin_recording_operation(&shared, cache, id, api::RecordingHistoryAction::Converted)
+    else {
+        return api::ConvertRecordingResponse {
+            converted: false,
+            refusal: Some(api::ActionRefusal::Busy),
+        };
+    };
+    let response = convert_recording(server, &shared, id).await;
+    finish_recording_operation(&shared, operation, history_outcome(response.refusal), None);
+    response
+}
+
+/// **Convert a WAV recording to FLAC**, its WAV going to Trash; see
+/// [`crate::tracks::compress::convert`].
+async fn convert_recording(
+    server: &Shared,
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> api::ConvertRecordingResponse {
+    fn refused(reason: api::ActionRefusal) -> api::ConvertRecordingResponse {
+        api::ConvertRecordingResponse {
+            converted: false,
+            refusal: Some(reason),
+        }
+    }
+
+    if recording_is_live(shared, recording_id) {
+        return refused(api::ActionRefusal::Recording);
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return refused(api::ActionRefusal::Missing);
+    };
+
+    if recording.removed {
+        return refused(api::ActionRefusal::Removed);
+    }
+
+    if recording.file.is_empty() {
+        return refused(api::ActionRefusal::Missing);
+    }
+
+    let files = shared.track_files();
+    let path = files.directory().join(&recording.file);
+    let storage = files.storage.clone();
+    let present = blocking::spawn("library-recording-present", move || storage.exists(&path))
+        .await
+        .unwrap_or(false);
+
+    if !present {
+        return refused(api::ActionRefusal::Missing);
+    }
+
+    match crate::tracks::compress::convert(server, recording_id).await {
+        Ok(crate::tracks::compress::Compressed::Flac) => api::ConvertRecordingResponse {
+            converted: true,
+            refusal: None,
+        },
+        Ok(crate::tracks::compress::Compressed::Skipped) => refused(api::ActionRefusal::Failed),
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Converting a recording to FLAC");
+            refused(api::ActionRefusal::Failed)
+        }
+    }
+}
+
 async fn remove_with_history(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
@@ -302,6 +376,9 @@ fn launch_restart() -> anyhow::Result<std::process::ChildStdin> {
 
 #[cfg(test)]
 mod concurrent_take_tests;
+
+#[cfg(test)]
+mod convert_tests;
 
 #[cfg(test)]
 mod delete_tests;
@@ -3686,6 +3763,21 @@ impl ws::Handler for MyHandler {
                 }
 
                 outgoing.write(api::RetiredTakeResponse { refusal });
+            }
+            api::Request::ConvertRecording => {
+                let Some(request) = incoming.read::<api::ConvertRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    convert_with_history(&server, origin, &peaks, request.recording_id).await
+                })
+                .await
+                .unwrap_or_default();
+                outgoing.write(response);
             }
             api::Request::RemoveRecording => {
                 let Some(request) = incoming.read::<api::RemoveRecordingRequest>() else {

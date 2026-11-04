@@ -64,6 +64,12 @@ const CARRIES: &str = "application/x-livemix-filed-recording";
 /// last check found a header worth rewriting but blocked on something an
 /// ordinary repair cannot carry through. `check.needs_rewrite` and this are
 /// never both true at once: whichever the file needs, only one is offered.
+/// Whether a recording's file is already kept as FLAC.
+fn is_flac(file: &str) -> bool {
+    file.rsplit_once('.')
+        .is_some_and(|(_, ending)| ending.eq_ignore_ascii_case("flac"))
+}
+
 fn loss_preview(check: &api::CheckRecordingResponse) -> Option<(&[api::RepairLossItem], u64, u64)> {
     check.issues.iter().find_map(|issue| match issue {
         api::FileIssue::UnsupportedForRewrite {
@@ -169,6 +175,8 @@ pub(crate) enum Msg {
     ArmRemove(Option<RecordingId>),
     ArmRemoveSelected,
     RemoveRecording(RecordingId),
+    Convert(RecordingId),
+    Converted(RecordingId, api::ConvertRecordingResponse),
     Removed(RecordingId, api::RemoveRecordingResponse),
     BeginRelink(Option<RecordingId>),
     SetRelinkPath(String),
@@ -395,6 +403,7 @@ pub(crate) struct Library {
     /// keyboard stands.
     more_anchors: HashMap<RecordingId, NodeRef>,
     removing: HashSet<RecordingId>,
+    converting: HashSet<RecordingId>,
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
     /// What the remove warning is about: the recording it was asked from, or
@@ -595,6 +604,7 @@ impl Library {
             || self.checking.contains(&id)
             || self.repairing.contains(&id)
             || self.removing.contains(&id)
+            || self.converting.contains(&id)
             || self.relink.as_ref().is_some_and(|r| r.id == id && r.busy)
             || self
                 .global
@@ -971,6 +981,21 @@ impl Library {
 
     /// Why a removal did not run, in plain words -- same shape as
     /// [`Self::rebuild_refusal_text`].
+    fn convert_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
+        self.l10n
+            .text(match refusal {
+                Some(api::ActionRefusal::Recording) => "library-convert-refused-recording",
+                Some(api::ActionRefusal::Missing) => "library-convert-refused-missing",
+                Some(api::ActionRefusal::Removed) => "library-convert-refused-removed",
+                Some(api::ActionRefusal::Busy) => "library-convert-refused-busy",
+                Some(api::ActionRefusal::Unreadable)
+                | Some(api::ActionRefusal::Stale)
+                | Some(api::ActionRefusal::Failed)
+                | None => "library-convert-refused-failed",
+            })
+            .into()
+    }
+
     fn remove_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
         self.l10n
             .text(match refusal {
@@ -1811,6 +1836,12 @@ impl Library {
             || self
                 .global
                 .recording_running(id, api::RecordingHistoryAction::Retired);
+        let converting = self.converting.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Converted);
+        let convertible =
+            !recording.signal.is_midi() && !is_flac(&recording.file) && !self.file_missing(id);
         let revealing = self.revealing.contains(&id);
         let acting = self.selection.acting_on(id);
         let anchor = if self.details_subject() == Some(id) {
@@ -1840,6 +1871,9 @@ impl Library {
                     if !recording.signal.is_midi() {
                         <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{menu_icon("arrow-path", rebuilding, false)}{self.l10n.text("library-rebuild-action")}</MenuItem>
                         <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{menu_icon("check", checking, false)}{self.l10n.text("library-check-action")}</MenuItem>
+                    }
+                    if convertible {
+                        <MenuItem test="library-menu-convert" disabled={busy} busy={converting} title={self.l10n.text("library-convert-hint")} onclick={link.callback(move |_| Msg::Convert(id))}>{menu_icon("archive-box", converting, false)}{self.l10n.text("library-convert-action")}</MenuItem>
                     }
                     if self.file_missing(id) {
                         <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}>{menu_icon("link", false, false)}{self.l10n.text("library-relink-action")}</MenuItem>
@@ -2542,6 +2576,7 @@ impl Component for Library {
             anchors: HashMap::new(),
             more_anchors: HashMap::new(),
             removing: HashSet::new(),
+            converting: HashSet::new(),
             revealing: HashSet::new(),
             confirm_remove: None,
             remove_set: Vec::new(),
@@ -3451,6 +3486,42 @@ impl Component for Library {
                     relink.problem = Some(problem);
                 }
 
+                true
+            }
+            Msg::Convert(id) => {
+                if self.busy(id) {
+                    return false;
+                }
+                self.converting.insert(id);
+
+                let link = ctx.link().clone();
+                self.global.convert_recording(
+                    id,
+                    link.callback(move |response| Msg::Converted(id, response)),
+                );
+
+                true
+            }
+            Msg::Converted(id, response) => {
+                self.converting.remove(&id);
+                self.menu = None;
+                self.ask_history(ctx, id);
+
+                if !response.converted {
+                    let message = self.convert_refusal_text(response.refusal).to_string();
+
+                    if self
+                        .global
+                        .report_recording_refusal(id, response.refusal, message.clone())
+                    {
+                        self.errors
+                            .emit(Error::new(Message::ConvertingRecording, message));
+                    }
+
+                    return true;
+                }
+
+                self.ask(ctx);
                 true
             }
             Msg::RemoveRecording(id) => {

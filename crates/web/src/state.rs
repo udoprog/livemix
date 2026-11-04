@@ -6361,6 +6361,45 @@ impl Global {
         });
     }
 
+    /// Ask the server to convert one WAV recording to FLAC.
+    pub(crate) fn convert_recording(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<api::ConvertRecordingResponse>,
+    ) {
+        self.when_open(move |state| {
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ConvertRecordingRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::ConvertRecordingResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ConvertingRecording, error));
+                                on_done.emit(api::ConvertRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            state.requests.borrow_mut().push(request);
+        });
+    }
+
     /// Ask the server to remove one recording from the library. The caller is
     /// the one that has to have warned about takes still using it, from
     /// [`api::LibraryRecording::uses`] -- this is only the request/reply.

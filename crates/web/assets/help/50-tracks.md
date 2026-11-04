@@ -221,7 +221,10 @@ FLAC file of about half the size once it stops. The FLAC is checked against
 the WAV before the WAV is removed, so a take is never left without its audio.
 A FLAC holds 24-bit samples, far finer than anything you can hear; a take
 louder than full scale stays a WAV, because a FLAC cannot hold it without
-clipping. Takes recorded before the change stay as they are.
+clipping. Takes recorded before the change stay as they are; to convert one,
+choose **Convert to FLAC** on its menu in the Library. Its WAV goes to
+**Trash**, and restoring it from there brings it back as a recording of its
+own beside the FLAC one.
 
 Waveforms are kept apart from the recordings, in the waveforms folder set
 below the recordings folder. They are made from the recordings, so a change
