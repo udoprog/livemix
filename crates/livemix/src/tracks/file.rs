@@ -14,7 +14,7 @@ use super::{flac, wav};
 
 pub(crate) mod incremental;
 
-/// A take being written.
+/// A take being written as a WAV.
 pub(crate) type Writer = wav::Writer<BufWriter<Box<dyn Handle>>>;
 pub(crate) type WavReader = wav::Reader<BufReader<Box<dyn Handle>>>;
 
@@ -577,6 +577,86 @@ pub(crate) fn create(
 
     wav::Writer::new(BufWriter::new(file), spec(rate, channels))
         .with_context(|| anyhow::anyhow!("Opening {} for writing", path.display()))
+}
+
+/// A take being recorded, in whichever container it is recorded in.
+pub(crate) enum TakeWriter {
+    Wav(Writer),
+    Flac(flac::Writer<BufWriter<Box<dyn Handle>>>),
+}
+
+impl TakeWriter {
+    /// Take interleaved samples. A FLAC clips anything past full scale.
+    pub(crate) fn write(&mut self, samples: &[f32]) -> Result<()> {
+        match self {
+            TakeWriter::Wav(writer) => {
+                for &sample in samples {
+                    writer.write_sample(sample)?;
+                }
+
+                Ok(())
+            }
+            TakeWriter::Flac(writer) => writer.write_float(samples),
+        }
+    }
+
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        match self {
+            TakeWriter::Wav(writer) => writer.flush(),
+            TakeWriter::Flac(writer) => writer.flush(),
+        }
+    }
+
+    pub(crate) fn finalize(self) -> Result<()> {
+        match self {
+            TakeWriter::Wav(writer) => writer.finalize(),
+            TakeWriter::Flac(writer) => writer.finalize().map(drop),
+        }
+    }
+
+    /// Whether anything had to be clipped at full scale to fit.
+    pub(crate) fn clipped(&self) -> bool {
+        match self {
+            TakeWriter::Wav(..) => false,
+            TakeWriter::Flac(writer) => writer.clipped(),
+        }
+    }
+
+    /// The most frames one take is let hold before it is closed out and a
+    /// fresh one started in its place.
+    pub(crate) fn max_frames(&self, channels: u8) -> u64 {
+        match self {
+            TakeWriter::Wav(..) => max_take_frames(channels),
+            TakeWriter::Flac(..) => flac::MAX_FRAMES - flac::BLOCK as u64,
+        }
+    }
+}
+
+/// Open a fresh take for writing in `container`. A FLAC take keeps the
+/// float samples of the graph as [`flac::FLOAT_BITS`]-bit integers.
+pub(crate) fn create_take(
+    storage: &dyn Storage,
+    path: &Path,
+    rate: u32,
+    channels: u8,
+    container: Container,
+) -> Result<TakeWriter> {
+    if container == Container::Wav {
+        return create(storage, path, rate, channels).map(TakeWriter::Wav);
+    }
+
+    let file = storage
+        .create(path)
+        .with_context(|| anyhow::anyhow!("Creating {}", path.display()))?;
+
+    flac::Writer::new(
+        BufWriter::new(file),
+        rate,
+        usize::from(channels.max(1)),
+        flac::FLOAT_BITS,
+    )
+    .map(TakeWriter::Flac)
+    .with_context(|| anyhow::anyhow!("Opening {} for writing", path.display()))
 }
 
 /// Open a take for reading, as a WAV or a FLAC by its file's name.

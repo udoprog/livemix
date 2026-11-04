@@ -39,7 +39,7 @@ struct Recording {
 /// audio take and a MIDI take do not share.
 enum Writing {
     Audio {
-        writer: file::Writer,
+        writer: file::TakeWriter,
         peaks: PeakWriter,
         published: usize,
         published_bucket: u32,
@@ -462,13 +462,13 @@ fn capture_audio(
     }
 
     if let Some(take) = lane.writing_audio.as_ref()
-        && matches!(take.writing, Writing::Audio { .. })
-        && take.frames >= file::max_take_frames(lane.formats.capture.channels)
+        && let Writing::Audio { writer, .. } = &take.writing
+        && take.frames >= writer.max_frames(lane.formats.capture.channels)
     {
         tracing::error!(
             stem = %take.stem,
             frames = take.frames,
-            "A take reached a WAV's real size limit; closing it and \
+            "A take reached its file's real size limit; closing it and \
              starting a new one on the same lane rather than let its header \
              wrap and corrupt the audio on read-back"
         );
@@ -592,7 +592,7 @@ fn capture_audio(
 /// whole capture pass for every other lane too (see 9fe09084).
 #[allow(clippy::too_many_arguments)]
 fn write_capture(
-    writer: &mut file::Writer,
+    writer: &mut file::TakeWriter,
     peaks: &mut PeakWriter,
     frames: &mut u64,
     width: usize,
@@ -619,9 +619,7 @@ fn write_capture(
                 let step = BLOCK.min(gap);
                 let len = step as usize * width;
 
-                for &sample in &silence[..len] {
-                    writer.write_sample(sample)?;
-                }
+                writer.write(&silence[..len])?;
 
                 peaks.push(&silence[..len]);
                 gap -= step;
@@ -629,10 +627,7 @@ fn write_capture(
         }
     }
 
-    for &sample in block {
-        writer.write_sample(sample)?;
-    }
-
+    writer.write(block)?;
     peaks.push(block);
     *frames += arriving;
 
@@ -802,6 +797,15 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
         Writing::Audio { writer, peaks, .. } => {
             let peaks = peaks.finish();
 
+            if writer.clipped() {
+                state.add_recording_history(
+                    recording_id,
+                    api::RecordingHistoryAction::Converted,
+                    api::RecordingHistoryOutcome::Succeeded,
+                    Some(api::RecordingHistoryDetail::Clipped),
+                );
+            }
+
             if let Err(error) = writer.finalize() {
                 whole = false;
                 report_recording_problem(
@@ -946,17 +950,24 @@ fn start_take(
         .map(|recording| recording.name)
         .unwrap_or_default();
     let stem = file::named_stem(started, recording_id, &source);
-    let name = super::recording_file(recording_id, signal);
+    let take_format = state.tracks_config().take_format;
+    let container = match take_format {
+        api::TakeFormat::FlacRecorded => file::Container::Flac,
+        api::TakeFormat::Wav | api::TakeFormat::FlacAfterStop => file::Container::Wav,
+    };
+    let name = super::take_file(recording_id, signal, container);
     let path = files.directory().join(&name);
 
     let opened = if signal.is_midi() {
         midi::create(files.storage(), &path, rate).map(|writer| Writing::Midi { writer })
     } else {
-        file::create(files.storage(), &path, rate, channels).map(|writer| Writing::Audio {
-            writer,
-            peaks: PeakWriter::new(channels),
-            published: 0,
-            published_bucket: file::PEAK_BUCKET,
+        file::create_take(files.storage(), &path, rate, channels, container).map(|writer| {
+            Writing::Audio {
+                writer,
+                peaks: PeakWriter::new(channels),
+                published: 0,
+                published_bucket: file::PEAK_BUCKET,
+            }
         })
     };
 
@@ -991,8 +1002,7 @@ fn start_take(
         frames: 0,
         at,
         generation,
-        compress: !signal.is_midi()
-            && state.tracks_config().take_format == api::TakeFormat::FlacAfterStop,
+        compress: !signal.is_midi() && take_format == api::TakeFormat::FlacAfterStop,
     })
 }
 
@@ -3177,6 +3187,126 @@ mod tests {
         rig.rolling(true, false);
         rig.store.work().await?;
         assert!(Rig::heard(&mut flac_out), "the lane plays the FLAC");
+        Ok(())
+    }
+
+    /// **With the desk set to record FLAC, a take is written as a FLAC from
+    /// its first frame**, an over is cut off at full scale and noted on the
+    /// recording, and the lane plays it back.
+    #[tokio::test]
+    async fn a_take_is_recorded_straight_to_flac_and_its_overs_clipped() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let shared = rig.shared.clone();
+        let state = shared.shared();
+
+        let config = api::TracksConfig {
+            take_format: api::TakeFormat::FlacRecorded,
+            ..state.tracks_config()
+        };
+        state.set_config(api::TracksConfig::KEY, config.encode().expect("encodes"));
+
+        let (lane, mut input, mut output) = rig.lane()?;
+        state.set_track_arm(lane, true);
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+        Rig::feed_with(&mut input, 6_000, 0.25);
+        rig.at(6_000);
+        rig.store.work().await?;
+
+        let (recording_id, file) = state
+            .recordings()
+            .lock()
+            .values()
+            .map(|recording| (recording.id, recording.file.clone()))
+            .next()
+            .expect("a recording");
+        assert!(file.ends_with(".flac"), "recording into {file}");
+
+        let snippet = rig.snippet(lane).expect("a take");
+        let (_, _, _, _, max) = state
+            .live_peaks(snippet, file::PEAK_BUCKET, 0, 4)
+            .expect("live peaks while recording");
+        assert!(
+            max.iter().any(|&peak| peak == 0.25),
+            "the waveform grows while it records: {max:?}"
+        );
+
+        Rig::feed_with(&mut input, 4_000, 1.5);
+        rig.at(10_000);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let files = state.track_files();
+        let path = files.directory().join(&file);
+        let mut reader = file::open(files.storage(), &path)?;
+        assert_eq!(reader.duration(), 10_000);
+
+        let mut samples = vec![0.0; 10_000 * 2];
+        let read = file::read_frames(&mut reader, 0, api::SampleFormat::Float32, &mut samples)?;
+        assert_eq!(read, 10_000);
+        assert_eq!(samples[0], 0.25);
+        assert_eq!(samples[6_000 * 2 - 1], 0.25);
+        let full = ((1 << 23) - 1) as f32 / (1 << 23) as f32;
+        assert_eq!(samples[6_000 * 2], full, "an over is cut off at full scale");
+        assert_eq!(samples[10_000 * 2 - 1], full);
+
+        let listed = state
+            .library_recordings()
+            .into_iter()
+            .find(|recording| recording.recording_id == recording_id)
+            .expect("listed");
+        assert!(listed.clipped, "the take says it was clipped");
+        assert!(!listed.too_loud);
+        assert!(
+            !files.storage().exists(&path.with_extension("wav")),
+            "no WAV is ever written"
+        );
+
+        state.set_track_arm(lane, false);
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+        assert!(Rig::heard(&mut output), "the lane plays the FLAC");
+        Ok(())
+    }
+
+    /// **A take recorded straight to FLAC that never goes over is not noted
+    /// as clipped.**
+    #[tokio::test]
+    async fn a_flac_take_within_full_scale_is_not_noted_as_clipped() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let shared = rig.shared.clone();
+        let state = shared.shared();
+
+        let config = api::TracksConfig {
+            take_format: api::TakeFormat::FlacRecorded,
+            ..state.tracks_config()
+        };
+        state.set_config(api::TracksConfig::KEY, config.encode().expect("encodes"));
+
+        let (lane, mut input, _) = rig.lane()?;
+        state.set_track_arm(lane, true);
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+        Rig::feed_with(&mut input, 4_800, 1.0);
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let recording = state
+            .recordings()
+            .lock()
+            .values()
+            .next()
+            .cloned()
+            .expect("a recording");
+        assert!(recording.file.ends_with(".flac"));
+        assert!(!recording.clipped(), "full scale itself is not an over");
+        assert!(recording.history.is_empty());
         Ok(())
     }
 

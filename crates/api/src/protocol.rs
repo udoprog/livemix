@@ -3070,6 +3070,9 @@ pub enum RecordingHistoryDetail {
     /// The take went louder than full scale, which a FLAC cannot hold, so
     /// it was kept as a WAV.
     TooLoud,
+    /// The take was recorded straight to FLAC and went louder than full
+    /// scale, so the overs were cut off at full scale.
+    Clipped,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -3617,6 +3620,10 @@ pub struct LibraryRecording {
     /// conversion said so, and none has succeeded since.
     #[musli(default)]
     pub too_loud: bool,
+    /// Recorded straight to FLAC and clipped at full scale where it went
+    /// louder than that.
+    #[musli(default)]
+    pub clipped: bool,
 }
 
 /// Every recording the desk holds.

@@ -17,6 +17,15 @@ use crate::storage::Storage;
 
 use super::wav;
 
+mod frames;
+mod growing;
+#[cfg(test)]
+mod live_tests;
+mod writer;
+
+pub(crate) use self::growing::Growing;
+pub(crate) use self::writer::{MAX_FRAMES, Writer};
+
 /// The extension a FLAC take is kept under.
 pub(crate) const FLAC: &str = "flac";
 
@@ -287,7 +296,7 @@ impl Reader {
 pub(crate) const FLOAT_BITS: u16 = 24;
 
 /// How many frames one FLAC frame holds, the size libFLAC uses by default.
-const BLOCK: usize = 4096;
+pub(crate) const BLOCK: usize = 4096;
 
 /// How a WAV's samples become the integers a FLAC holds.
 #[derive(Clone, Copy)]
@@ -366,110 +375,38 @@ fn quantized(
 /// **Encode the WAV at `from` into a new FLAC at `to`**, a frame at a time,
 /// so a take of any length needs no more memory than one frame of it.
 /// Returns how many frames were written.
-///
-/// The stream header is written first as a placeholder and rewritten once
-/// the audio is in, with the total length, the checksum, and the block size
-/// as both its bounds -- a short last block left as the minimum makes a
-/// fixed-size stream read as a variable one, and symphonia then refuses
-/// every frame of it.
 pub(crate) fn encode(storage: &dyn Storage, from: &Path, to: &Path) -> Result<u64> {
-    use flacenc::bitsink::ByteSink;
-    use flacenc::component::{BitRepr, Stream};
-    use flacenc::error::Verify;
-    use flacenc::source::{Context as Tally, Fill, FrameBuf};
-
     let mut reader = super::file::open_wav(storage, from)?;
     let spec = reader.spec();
     let (quantize, bits) = Quantize::of(spec)?;
     let channels = usize::from(spec.channels);
 
-    ensure!(
-        (1..=8).contains(&channels),
-        "A FLAC holds at most 8 channels, not {channels}"
-    );
-
-    let config = flacenc::config::Encoder::default()
-        .into_verified()
-        .map_err(|(_, error)| anyhow::anyhow!("The FLAC encoder settings: {error}"))?;
-
-    let mut stream = Stream::new(spec.sample_rate as usize, channels, usize::from(bits))
-        .map_err(|error| anyhow::anyhow!("Describing the FLAC stream: {error}"))?;
-
-    let header = |stream: &mut Stream, frames: usize, md5: &[u8; 16]| -> Result<Vec<u8>> {
-        let info = stream.stream_info_mut();
-        info.set_block_sizes(BLOCK, BLOCK)
-            .map_err(|error| anyhow::anyhow!("Setting the FLAC block size: {error}"))?;
-        info.set_total_samples(frames);
-        info.set_md5_digest(md5);
-
-        let mut sink = ByteSink::new();
-        stream
-            .write(&mut sink)
-            .map_err(|error| anyhow::anyhow!("Writing the FLAC header: {error}"))?;
-        Ok(sink.into_inner())
-    };
-
-    let mut out = io::BufWriter::new(
+    let out = io::BufWriter::new(
         storage
             .create(to)
             .with_context(|| anyhow::anyhow!("Creating {}", to.display()))?,
     );
 
-    let placeholder = header(&mut stream, 0, &[0; 16])?;
-    out.write_all(&placeholder)?;
-
-    let mut buffer = FrameBuf::with_size(channels, BLOCK)
-        .map_err(|error| anyhow::anyhow!("Sizing the FLAC frame: {error}"))?;
-    let mut tally = Tally::new(usize::from(bits), channels);
+    let mut writer = Writer::new(out, spec.sample_rate, channels, bits)?;
     let mut samples = Vec::with_capacity(BLOCK * channels);
 
     loop {
         quantized(&mut reader, quantize, &mut samples, BLOCK * channels)?;
-        samples.truncate(samples.len() - samples.len() % channels);
+        samples.truncate(samples.len() - samples.len() % channels.max(1));
 
         if samples.is_empty() {
             break;
         }
 
-        buffer
-            .fill_interleaved(&samples)
-            .map_err(|error| anyhow::anyhow!("Filling a FLAC frame: {error}"))?;
-        tally
-            .fill_interleaved(&samples)
-            .map_err(|error| anyhow::anyhow!("Counting a FLAC frame: {error}"))?;
-
-        let number = tally.current_frame_number().unwrap_or_default();
-        let frame =
-            flacenc::encode_fixed_size_frame(&config, &buffer, number, stream.stream_info())
-                .map_err(|error| anyhow::anyhow!("Encoding FLAC frame {number}: {error}"))?;
-        stream.stream_info_mut().update_frame_info(&frame);
-
-        let mut sink = ByteSink::new();
-        frame
-            .write(&mut sink)
-            .map_err(|error| anyhow::anyhow!("Writing FLAC frame {number}: {error}"))?;
-        out.write_all(sink.as_slice())?;
+        writer.write(&samples)?;
     }
 
-    let frames = tally.total_samples();
-    let header = header(&mut stream, frames, &tally.md5_digest())?;
-
-    ensure!(
-        header.len() == placeholder.len(),
-        "The FLAC header changed size from {} to {} bytes",
-        placeholder.len(),
-        header.len()
-    );
-
-    out.seek(SeekFrom::Start(0))?;
-    out.write_all(&header)?;
-    out.flush()?;
-
+    let (frames, out) = writer.finish()?;
     let mut handle = out.into_inner().map_err(|error| error.into_error())?;
     handle.flush()?;
     drop(handle);
 
-    Ok(frames as u64)
+    Ok(frames)
 }
 
 /// **Check that the FLAC at `flac` decodes to exactly the samples [`encode`]

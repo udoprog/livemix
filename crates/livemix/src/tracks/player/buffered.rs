@@ -39,7 +39,7 @@ impl Buffered {
         frames: u64,
         insertion: api::Insertion,
     ) -> Result<Arc<Player>> {
-        let mut reader = Reader::open(files.storage(), &path)?;
+        let mut reader = Stream::open(&files, &path, true)?;
         reader.read_available(&mut [], true)?;
         if let Some(spec) = reader.spec() {
             ensure!(
@@ -72,7 +72,7 @@ impl Buffered {
         path: PathBuf,
         insertion: api::Insertion,
     ) -> Result<Arc<Player>> {
-        let mut reader = Stream::open(&files, &path)?;
+        let mut reader = Stream::open(&files, &path, false)?;
         reader.read_available(&mut [], false)?;
         let spec = reader.spec().context("WAV header is unavailable")?;
         let channels = u8::try_from(spec.channels)
@@ -268,7 +268,7 @@ impl Worker {
             return Ok(());
         }
         if self.reader.is_none() {
-            let mut reader = Stream::open(&source.files, &source.path)?;
+            let mut reader = Stream::open(&source.files, &source.path, source.recording.is_some())?;
             reader.seek(self.position)?;
             self.reader = Some(reader);
         }
@@ -312,16 +312,22 @@ impl Worker {
 }
 
 /// A take as the worker reads it: a WAV through the incremental reader, which
-/// also follows one still being recorded, or a finished FLAC.
+/// also follows one still being recorded, a FLAC still being recorded, or a
+/// finished FLAC.
 enum Stream {
     Wav(Reader),
+    Growing(flac::Growing),
     Flac(flac::Reader),
 }
 
 impl Stream {
-    fn open(files: &Files, path: &std::path::Path) -> Result<Self> {
+    fn open(files: &Files, path: &std::path::Path, recording: bool) -> Result<Self> {
         if !file::is_flac(path) {
             return Ok(Self::Wav(Reader::open(files.storage(), path)?));
+        }
+
+        if recording {
+            return Ok(Self::Growing(flac::Growing::open(files.storage(), path)?));
         }
 
         let handle = files
@@ -335,6 +341,7 @@ impl Stream {
     fn spec(&self) -> Option<wav::WavSpec> {
         match self {
             Self::Wav(reader) => reader.spec(),
+            Self::Growing(reader) => reader.spec(),
             Self::Flac(reader) => Some(reader.spec()),
         }
     }
@@ -342,6 +349,7 @@ impl Stream {
     fn final_frames(&self) -> Option<u64> {
         match self {
             Self::Wav(reader) => reader.final_frames(),
+            Self::Growing(reader) => reader.final_frames(),
             Self::Flac(reader) => Some(reader.duration()),
         }
     }
@@ -352,14 +360,19 @@ impl Stream {
                 reader.seek(frame);
                 Ok(())
             }
+            Self::Growing(reader) => {
+                reader.seek(frame);
+                Ok(())
+            }
             Self::Flac(reader) => reader.seek(frame),
         }
     }
 
-    /// A FLAC is only ever a finished take, so `recording` does not apply.
+    /// A finished FLAC is never recording, so `recording` does not apply.
     fn read_available(&mut self, out: &mut [f32], recording: bool) -> Result<ReadResult> {
         match self {
             Self::Wav(reader) => reader.read_available(out, recording),
+            Self::Growing(reader) => reader.read_available(out, recording),
             Self::Flac(reader) => {
                 let width = usize::from(reader.spec().channels.max(1));
                 let whole = out.len() / width * width;

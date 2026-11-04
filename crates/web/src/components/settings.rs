@@ -2738,6 +2738,10 @@ impl Settings {
                                     "flac-after-stop",
                                     "tracks-take-format-flac-after-stop",
                                 ),
+                                api::TakeFormat::FlacRecorded => (
+                                    "flac-recorded",
+                                    "tracks-take-format-flac-recorded",
+                                ),
                             };
 
                             Choice::new(format, self.l10n.text(label)).key(key)

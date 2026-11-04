@@ -241,3 +241,65 @@ fn live_take_player_preserves_channels_across_ring_wraps() {
         assert!(out.chunks_exact(2).all(|frame| frame == [level, -level]));
     }
 }
+
+/// **A take recorded straight to FLAC plays while it records**, a whole
+/// FLAC frame at a time, and to its end once it is finished.
+#[test]
+fn live_take_player_follows_a_flac_take_until_it_finishes() {
+    let memory = Arc::new(Memory::new());
+    let path = PathBuf::from("/takes/live.flac");
+    let mut writer = flac::Writer::new(
+        std::io::BufWriter::new(memory.create(&path).unwrap()),
+        48_000,
+        2,
+        flac::FLOAT_BITS,
+    )
+    .unwrap();
+    writer.flush().unwrap();
+
+    let id = api::RecordingId::random();
+    let active = HashSet::from([id]);
+    let player = Buffered::load(
+        Files {
+            directory: "/takes".into(),
+            peaks_directory: crate::testing::PEAKS.into(),
+            storage: memory.clone(),
+        },
+        path.clone(),
+        id,
+        48_000,
+        2,
+        0,
+        api::Insertion::PostFaderEffects,
+    )
+    .unwrap();
+
+    let block = flac::BLOCK;
+    let samples = |frames: usize, value: f32| {
+        (0..frames)
+            .flat_map(|_| [value, -value])
+            .collect::<Vec<f32>>()
+    };
+
+    writer.write_float(&samples(block + 20, 0.25)).unwrap();
+    writer.flush().unwrap();
+
+    let mut cursor = player.source.open(0);
+    let mut out = vec![0.0; 2 * block * 2];
+    player.source.poll(&active);
+    let read = cursor.read(0, &mut out).frames;
+    assert_eq!(read, block, "only the whole FLAC frame is heard");
+    assert!(
+        out[..read * 2]
+            .chunks(2)
+            .all(|frame| frame == [0.25, -0.25])
+    );
+
+    writer.write_float(&samples(10, 0.5)).unwrap();
+    writer.finalize().unwrap();
+    player.source.poll(&HashSet::new());
+    let read = cursor.read(block as u64, &mut out).frames;
+    assert_eq!(read, 30, "the rest once it is finished");
+    assert!(out[..40].chunks(2).all(|frame| frame == [0.25, -0.25]));
+    assert!(out[40..60].chunks(2).all(|frame| frame == [0.5, -0.5]));
+}

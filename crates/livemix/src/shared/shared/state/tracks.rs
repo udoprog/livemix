@@ -988,6 +988,14 @@ impl Recording {
                 .is_some_and(|entry| entry.detail == Some(api::RecordingHistoryDetail::TooLoud))
     }
 
+    /// Whether it was recorded straight to FLAC and clipped at full scale.
+    /// What was cut off is gone, so this stays for good.
+    pub(crate) fn clipped(&self) -> bool {
+        self.history
+            .iter()
+            .any(|entry| entry.detail == Some(api::RecordingHistoryDetail::Clipped))
+    }
+
     /// **When what this recording holds last changed**: the end of its take
     /// (an import counts as recorded over its own length from when it came
     /// in), a later repair or relink that went through, or the last edit to
@@ -5158,6 +5166,7 @@ impl<'a> SharedState<'a> {
                 modified: r.modified(),
                 uses: uses.remove(&r.id).unwrap_or_default(),
                 too_loud: r.too_loud(),
+                clipped: r.clipped(),
             })
             .collect()
     }

@@ -315,6 +315,7 @@ mod tests {
             modified: 0,
             uses: Vec::new(),
             too_loud: false,
+            clipped: false,
         };
 
         assert_eq!(

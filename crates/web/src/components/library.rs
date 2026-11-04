@@ -783,6 +783,7 @@ impl Library {
                             }
                         }
                         api::RecordingHistoryDetail::TooLoud => self.l10n.text("library-too-loud").to_string(),
+                        api::RecordingHistoryDetail::Clipped => self.l10n.text("library-clipped").to_string(),
                     }}</span>
                 }
             </div>
@@ -1591,6 +1592,12 @@ impl Library {
                         <section class="library-check-result" data-test="library-too-loud" role="status">
                             <span class="status-label warning">{self.l10n.text("library-too-loud-label")}</span>
                             <span class="library-check-summary">{self.l10n.text("library-too-loud")}</span>
+                        </section>
+                    }
+                    if recording.clipped {
+                        <section class="library-check-result" data-test="library-clipped" role="status">
+                            <span class="status-label warning">{self.l10n.text("library-clipped-label")}</span>
+                            <span class="library-check-summary">{self.l10n.text("library-clipped")}</span>
                         </section>
                     }
                     if let Some(check) = check {

@@ -223,11 +223,17 @@ pub enum TakeFormat {
     Wav,
     /// Recorded as a WAV, then compressed to FLAC once it has stopped.
     FlacAfterStop,
+    /// Recorded straight to FLAC, clipping anything past full scale.
+    FlacRecorded,
 }
 
 impl TakeFormat {
     /// Every one of them, for a picker to draw.
-    pub const ALL: [TakeFormat; 2] = [TakeFormat::Wav, TakeFormat::FlacAfterStop];
+    pub const ALL: [TakeFormat; 3] = [
+        TakeFormat::Wav,
+        TakeFormat::FlacAfterStop,
+        TakeFormat::FlacRecorded,
+    ];
 }
 
 /// Where takes are written, and read back from.
@@ -568,6 +574,17 @@ mod tests {
         let payload = json(&config);
         assert!(
             payload.contains(r#""take-format":"flac-after-stop""#),
+            "{payload}"
+        );
+        assert_eq!(TracksConfig::decode(&stored(&payload)), Some(config));
+
+        let config = TracksConfig {
+            take_format: TakeFormat::FlacRecorded,
+            ..TracksConfig::default()
+        };
+        let payload = json(&config);
+        assert!(
+            payload.contains(r#""take-format":"flac-recorded""#),
             "{payload}"
         );
         assert_eq!(TracksConfig::decode(&stored(&payload)), Some(config));
