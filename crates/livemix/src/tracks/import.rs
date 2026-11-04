@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use super::{Files, file, midi, wav};
+use super::{Files, file, flac, midi, wav};
 
 /// What a file turned out to be, once it was read well enough to be sure it is
 /// one.
@@ -17,15 +17,90 @@ pub(crate) struct Imported {
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
     pub(crate) signal: api::Signal,
+    /// How its audio is kept; a MIDI take has none.
+    pub(crate) container: file::Container,
+}
+
+impl Imported {
+    /// Where the recording this becomes keeps its file, under the takes
+    /// folder.
+    pub(crate) fn file(&self, recording_id: api::RecordingId) -> String {
+        super::take_file(recording_id, self.signal, self.container)
+    }
 }
 
 /// What the file holds, or an error saying it is not one livemix reads.
 ///
 /// **The magic decides, not the name.** A browser sends bytes and a lane asks
-/// what they are; a MIDI take begins `LMID` and everything else is offered to
-/// the WAV reader, which says for itself whether it is one.
+/// what they are; a MIDI take begins `LMID`, a FLAC `fLaC`, and everything
+/// else is offered to the WAV reader, which says for itself whether it is one.
 pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
+    if bytes.starts_with(&flac::MAGIC) {
+        return describe_flac_from(std::io::Cursor::new(bytes.to_vec()));
+    }
+
     describe_from(std::io::Cursor::new(bytes))
+}
+
+/// The same, for a file already in storage.
+fn describe_file(storage: &dyn crate::storage::Storage, path: &Path) -> Result<Imported> {
+    let mut source = storage.open(path)?;
+    let mut magic = [0; 4];
+    let read = source.read(&mut magic)?;
+    source.rewind()?;
+
+    if read == magic.len() && magic == flac::MAGIC {
+        return describe_flac_from(source);
+    }
+
+    describe_from(std::io::BufReader::new(source))
+}
+
+/// What the FLAC `from` reads holds, from its stream header alone.
+fn describe_flac_from(from: impl flac::Input) -> Result<Imported> {
+    let reader = flac::Reader::new(from).context("Reading the FLAC header")?;
+    let spec = reader.spec();
+    let frames = reader.duration();
+
+    let channels = checked_shape(spec, frames, "FLAC")?;
+
+    let format = match spec.bits_per_sample {
+        16 => api::SampleFormat::Int16,
+        24 => api::SampleFormat::Int24,
+        32 => api::SampleFormat::Int32,
+        bits => bail!("livemix cannot keep {bits}-bit FLAC samples"),
+    };
+
+    Ok(Imported {
+        rate: spec.sample_rate,
+        channels,
+        format,
+        frames,
+        signal: api::Signal::Audio,
+        container: file::Container::Flac,
+    })
+}
+
+/// The channel count of audio that is not empty and not wider than a mixer.
+fn checked_shape(spec: wav::WavSpec, frames: u64, kind: &str) -> Result<u8> {
+    let channels = u8::try_from(spec.channels).unwrap_or(u8::MAX);
+
+    if channels == 0 || spec.sample_rate == 0 || frames == 0 {
+        bail!(
+            "A {kind} with nothing in it: {} channels at {} Hz, {frames} frames",
+            spec.channels,
+            spec.sample_rate
+        );
+    }
+
+    if usize::from(channels) > api::MAX_CHANNELS {
+        bail!(
+            "{channels} channels is wider than the {} livemix mixes",
+            api::MAX_CHANNELS
+        );
+    }
+
+    Ok(channels)
 }
 
 fn describe_from(mut source: impl Read + Seek) -> Result<Imported> {
@@ -45,6 +120,7 @@ fn describe_from(mut source: impl Read + Seek) -> Result<Imported> {
         format: api::SampleFormat::Float32,
         frames,
         signal: api::Signal::Midi,
+        container: file::Container::Wav,
     })
 }
 
@@ -56,22 +132,7 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
     let spec = reader.spec();
     let frames = reader.duration();
 
-    let channels = u8::try_from(spec.channels).unwrap_or(u8::MAX);
-
-    if channels == 0 || spec.sample_rate == 0 || frames == 0 {
-        bail!(
-            "A WAV with nothing in it: {} channels at {} Hz, {frames} frames",
-            spec.channels,
-            spec.sample_rate
-        );
-    }
-
-    if usize::from(channels) > api::MAX_CHANNELS {
-        bail!(
-            "{channels} channels is wider than the {} livemix mixes",
-            api::MAX_CHANNELS
-        );
-    }
+    let channels = checked_shape(spec, frames, "WAV")?;
 
     let format = match (spec.sample_format, spec.bits_per_sample) {
         (wav::SampleFormat::Float, 32) => api::SampleFormat::Float32,
@@ -87,6 +148,7 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
         format,
         frames,
         signal: api::Signal::Audio,
+        container: file::Container::Wav,
     })
 }
 
@@ -136,16 +198,15 @@ pub(crate) fn prepare(
             format: api::SampleFormat::Float32,
             frames: 0,
             signal: api::Signal::Audio,
+            container: file::Container::Wav,
         },
     };
     let mut sink = files.storage().create(&partial)?;
     std::io::copy(&mut source, &mut sink)?;
     sink.flush()?;
     drop(sink);
-    let imported = describe_from(std::io::BufReader::new(files.storage().open(&partial)?))?;
-    let path = files
-        .directory()
-        .join(super::recording_file(recording_id, imported.signal));
+    let imported = describe_file(files.storage(), &partial)?;
+    let path = files.directory().join(imported.file(recording_id));
     files.storage().rename(&partial, &path)?;
     pending.path = Some(path.clone());
     pending.imported = imported;
@@ -536,5 +597,68 @@ mod tests {
         };
 
         assert!(describe(&header).is_err(), "a take with nothing in it");
+    }
+
+    /// **A FLAC is imported as a FLAC**: kept under its identifier with its
+    /// own ending, described from its stream header, given a waveform, and
+    /// played back sample for sample, both through a lane's reader and as a
+    /// streamed finished take.
+    #[test]
+    fn a_flac_is_imported_as_a_flac_and_plays_back() {
+        use crate::tracks::{file, flac};
+
+        let memory = crate::storage::Memory::new();
+        let files = Files {
+            directory: "/takes".into(),
+            peaks_directory: "/peaks".into(),
+            storage: std::sync::Arc::new(memory),
+        };
+
+        let samples = flac::testing::noise(6_000 * 2, 24);
+        let bytes = flac::testing::encode(&samples, 2, 24, 44_100);
+
+        let described = describe(&bytes).expect("a readable FLAC");
+        assert_eq!(
+            (described.rate, described.channels, described.frames),
+            (44_100, 2, 6_000)
+        );
+        assert_eq!(described.format, api::SampleFormat::Int24);
+        assert_eq!(described.container, file::Container::Flac);
+
+        let id = api::RecordingId::new(1);
+        let imported = super::prepare(&files, id, bytes.as_slice())
+            .expect("an import")
+            .commit();
+        assert_eq!(imported, described);
+
+        let path = files.directory().join(crate::tracks::flac_file(id));
+        assert_eq!(imported.file(id), crate::tracks::flac_file(id));
+        assert_eq!(
+            files.storage().read(&path).unwrap(),
+            bytes,
+            "kept as it came"
+        );
+        assert!(
+            files
+                .storage()
+                .exists(&files.peaks_path(id).expect("a summary path")),
+            "an imported FLAC has a waveform"
+        );
+
+        let expected: Vec<f32> = samples.iter().map(|&n| n as f32 / 8_388_608.0).collect();
+
+        let mut reader = file::open(files.storage(), &path).unwrap();
+        let mut read = vec![0.0; expected.len()];
+        let frames = file::read_frames(&mut reader, 0, imported.format, &mut read).unwrap();
+        assert_eq!(frames, 6_000);
+        assert_eq!(read, expected);
+
+        let player = crate::tracks::player::Buffered::completed(
+            files.clone(),
+            path,
+            api::Insertion::PostFaderEffects,
+        )
+        .expect("a player for the imported take");
+        assert_eq!(player.state(44_100, 0).frames, 6_000);
     }
 }

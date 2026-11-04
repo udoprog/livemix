@@ -78,6 +78,24 @@ impl Reader {
     }
 }
 
+/// Which container an audio take's file is kept in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Container {
+    #[default]
+    Wav,
+    Flac,
+}
+
+impl Container {
+    /// The container a take's file names.
+    pub(crate) fn of(path: &Path) -> Self {
+        match is_flac(path) {
+            true => Container::Flac,
+            false => Container::Wav,
+        }
+    }
+}
+
 /// Whether the take at `path` is kept as FLAC rather than WAV. A recording's
 /// file names its container, so this goes by the name alone.
 pub(crate) fn is_flac(path: &Path) -> bool {

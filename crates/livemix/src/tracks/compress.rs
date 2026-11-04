@@ -183,6 +183,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: (samples.len() / 2) as u64,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         let file = crate::tracks::recording_file(id, api::Signal::Audio);
         state.add_library_recording(id, &imported, 1);

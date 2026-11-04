@@ -1715,7 +1715,7 @@ impl Component for Config {
                     ref={self.import_input.clone()}
                     type="file"
                     class="offscreen"
-                    accept="audio/wav,audio/x-wav,.wav,.lmid"
+                    accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid"
                     data-test="import-file"
                     onchange={ctx.link().callback(|_: Event| Msg::Imported)}
                 />

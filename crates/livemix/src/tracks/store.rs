@@ -1575,6 +1575,7 @@ mod tests {
             rate: 48_000,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1616,6 +1617,7 @@ mod tests {
             rate: 48_000,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1733,6 +1735,7 @@ mod tests {
             rate: 48_000,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1774,6 +1777,7 @@ mod tests {
             rate: 48_000,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1824,6 +1828,7 @@ mod tests {
             rate: 48_000,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 100,
         };
@@ -3364,6 +3369,7 @@ mod tests {
             rate: 48_000,
             channels: 2,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: 480_000,
         };
@@ -3966,6 +3972,7 @@ mod tests {
             rate: RATE,
             channels: 1,
             signal: api::Signal::Midi,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: len,
         };

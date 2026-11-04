@@ -17,6 +17,7 @@ const IMPORTED: Imported = Imported {
     format: api::SampleFormat::Float32,
     frames: 5,
     signal: api::Signal::Audio,
+    container: crate::tracks::file::Container::Wav,
 };
 
 fn at(relative: &str) -> PathBuf {

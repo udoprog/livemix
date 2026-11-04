@@ -197,6 +197,7 @@ impl Library {
             format: api::SampleFormat::Float32,
             frames: 4,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         state.add_library_recording(id, &imported, 1);

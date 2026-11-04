@@ -18,6 +18,7 @@ const IMPORTED: Imported = Imported {
     format: api::SampleFormat::Float32,
     frames: 5,
     signal: api::Signal::Audio,
+    container: crate::tracks::file::Container::Wav,
 };
 
 /// A desk keeping its takes in `storage`, under [`TRACKS`].

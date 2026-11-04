@@ -5799,7 +5799,10 @@ fn import_retired_recording(
         recording_id,
         api::Signal::Midi,
     ));
-    if storage.exists(&wav) || storage.exists(&midi) {
+    let flac = files
+        .directory()
+        .join(crate::tracks::flac_file(recording_id));
+    if storage.exists(&wav) || storage.exists(&midi) || storage.exists(&flac) {
         anyhow::bail!("restored recording destination already exists");
     }
     let had_peaks = files
@@ -5813,7 +5816,7 @@ fn import_retired_recording(
         |bytes| crate::tracks::import::store(files, recording_id, bytes),
     );
     if result.is_err() {
-        for path in [&wav, &midi] {
+        for path in [&wav, &midi, &flac] {
             if storage.exists(path)
                 && let Err(error) = storage.remove(path)
             {
@@ -5912,10 +5915,7 @@ async fn restore_retired_take(
         crate::tracks::retired::forget(db.as_ref(), &file).await;
 
         if held {
-            shared.name_recording(
-                recording_id,
-                crate::tracks::recording_file(recording_id, imported.signal),
-            );
+            shared.name_recording(recording_id, imported.file(recording_id));
         }
 
         shared.set_recording_removed(recording_id, false);
@@ -6636,6 +6636,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 1000,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let whole = state
@@ -6761,6 +6762,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 5,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let snippet_id = state
@@ -6959,6 +6961,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 5,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let snippet_id = state
@@ -7042,6 +7045,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 5,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         state
@@ -7126,6 +7130,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 5,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let add = || {
@@ -7517,6 +7522,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 4,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         state.add_library_recording(found, &imported, 0);
         assert!(state.file_recording(found, "Drums", ""));
@@ -8872,6 +8878,7 @@ mod tests {
             rate: RATE as u32,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };
@@ -8965,6 +8972,7 @@ mod tests {
             rate: RATE as u32,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };
@@ -9177,6 +9185,7 @@ mod tests {
             rate: RATE as u32,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };

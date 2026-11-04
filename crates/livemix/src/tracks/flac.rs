@@ -13,15 +13,23 @@ use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptio
 use symphonia::default::codecs::FlacDecoder;
 use symphonia::default::formats::FlacReader;
 
-use crate::storage::{Handle, Storage};
+use crate::storage::Storage;
 
 use super::wav;
 
 /// The extension a FLAC take is kept under.
 pub(crate) const FLAC: &str = "flac";
 
+/// The magic every FLAC stream starts with.
+pub(crate) const MAGIC: [u8; 4] = *b"fLaC";
+
+/// What a FLAC can be read from.
+pub(crate) trait Input: Read + Seek + Send + Sync + 'static {}
+
+impl<T> Input for T where T: Read + Seek + Send + Sync + 'static {}
+
 struct Source {
-    handle: Box<dyn Handle>,
+    handle: Box<dyn Input>,
     len: u64,
 }
 
@@ -65,9 +73,10 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    pub(crate) fn new(mut handle: Box<dyn Handle>) -> Result<Self> {
+    pub(crate) fn new(mut handle: impl Input) -> Result<Self> {
         let len = handle.seek(SeekFrom::End(0))?;
         handle.seek(SeekFrom::Start(0))?;
+        let handle: Box<dyn Input> = Box::new(handle);
 
         let stream = MediaSourceStream::new(
             Box::new(Source { handle, len }),

@@ -23,6 +23,7 @@ fn fixture() -> (
             format: api::SampleFormat::Float32,
             frames: 131_072,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         },
         1,
     );

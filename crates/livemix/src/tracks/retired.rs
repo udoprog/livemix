@@ -1117,6 +1117,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 5,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let row = |removed: bool| {
@@ -1190,6 +1191,7 @@ mod tests {
         format: api::SampleFormat::Float32,
         frames: 5,
         signal: api::Signal::Audio,
+        container: crate::tracks::file::Container::Wav,
     };
 
     fn removed_without_audio(state: &SharedState<'_>) -> api::RecordingId {

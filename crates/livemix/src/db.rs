@@ -4694,6 +4694,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 1,
             signal: Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let recording_id = RecordingId::random();
@@ -6536,6 +6537,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 1000,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         state
             .import_recording(api::RecordingId::random(), bass, 0, &imported, 0)
@@ -6728,6 +6730,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 4_800,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         state.add_library_recording(recording_id, &imported, 1);
 
@@ -6790,6 +6793,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 4_800,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         // `keep_copy` is a take an earlier desk moved aside, whose name the
@@ -7066,6 +7070,7 @@ mod tests {
             rate: 44_100,
             channels: 1,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
             format: api::SampleFormat::Int24,
             frames: 44_100,
         };

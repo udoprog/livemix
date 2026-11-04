@@ -120,6 +120,18 @@ pub(crate) fn recording_file(recording_id: RecordingId, signal: api::Signal) -> 
     sharded(recording_id, ending)
 }
 
+/// Where a recording's file is, for a take kept in `container`.
+pub(crate) fn take_file(
+    recording_id: RecordingId,
+    signal: api::Signal,
+    container: file::Container,
+) -> String {
+    match (signal, container) {
+        (api::Signal::Audio, file::Container::Flac) => flac_file(recording_id),
+        (signal, _) => recording_file(recording_id, signal),
+    }
+}
+
 /// Where a recording's audio is once it is kept as FLAC.
 pub(crate) fn flac_file(recording_id: RecordingId) -> String {
     sharded(recording_id, flac::FLAC)

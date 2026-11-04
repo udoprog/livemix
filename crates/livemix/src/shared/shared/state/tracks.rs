@@ -82,6 +82,7 @@ mod outcome_tests {
             format: api::SampleFormat::Float32,
             frames: 100,
             signal: api::Signal::Midi,
+            container: crate::tracks::file::Container::Wav,
         };
         state.add_library_recording(recording, &imported, 0);
         let a = state.draw_take(recording, track, 0, 10, 48_000, 0).unwrap();
@@ -218,6 +219,7 @@ mod outcome_tests {
             format: api::SampleFormat::Float32,
             frames: 960,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         state.add_library_recording(recording, &imported, 123);
         state.name_recording(recording, "library.wav".into());
@@ -276,6 +278,7 @@ mod outcome_tests {
             format: api::SampleFormat::Float32,
             frames: 96_000,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
         state.add_library_recording(recording, &imported, 1_000);
         state.name_recording(recording, "take.wav".into());
@@ -1974,6 +1977,7 @@ impl<'a> SharedState<'a> {
             format: recording.format,
             frames: recording.frames,
             signal: recording.signal,
+            container: crate::tracks::file::Container::of(std::path::Path::new(&recording.file)),
         };
         self.place_existing_recording(recording_id, track_id, at, &imported)
     }
@@ -1986,7 +1990,7 @@ impl<'a> SharedState<'a> {
         imported: &crate::tracks::import::Imported,
         started: u64,
     ) {
-        let file = crate::tracks::recording_file(recording_id, imported.signal);
+        let file = imported.file(recording_id);
         let name = crate::tracks::file::stem(started, recording_id);
 
         self.inner.recordings.lock().insert(
@@ -2189,6 +2193,7 @@ impl<'a> SharedState<'a> {
             format: api::SampleFormat::Float32,
             frames: len,
             signal: api::Signal::Midi,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let snippet_id = self.place_recording(recording_id, track_id, at, &drawn, started)?;
@@ -2208,7 +2213,7 @@ impl<'a> SharedState<'a> {
     ) -> Option<SnippetId> {
         let snippet_id = self.insert_snippet(recording_id, track_id, at, imported.frames)?;
 
-        let file = crate::tracks::recording_file(recording_id, imported.signal);
+        let file = imported.file(recording_id);
         let name = crate::tracks::file::stem(started, recording_id);
 
         self.inner.recordings.lock().insert(
@@ -7676,6 +7681,7 @@ mod tests {
             format: api::SampleFormat::Float32,
             frames: 100,
             signal: api::Signal::Audio,
+            container: crate::tracks::file::Container::Wav,
         };
 
         let id = RecordingId::random();
