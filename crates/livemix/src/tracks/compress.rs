@@ -65,8 +65,25 @@ pub(crate) fn spawn_owed(shared: &Shared) {
 
 /// **Compress one finished take to FLAC.** On any failure the FLAC is
 /// removed and the WAV take stays exactly as it was.
+///
+/// A take too loud for a FLAC says so in its history, which the Library
+/// shows as a note on it.
 pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
-    to_flac(shared, recording_id, Replaced::Removed).await
+    let compressed = to_flac(shared, recording_id, Replaced::Removed).await;
+
+    if let Err(error) = &compressed
+        && flac::is_too_loud(error)
+    {
+        shared.shared().add_recording_history_at(
+            recording_id,
+            0,
+            api::RecordingHistoryAction::Converted,
+            api::RecordingHistoryOutcome::Failed,
+            Some(api::RecordingHistoryDetail::TooLoud),
+        );
+    }
+
+    compressed
 }
 
 /// **Convert a WAV take in the Library to FLAC**, putting its WAV in Trash.
@@ -345,6 +362,50 @@ mod tests {
             !memory.exists(&Path::new("/takes").join(crate::tracks::flac_file(id))),
             "a failed FLAC is removed"
         );
+    }
+
+    /// **A take too loud for a FLAC says so in its history**, which the
+    /// Library reads as a note on it, until a later conversion succeeds.
+    #[tokio::test]
+    async fn a_take_too_loud_for_flac_is_noted_until_it_converts() {
+        let memory = Arc::new(Memory::new());
+        let shared = desk(&memory);
+        let mut samples = signal();
+        samples[4_000] = 1.5;
+        let id = take(&shared, &memory, &samples);
+        let state = shared.shared();
+
+        let listed = |state: &crate::shared::SharedState<'_>| {
+            state
+                .library_recordings()
+                .into_iter()
+                .find(|recording| recording.recording_id == id)
+                .expect("the recording is listed")
+        };
+
+        assert!(!listed(&state).too_loud);
+        assert!(after_stop(&shared, id).await.is_err());
+
+        let recording = state.recording(id).unwrap();
+        let entry = recording.history.first().expect("a history entry");
+        assert_eq!(entry.action, api::RecordingHistoryAction::Converted);
+        assert_eq!(entry.outcome, api::RecordingHistoryOutcome::Failed);
+        assert_eq!(entry.detail, Some(api::RecordingHistoryDetail::TooLoud));
+        assert!(listed(&state).too_loud);
+
+        samples[4_000] = 0.5;
+        let path = Path::new("/takes").join(&recording.file);
+        let mut writer =
+            wav::Writer::new(memory.create(&path).unwrap(), file::spec(48_000, 2)).unwrap();
+
+        for &sample in &samples {
+            writer.write_sample(sample).unwrap();
+        }
+
+        writer.finalize().unwrap();
+
+        assert_eq!(after_stop(&shared, id).await.unwrap(), Compressed::Flac);
+        assert!(!listed(&state).too_loud, "a converted take has no note");
     }
 
     /// **The switch is in the database before the WAV goes**: a desk opened

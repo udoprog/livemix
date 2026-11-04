@@ -306,6 +306,25 @@ impl Quantize {
     }
 }
 
+/// A take louder than full scale, which a FLAC cannot hold without clipping.
+#[derive(Debug)]
+pub(crate) struct TooLoud;
+
+impl std::fmt::Display for TooLoud {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The take is louder than full scale, which a FLAC cannot hold")
+    }
+}
+
+impl std::error::Error for TooLoud {}
+
+/// Whether `error` is a refusal over [`TooLoud`].
+pub(crate) fn is_too_loud(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.downcast_ref::<TooLoud>().is_some())
+}
+
 /// Read a WAV's samples as the integers they become in a FLAC.
 ///
 /// A float sample is scaled to [`FLOAT_BITS`]. Full scale itself is kept as
@@ -327,10 +346,9 @@ fn quantized(
             for sample in reader.samples::<f32>().take(want) {
                 let sample = f64::from(sample.context("Reading a sample")?);
 
-                ensure!(
-                    sample.is_finite() && (-1.0..=1.0).contains(&sample),
-                    "The take is louder than full scale, which a FLAC cannot hold"
-                );
+                if !(sample.is_finite() && (-1.0..=1.0).contains(&sample)) {
+                    return Err(anyhow::Error::new(TooLoud));
+                }
 
                 out.push(((sample * scale).round() as i64).min(max) as i32);
             }

@@ -928,6 +928,38 @@ impl Session {
         )
     }
 
+    /// **A 32-bit float take that goes louder than full scale**, brought into
+    /// the Library as `name`: one a FLAC cannot hold.
+    pub fn add_loud_take(&self, name: &str, rate: u32, frames: u32) -> Result<api::RecordingId> {
+        let bytes = 4 * frames;
+
+        let mut wav = Vec::with_capacity(44 + bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&3u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&32u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&bytes.to_le_bytes());
+
+        for n in 0..frames {
+            let sample = if n == frames / 2 { 1.5f32 } else { 0.25 };
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+
+        let id = api::RecordingId::random();
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis() as u64;
+        self.library.add(id, &wav, name, "", started)?;
+        Ok(id)
+    }
+
     /// The same, as the recording `id`, called `name` in `folder` and started
     /// at `started` in epoch milliseconds.
     pub fn add_take_as(

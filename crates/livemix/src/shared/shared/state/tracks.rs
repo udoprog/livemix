@@ -977,6 +977,17 @@ impl Recording {
         &self.folder
     }
 
+    /// Whether it was kept as a WAV because it was too loud for a FLAC: its
+    /// latest conversion said so, and it is still a WAV.
+    pub(crate) fn too_loud(&self) -> bool {
+        !crate::tracks::file::is_flac(std::path::Path::new(&self.file))
+            && self
+                .history
+                .iter()
+                .find(|entry| entry.action == api::RecordingHistoryAction::Converted)
+                .is_some_and(|entry| entry.detail == Some(api::RecordingHistoryDetail::TooLoud))
+    }
+
     /// **When what this recording holds last changed**: the end of its take
     /// (an import counts as recorded over its own length from when it came
     /// in), a later repair or relink that went through, or the last edit to
@@ -5146,6 +5157,7 @@ impl<'a> SharedState<'a> {
                 started: r.started,
                 modified: r.modified(),
                 uses: uses.remove(&r.id).unwrap_or_default(),
+                too_loud: r.too_loud(),
             })
             .collect()
     }

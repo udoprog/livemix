@@ -656,3 +656,43 @@ pub async fn a_recording_is_converted_to_flac_and_its_wav_goes_to_trash(
 
     Ok(())
 }
+
+/// **A take too loud for a FLAC says so**: converting it is refused, it
+/// stays a WAV with nothing put in Trash, and its details carry a note
+/// saying why, which is still there after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_too_loud_for_flac_is_kept_as_wav_with_a_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const NOTE: &str = "[data-test='library-too-loud']";
+
+    let id = session.add_loud_take("Loud.wav", 44_100, 4_410)?;
+    let wav = session.take_path(id);
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    driver.library_menu(0, "library-menu-details").await?;
+    driver.wait_count(NOTE, 0).await?;
+
+    driver.library_menu(0, "library-menu-convert").await?;
+    driver.wait_count(NOTE, 1).await?;
+    ensure!(session.storage().exists(&wav), "the loud take stays a WAV");
+    ensure!(
+        !session.storage().exists(&wav.with_extension("flac")),
+        "no FLAC is left behind"
+    );
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.library_menu(0, "library-menu-details").await?;
+    driver.wait_count(NOTE, 1).await?;
+
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_NONE, 1).await?;
+    Ok(())
+}

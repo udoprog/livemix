@@ -314,6 +314,7 @@ mod tests {
             started: 0,
             modified: 0,
             uses: Vec::new(),
+            too_loud: false,
         };
 
         assert_eq!(

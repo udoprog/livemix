@@ -782,6 +782,7 @@ impl Library {
                                 None => outcome,
                             }
                         }
+                        api::RecordingHistoryDetail::TooLoud => self.l10n.text("library-too-loud").to_string(),
                     }}</span>
                 }
             </div>
@@ -1585,6 +1586,12 @@ impl Library {
                     </span>
                     if let Some(relink) = self.relink.as_ref().filter(|r| r.id == id) {
                         {self.relink_form(ctx, relink)}
+                    }
+                    if recording.too_loud {
+                        <section class="library-check-result" data-test="library-too-loud" role="status">
+                            <span class="status-label warning">{self.l10n.text("library-too-loud-label")}</span>
+                            <span class="library-check-summary">{self.l10n.text("library-too-loud")}</span>
+                        </section>
                     }
                     if let Some(check) = check {
                         <section class="library-check-result" data-test="library-check-result" role="status">
@@ -3508,7 +3515,11 @@ impl Component for Library {
                 self.ask_history(ctx, id);
 
                 if !response.converted {
-                    let message = self.convert_refusal_text(response.refusal).to_string();
+                    let message = match response.too_loud {
+                        true => self.l10n.text("library-convert-refused-too-loud").into(),
+                        false => self.convert_refusal_text(response.refusal),
+                    }
+                    .to_string();
 
                     if self
                         .global
@@ -3516,6 +3527,10 @@ impl Component for Library {
                     {
                         self.errors
                             .emit(Error::new(Message::ConvertingRecording, message));
+                    }
+
+                    if response.too_loud {
+                        self.ask(ctx);
                     }
 
                     return true;

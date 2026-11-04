@@ -160,10 +160,16 @@ async fn convert_with_history(
         return api::ConvertRecordingResponse {
             converted: false,
             refusal: Some(api::ActionRefusal::Busy),
+            too_loud: false,
         };
     };
-    let response = convert_recording(server, &shared, id).await;
-    finish_recording_operation(&shared, operation, history_outcome(response.refusal), None);
+    let (response, detail) = convert_recording(server, &shared, id).await;
+    finish_recording_operation(
+        &shared,
+        operation,
+        history_outcome(response.refusal),
+        detail,
+    );
     response
 }
 
@@ -173,12 +179,24 @@ async fn convert_recording(
     server: &Shared,
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
-) -> api::ConvertRecordingResponse {
-    fn refused(reason: api::ActionRefusal) -> api::ConvertRecordingResponse {
-        api::ConvertRecordingResponse {
-            converted: false,
-            refusal: Some(reason),
-        }
+) -> (
+    api::ConvertRecordingResponse,
+    Option<api::RecordingHistoryDetail>,
+) {
+    fn refused(
+        reason: api::ActionRefusal,
+    ) -> (
+        api::ConvertRecordingResponse,
+        Option<api::RecordingHistoryDetail>,
+    ) {
+        (
+            api::ConvertRecordingResponse {
+                converted: false,
+                refusal: Some(reason),
+                too_loud: false,
+            },
+            None,
+        )
     }
 
     if recording_is_live(shared, recording_id) {
@@ -209,11 +227,23 @@ async fn convert_recording(
     }
 
     match crate::tracks::compress::convert(server, recording_id).await {
-        Ok(crate::tracks::compress::Compressed::Flac) => api::ConvertRecordingResponse {
-            converted: true,
-            refusal: None,
-        },
+        Ok(crate::tracks::compress::Compressed::Flac) => (
+            api::ConvertRecordingResponse {
+                converted: true,
+                refusal: None,
+                too_loud: false,
+            },
+            None,
+        ),
         Ok(crate::tracks::compress::Compressed::Skipped) => refused(api::ActionRefusal::Failed),
+        Err(error) if crate::tracks::flac::is_too_loud(&error) => (
+            api::ConvertRecordingResponse {
+                converted: false,
+                refusal: Some(api::ActionRefusal::Failed),
+                too_loud: true,
+            },
+            Some(api::RecordingHistoryDetail::TooLoud),
+        ),
         Err(error) => {
             tracing::warn!(?error, ?recording_id, "Converting a recording to FLAC");
             refused(api::ActionRefusal::Failed)

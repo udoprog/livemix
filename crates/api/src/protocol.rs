@@ -3067,6 +3067,9 @@ pub enum RecordingHistoryDetail {
         #[musli(default)]
         accepted_loss_bytes: Option<u64>,
     },
+    /// The take went louder than full scale, which a FLAC cannot hold, so
+    /// it was kept as a WAV.
+    TooLoud,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -3610,6 +3613,10 @@ pub struct LibraryRecording {
     /// count. Zero when that is not known.
     pub modified: u64,
     pub uses: Vec<LibraryUse>,
+    /// Kept as a WAV because it was too loud for a FLAC: its latest
+    /// conversion said so, and none has succeeded since.
+    #[musli(default)]
+    pub too_loud: bool,
 }
 
 /// Every recording the desk holds.
@@ -3709,6 +3716,8 @@ pub struct ConvertRecordingRequest {
 pub struct ConvertRecordingResponse {
     pub converted: bool,
     pub refusal: Option<ActionRefusal>,
+    /// The conversion failed because the take is louder than full scale.
+    pub too_loud: bool,
 }
 
 impl Default for ConvertRecordingResponse {
@@ -3716,6 +3725,7 @@ impl Default for ConvertRecordingResponse {
         Self {
             converted: false,
             refusal: Some(ActionRefusal::Failed),
+            too_loud: false,
         }
     }
 }

@@ -49,7 +49,7 @@ async fn a_converted_wav_goes_to_trash_and_comes_back_as_its_own_recording() {
     let state = shared.shared();
     let wav_file = crate::tracks::recording_file(id, api::Signal::Audio);
 
-    let response = super::convert_recording(&shared, &state, id).await;
+    let response = super::convert_recording(&shared, &state, id).await.0;
     assert!(response.converted, "{:?}", response.refusal);
     assert_eq!(response.refusal, None);
 
@@ -108,10 +108,11 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
     assert!(
         super::convert_recording(&shared, &state, id)
             .await
+            .0
             .converted
     );
 
-    let again = super::convert_recording(&shared, &state, id).await;
+    let again = super::convert_recording(&shared, &state, id).await.0;
     assert!(!again.converted);
     assert_eq!(again.refusal, Some(api::ActionRefusal::Failed));
 
@@ -123,6 +124,7 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
     assert_eq!(
         super::convert_recording(&shared, &state, gone)
             .await
+            .0
             .refusal,
         Some(api::ActionRefusal::Missing)
     );
@@ -131,9 +133,55 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
     assert_eq!(
         super::convert_recording(&shared, &state, gone)
             .await
+            .0
             .refusal,
         Some(api::ActionRefusal::Removed)
     );
 
     drop(memory);
+}
+
+/// **Converting a take too loud for a FLAC is refused with that reason**,
+/// written into its history so the Library can say so.
+#[tokio::test]
+async fn converting_a_take_too_loud_for_flac_says_why() {
+    let (shared, memory, id, _) = desk(1_000);
+    let state = shared.shared();
+    let path = Path::new(DIRECTORY).join(crate::tracks::recording_file(id, api::Signal::Audio));
+    let mut writer =
+        wav::Writer::new(memory.create(&path).unwrap(), file::spec(48_000, 2)).unwrap();
+
+    for n in 0..2_000 {
+        writer
+            .write_sample(if n == 700 { -1.25f32 } else { 0.1 })
+            .unwrap();
+    }
+
+    writer.finalize().unwrap();
+
+    let cache = crate::tracks::peaks::Cache::default();
+    let response =
+        super::convert_with_history(&shared, musli_web::api::ChannelId::NONE, &cache, id).await;
+    assert!(!response.converted);
+    assert!(response.too_loud);
+
+    let recording = state.recording(id).unwrap();
+    assert_eq!(
+        recording.file,
+        crate::tracks::recording_file(id, api::Signal::Audio)
+    );
+    assert_eq!(
+        recording
+            .history
+            .first()
+            .and_then(|entry| entry.detail.clone()),
+        Some(api::RecordingHistoryDetail::TooLoud)
+    );
+    assert!(recording.too_loud());
+    assert!(
+        retired::list(&*memory, Path::new(DIRECTORY), &retired::Known::new())
+            .unwrap()
+            .is_empty(),
+        "nothing goes to Trash"
+    );
 }
