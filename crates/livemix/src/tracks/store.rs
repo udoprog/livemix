@@ -806,15 +806,18 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
                 );
             }
 
-            if let Err(error) = writer.finalize() {
-                whole = false;
-                report_recording_problem(
-                    state,
-                    &stem,
-                    recording_id,
-                    api::ActionRefusal::Failed,
-                    &error,
-                );
+            match writer.finalize() {
+                Ok(()) => state.set_recording_unfinished(recording_id, false),
+                Err(error) => {
+                    whole = false;
+                    report_recording_problem(
+                        state,
+                        &stem,
+                        recording_id,
+                        api::ActionRefusal::Failed,
+                        &error,
+                    );
+                }
             }
 
             if let Err(error) = files
@@ -993,6 +996,10 @@ fn start_take(
     };
 
     state.file_take(recording_id, name, stem.clone());
+
+    if !signal.is_midi() && container == file::Container::Flac {
+        state.set_recording_unfinished(recording_id, true);
+    }
 
     Started::Recording(Recording {
         recording_id,
@@ -3222,6 +3229,10 @@ mod tests {
             .next()
             .expect("a recording");
         assert!(file.ends_with(".flac"), "recording into {file}");
+        assert!(
+            state.recording(recording_id).unwrap().unfinished,
+            "marked unfinished while it records"
+        );
 
         let snippet = rig.snippet(lane).expect("a take");
         let (_, _, _, _, max) = state
@@ -3258,6 +3269,10 @@ mod tests {
             .find(|recording| recording.recording_id == recording_id)
             .expect("listed");
         assert!(listed.clipped, "the take says it was clipped");
+        assert!(
+            !state.recording(recording_id).unwrap().unfinished,
+            "finished, it is no longer marked"
+        );
         assert!(!listed.too_loud);
         assert!(
             !files.storage().exists(&path.with_extension("wav")),

@@ -94,6 +94,13 @@ pub(crate) struct Head {
     pub(crate) bits: u16,
 }
 
+impl Head {
+    /// The total frame count the stream info states, zero when unknown.
+    pub(crate) fn total(&self) -> u64 {
+        total_of(&self.info)
+    }
+}
+
 /// The total frame count in a stream info body.
 pub(crate) fn total_of(info: &[u8; STREAM_INFO_LEN]) -> u64 {
     let mut total = u64::from(info[TOTAL_AT] & 0x0f);
@@ -103,6 +110,18 @@ pub(crate) fn total_of(info: &[u8; STREAM_INFO_LEN]) -> u64 {
     }
 
     total
+}
+
+/// Write `total` into a stream info body, and clear its checksum, which no
+/// longer describes the audio once the audio has changed.
+pub(crate) fn set_total(info: &mut [u8; STREAM_INFO_LEN], total: u64) {
+    info[TOTAL_AT] = (info[TOTAL_AT] & 0xf0) | ((total >> 32) & 0x0f) as u8;
+
+    for (n, byte) in info[TOTAL_AT + 1..TOTAL_AT + 5].iter_mut().enumerate() {
+        *byte = (total >> (24 - 8 * n)) as u8;
+    }
+
+    info[18..].fill(0);
 }
 
 /// Read the head of a FLAC from the start of `file`, which is `size` bytes.

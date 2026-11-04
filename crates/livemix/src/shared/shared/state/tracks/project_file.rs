@@ -365,6 +365,7 @@ mod tests {
                 folder: String::new(),
                 removed: false,
                 notes_edited: 0,
+                unfinished: false,
                 history: Vec::new(),
             },
         );

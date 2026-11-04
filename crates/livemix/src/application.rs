@@ -1051,6 +1051,7 @@ where
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
         crate::tracks::migrate::at_startup(&shared).await;
+        crate::tracks::unfinished::at_startup(&shared).await;
 
         if let Err(error) = crate::tracks::retired::forget_leftovers(&shared.shared()).await {
             tracing::warn!(?error, "Could not forget recordings whose audio is gone");

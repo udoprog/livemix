@@ -230,7 +230,10 @@ it from there brings it back as a recording of its own beside the FLAC one.
 so no WAV is ever written and a take needs about half the space from the
 start. Because a FLAC cannot go louder than full scale, anything louder is
 cut off at full scale, and the take's details in the Library say
-**Clipped**.
+**Clipped**. If livemix stops unexpectedly while recording, at most the last
+moment of the take is lost: the next time it starts, the take is cut back to
+the last part that was written in full, and its history says what was
+dropped.
 
 Waveforms are kept apart from the recordings, in the waveforms folder set
 below the recordings folder. They are made from the recordings, so a change

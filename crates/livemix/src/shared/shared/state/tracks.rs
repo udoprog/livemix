@@ -958,6 +958,9 @@ pub struct Recording {
     pub(crate) removed: bool,
     /// When its notes were last edited, or 0 where they never have been.
     pub(crate) notes_edited: u64,
+    /// A take being recorded straight to FLAC whose writer has not
+    /// finished it yet; one still set at startup was cut short by a crash.
+    pub(crate) unfinished: bool,
     pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
@@ -1947,6 +1950,7 @@ impl<'a> SharedState<'a> {
                 folder: String::new(),
                 removed: false,
                 notes_edited: 0,
+                unfinished: false,
                 history: Vec::new(),
             },
         );
@@ -2028,6 +2032,7 @@ impl<'a> SharedState<'a> {
                 folder: String::new(),
                 removed: false,
                 notes_edited: 0,
+                unfinished: false,
                 history: Vec::new(),
             },
         );
@@ -2251,6 +2256,7 @@ impl<'a> SharedState<'a> {
                 folder: String::new(),
                 removed: false,
                 notes_edited: 0,
+                unfinished: false,
                 history: Vec::new(),
             },
         );
@@ -2372,6 +2378,26 @@ impl<'a> SharedState<'a> {
     /// [`crate::tracks::presence`].
     pub(crate) fn recheck_recording(&self, recording_id: RecordingId) {
         self.notify_observers(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Say whether a recording is a FLAC take still being written, which a
+    /// start after a crash puts right; see [`crate::tracks::unfinished`].
+    pub(crate) fn set_recording_unfinished(&self, recording_id: RecordingId, unfinished: bool) {
+        let changed = {
+            let mut recordings = self.inner.recordings.lock();
+
+            match recordings.get_mut(&recording_id) {
+                Some(recording) if recording.unfinished != unfinished => {
+                    recording.unfinished = unfinished;
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        if changed {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
     }
 
     /// Say a recording's file now holds this many frames -- after a repair

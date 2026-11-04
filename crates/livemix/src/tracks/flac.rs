@@ -21,9 +21,11 @@ mod frames;
 mod growing;
 #[cfg(test)]
 mod live_tests;
+mod recover;
 mod writer;
 
 pub(crate) use self::growing::Growing;
+pub(crate) use self::recover::{Recovered, recover};
 pub(crate) use self::writer::{MAX_FRAMES, Writer};
 
 /// The extension a FLAC take is kept under.

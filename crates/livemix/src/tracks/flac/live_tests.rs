@@ -5,7 +5,7 @@ use crate::storage::{Memory, Storage};
 use crate::tracks::file;
 use crate::tracks::file::incremental::ReadResult;
 
-use super::{BLOCK, FLOAT_BITS, Growing, Reader, Writer};
+use super::{BLOCK, FLOAT_BITS, Growing, Reader, Writer, recover};
 
 const CHANNELS: usize = 2;
 
@@ -81,6 +81,92 @@ fn a_flac_take_clips_its_overs_at_full_scale() {
     assert_eq!(read[10], full);
     assert_eq!(read[11], -1.0);
     assert_eq!(read[12..], samples[12..]);
+}
+
+/// The take as a crash leaves it: written and flushed, never finished.
+fn crashed(memory: &Memory, path: &Path, frames: usize) -> Vec<f32> {
+    let samples = noise(frames);
+    let writer = record(memory, path, &samples);
+    std::mem::forget(writer);
+    samples
+}
+
+/// **A FLAC cut partway through a frame is put back to its last whole
+/// frame**, its stream info counting exactly those, and the bytes dropped
+/// are said.
+#[test]
+fn a_flac_cut_mid_frame_recovers_to_its_last_whole_frame() {
+    let memory = Memory::new();
+    let path = Path::new("/takes/a.flac");
+    let samples = crashed(&memory, path, 3 * BLOCK + 100);
+
+    let bytes = memory.read(path).unwrap();
+    let head = super::frames::read_head(&mut std::io::Cursor::new(&bytes), bytes.len() as u64)
+        .unwrap()
+        .unwrap();
+    let mut found = Vec::new();
+    super::frames::Walk::new(&head)
+        .advance(
+            &mut std::io::Cursor::new(&bytes),
+            bytes.len() as u64,
+            |frame| found.push(frame),
+        )
+        .unwrap();
+    assert_eq!(found.len(), 3, "three whole frames were written out");
+
+    let cut = (found[2].start + found[2].end) / 2;
+    memory.write(path, &bytes[..cut as usize]).unwrap();
+
+    let recovered = recover(&memory, path)
+        .unwrap()
+        .expect("something to put right");
+    assert_eq!(recovered.frames, 2 * BLOCK as u64);
+    assert_eq!(recovered.lost_bytes, cut - found[1].end);
+
+    assert_eq!(read_all(&memory, path), samples[..2 * BLOCK * CHANNELS]);
+    assert_eq!(
+        recover(&memory, path).unwrap(),
+        None,
+        "a second look finds nothing more to do"
+    );
+}
+
+/// **A FLAC whose stream info a crash left behind its frames** is brought up
+/// to every whole frame, losing nothing.
+#[test]
+fn a_flac_whose_stream_info_lags_counts_every_whole_frame() {
+    let memory = Memory::new();
+    let path = Path::new("/takes/a.flac");
+    let samples = noise(2 * BLOCK);
+    let out = BufWriter::new(memory.create(path).unwrap());
+    let mut writer = Writer::new(out, 48_000, CHANNELS, FLOAT_BITS).unwrap();
+    writer.write_float(&samples[..BLOCK * CHANNELS]).unwrap();
+    writer.flush().unwrap();
+    writer.write_float(&samples[BLOCK * CHANNELS..]).unwrap();
+    drop(writer);
+
+    let recovered = recover(&memory, path)
+        .unwrap()
+        .expect("something to put right");
+    assert_eq!(recovered.frames, 2 * BLOCK as u64);
+    assert_eq!(recovered.lost_bytes, 0);
+    assert_eq!(read_all(&memory, path), samples);
+}
+
+/// **A finished FLAC is never touched**, even one that ends in bytes that
+/// are not frames.
+#[test]
+fn a_finished_flac_is_left_alone() {
+    let memory = Memory::new();
+    let path = Path::new("/takes/a.flac");
+    record(&memory, path, &noise(5_000)).finalize().unwrap();
+
+    let mut bytes = memory.read(path).unwrap();
+    bytes.extend_from_slice(b"TAG trailing");
+    memory.write(path, &bytes).unwrap();
+
+    assert_eq!(recover(&memory, path).unwrap(), None);
+    assert_eq!(memory.read(path).unwrap(), bytes);
 }
 
 fn poll(reader: &mut Growing, frames: usize, recording: bool) -> (Vec<f32>, ReadResult) {

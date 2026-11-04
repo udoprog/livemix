@@ -1154,6 +1154,7 @@ pub(crate) struct Recording {
     pub(crate) folder: String,
     pub(crate) removed: bool,
     pub(crate) notes_edited: u64,
+    pub(crate) unfinished: bool,
     pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
@@ -1220,6 +1221,11 @@ impl Recording {
                     self.notes_edited = at.max(0) as u64;
                 }
             }
+            ConfigField::Unfinished => {
+                if let Some(unfinished) = value.as_bool() {
+                    self.unfinished = unfinished;
+                }
+            }
             _ => {}
         }
     }
@@ -1240,6 +1246,7 @@ impl Recording {
             folder: self.folder.clone(),
             removed: self.removed,
             notes_edited: self.notes_edited,
+            unfinished: self.unfinished,
             history: self.history.clone(),
         }
     }

@@ -2752,6 +2752,8 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Folder => Value::from(r.folder.clone()),
         ConfigField::Removed => Value::from(r.removed),
         ConfigField::NotesEdited if r.notes_edited != 0 => Value::i64(r.notes_edited as i64),
+        ConfigField::Unfinished if r.unfinished => Value::from(true),
+        ConfigField::Unfinished => Value::from(String::new()),
         _ => return None,
     })
 }
@@ -3395,6 +3397,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 folder: String::new(),
                 removed: false,
                 notes_edited: 0,
+                unfinished: false,
                 history: Vec::new(),
             },
         );
@@ -7154,6 +7157,49 @@ mod tests {
 
         assert_eq!(recording.name, "Guitar take");
         assert_eq!(recording.folder, "Session one");
+
+        Ok(())
+    }
+
+    /// **A FLAC take still being written stays marked unfinished across a
+    /// restart**, and once its writer finishes the mark is gone from the
+    /// database, not just set false.
+    #[tokio::test]
+    async fn a_recordings_unfinished_mark_persists_until_cleared() -> Result<()> {
+        let path = memory_db();
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let (recording_id, _) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.flac".to_string());
+        state.set_recording_unfinished(recording_id, true);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        assert!(db.load().await?.recordings[&recording_id].unfinished);
+
+        let count = || -> Result<Option<i64>> {
+            let c = OpenOptions::new().read_write().uri().open(&path)?;
+            let mut q =
+                c.prepare("SELECT COUNT(*) FROM recording_config WHERE key = 'unfinished'")?;
+            Ok(q.next::<i64>()?)
+        };
+        assert_eq!(count()?, Some(1));
+
+        state.set_recording_unfinished(recording_id, false);
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        assert!(!db.load().await?.recordings[&recording_id].unfinished);
+        assert_eq!(count()?, Some(0));
 
         Ok(())
     }

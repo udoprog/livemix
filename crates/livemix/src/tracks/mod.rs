@@ -33,6 +33,9 @@ pub(crate) mod retired;
 /// Moving recordings into the identifier layout at startup.
 pub(crate) mod migrate;
 
+/// Putting right FLAC takes a crash left unfinished, at startup.
+pub(crate) mod unfinished;
+
 /// Paths under the takes folder, and how to walk it.
 pub(crate) mod tree;
 
