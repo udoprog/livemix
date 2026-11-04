@@ -39,6 +39,8 @@ struct Stored {
     quantize_note: Option<NoteValue>,
     #[musli(skip_default)]
     quantize_grid: Option<f64>,
+    #[musli(skip_default)]
+    take_format: TakeFormat,
 }
 
 /// A tempo and a time signature, for a grid measured in beats.
@@ -212,6 +214,22 @@ impl ZoomFocus {
     pub const ALL: [ZoomFocus; 2] = [ZoomFocus::Playhead, ZoomFocus::Pointer];
 }
 
+/// **How a new audio take is kept.** Absent means WAV, which is what every
+/// desk did before there was a choice.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum TakeFormat {
+    #[default]
+    Wav,
+    /// Recorded as a WAV, then compressed to FLAC once it has stopped.
+    FlacAfterStop,
+}
+
+impl TakeFormat {
+    /// Every one of them, for a picker to draw.
+    pub const ALL: [TakeFormat; 2] = [TakeFormat::Wav, TakeFormat::FlacAfterStop];
+}
+
 /// Where takes are written, and read back from.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TracksConfig {
@@ -232,6 +250,7 @@ pub struct TracksConfig {
     pub return_on_stop: bool,
     pub head_width: Option<u32>,
     pub editor_split: Option<f64>,
+    pub take_format: TakeFormat,
 }
 
 impl TracksConfig {
@@ -390,6 +409,7 @@ impl TracksConfig {
             tempo: stored.tempo,
             quantize_note: stored.quantize_note,
             quantize_grid: stored.quantize_grid,
+            take_format: stored.take_format,
         })
     }
 
@@ -413,6 +433,7 @@ impl TracksConfig {
             tempo: self.tempo,
             quantize_note: self.quantize_note,
             quantize_grid: self.quantize_grid,
+            take_format: self.take_format,
         })
     }
 }
@@ -435,7 +456,7 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use super::{NoteValue, Tempo, TracksConfig, VERSION, ZoomFocus};
+    use super::{NoteValue, TakeFormat, Tempo, TracksConfig, VERSION, ZoomFocus};
 
     /// **Bars and beats are counted from one**, which is how music is counted:
     /// the downbeat of the first bar is *one one*, and a ruler saying otherwise
@@ -492,6 +513,7 @@ mod tests {
                 triplet: true,
             }),
             quantize_grid: Some(0.125),
+            take_format: TakeFormat::FlacAfterStop,
         };
 
         let payload = config.encode().unwrap();
@@ -528,8 +550,27 @@ mod tests {
                 tempo: None,
                 quantize_note: None,
                 quantize_grid: None,
+                take_format: TakeFormat::Wav,
             })
         );
+    }
+
+    /// **WAV is written down as nothing**, and a chosen format by its name.
+    #[test]
+    fn the_take_format_is_stored_by_name_and_wav_not_at_all() {
+        let payload = json(&TracksConfig::default());
+        assert!(!payload.contains("take-format"), "{payload}");
+
+        let config = TracksConfig {
+            take_format: TakeFormat::FlacAfterStop,
+            ..TracksConfig::default()
+        };
+        let payload = json(&config);
+        assert!(
+            payload.contains(r#""take-format":"flac-after-stop""#),
+            "{payload}"
+        );
+        assert_eq!(TracksConfig::decode(&stored(&payload)), Some(config));
     }
 
     /// The default is written out as nothing at all, so a row says what somebody

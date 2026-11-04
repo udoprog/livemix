@@ -215,6 +215,14 @@ events separately. All sessions share these recordings. Each file is named
 after a code livemix gives the recording rather than after what the Library
 calls it.
 
+**Keep new takes as** chooses how audio takes are kept. **FLAC, compressed
+after Stop** records each take as a WAV, as always, and then turns it into a
+FLAC file of about half the size once it stops. The FLAC is checked against
+the WAV before the WAV is removed, so a take is never left without its audio.
+A FLAC holds 24-bit samples, far finer than anything you can hear; a take
+louder than full scale stays a WAV, because a FLAC cannot hold it without
+clipping. Takes recorded before the change stay as they are.
+
 Waveforms are kept apart from the recordings, in the waveforms folder set
 below the recordings folder. They are made from the recordings, so a change
 takes effect at once: the new folder fills again as waveforms are shown, and

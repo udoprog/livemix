@@ -2292,6 +2292,42 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::RecordingUpdated(recording_id));
     }
 
+    /// **Point a recording at `to` in place of `from`**, only while it still
+    /// names `from` and has not been removed, answering whether it did.
+    pub(crate) fn switch_recording_file(
+        &self,
+        recording_id: RecordingId,
+        from: &str,
+        to: &str,
+    ) -> bool {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return false;
+            };
+
+            if recording.removed || recording.file != from {
+                return false;
+            }
+
+            recording.file = to.to_owned();
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+        true
+    }
+
+    /// A finished take to be compressed once the track worker hands it on.
+    pub(crate) fn owe_compression(&self, recording_id: RecordingId) {
+        self.inner.compressions.lock().push(recording_id);
+    }
+
+    /// Every take owed a compression, and none any more.
+    pub(crate) fn take_owed_compressions(&self) -> Vec<RecordingId> {
+        std::mem::take(&mut *self.inner.compressions.lock())
+    }
+
     /// Say where a recording's file is, relative to the takes folder.
     pub(crate) fn name_recording(&self, recording_id: RecordingId, file: String) {
         {

@@ -180,6 +180,7 @@ mod tests {
                 return_on_stop: true,
                 head_width: Some(9),
                 editor_split: Some(0.6),
+                take_format: tracks_config::TakeFormat::FlacAfterStop,
             },
             TracksConfig::encode,
             TracksConfig::decode,

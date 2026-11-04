@@ -205,6 +205,7 @@ pub(crate) enum Msg {
     SetPeaksDirectory(String),
     BrowsePeaksDirectory(bool),
     SetZoomFocus(api::ZoomFocus),
+    SetTakeFormat(api::TakeFormat),
     SetReturnOnStop(bool),
     ApplyRestart,
     SetSatellite(bool),
@@ -926,6 +927,15 @@ impl Component for Settings {
             Msg::SetZoomFocus(zoom_focus) => {
                 let next = api::TracksConfig {
                     zoom_focus,
+                    ..ctx.props().tracks.clone()
+                };
+
+                self.store_tracks(ctx, next);
+                true
+            }
+            Msg::SetTakeFormat(take_format) => {
+                let next = api::TracksConfig {
+                    take_format,
                     ..ctx.props().tracks.clone()
                 };
 
@@ -2717,6 +2727,27 @@ impl Settings {
                         }}
                     </span>
                 })}
+
+                {self.chooser("tracks-take-format", "tracks-take-format-hint",
+                    api::TakeFormat::ALL
+                        .into_iter()
+                        .map(|format| {
+                            let (key, label) = match format {
+                                api::TakeFormat::Wav => ("wav", "tracks-take-format-wav"),
+                                api::TakeFormat::FlacAfterStop => (
+                                    "flac-after-stop",
+                                    "tracks-take-format-flac-after-stop",
+                                ),
+                            };
+
+                            Choice::new(format, self.l10n.text(label)).key(key)
+                        })
+                        .collect(),
+                    ctx.props().tracks.take_format,
+                    link.callback(Msg::SetTakeFormat),
+                    link.callback(|()| {
+                        Msg::SetTakeFormat(api::TracksConfig::default().take_format)
+                    }))}
 
                 <div class="form-rule" />
 

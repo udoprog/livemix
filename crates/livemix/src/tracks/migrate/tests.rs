@@ -397,3 +397,32 @@ fn a_summary_beside_moved_audio_is_removed() {
     assert!(memory.exists(&at("Other.peaks")));
     assert_eq!(memory.read(&kept).unwrap(), b"summary");
 }
+
+/// **A FLAC take keeps its container.** One already at its identifier is
+/// left alone rather than moved to the WAV name, and one from an older
+/// layout moves to its identifier as a FLAC.
+#[test]
+fn a_flac_take_stays_a_flac() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+
+    let placed = RecordingId::random();
+    let placed_file = crate::tracks::flac_file(placed);
+    state.add_library_recording(placed, &IMPORTED, 1);
+    state.relocate_recording(placed, placed_file.clone(), String::new(), String::new());
+    memory.write(&at(&placed_file), b"placed").expect("a write");
+
+    let older = old(&shared, &memory, "Drums/Kick.flac", Some(b"older"));
+
+    assert!(run(&state, true, &retired::Known::new()));
+
+    assert_eq!(state.recording(placed).unwrap().file, placed_file);
+    assert_eq!(memory.read(&at(&placed_file)).unwrap(), b"placed");
+    assert!(!memory.exists(&at(&audio(placed))));
+
+    let moved = crate::tracks::flac_file(older);
+    assert_eq!(state.recording(older).unwrap().file, moved);
+    assert_eq!(state.recording(older).unwrap().library_name(), "Kick");
+    assert_eq!(memory.read(&at(&moved)).unwrap(), b"older");
+}

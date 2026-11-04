@@ -150,10 +150,7 @@ fn is_note(name: &str) -> bool {
 
 /// Whether a name is a take's audio or notes, rather than a summary or a note.
 fn is_take(name: &str) -> bool {
-    let wav_suffix = format!(".{}", file::WAV);
-    let midi_suffix = format!(".{}", super::midi::MIDI);
-
-    !is_note(name) && (name.ends_with(&wav_suffix) || name.ends_with(&midi_suffix))
+    !is_note(name) && super::is_take_name(name)
 }
 
 /// Whether the file at `path`, in the takes folder itself, is marked removed:

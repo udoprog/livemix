@@ -16,7 +16,7 @@ use crate::db::{FileMove, MoveFailure};
 use crate::shared::{Shared, SharedState};
 use crate::storage::Storage;
 
-use super::{file, midi, retired, tree};
+use super::{retired, tree};
 
 /// The ending of the waveform summary earlier desks wrote beside a take,
 /// before summaries were kept by identifier in the application's data. Only
@@ -88,7 +88,7 @@ pub(crate) fn run(state: &SharedState<'_>, folders: bool, known: &retired::Known
         .recordings()
         .lock()
         .values()
-        .filter(|r| !r.file.is_empty() && r.file != super::recording_file(r.id, r.signal))
+        .filter(|r| !r.file.is_empty() && r.file != super::canonical_file(r.id, r.signal, &r.file))
         .map(|r| (r.id, r.signal, r.file.clone(), r.removed))
         .collect::<Vec<_>>();
 
@@ -111,7 +111,7 @@ pub(crate) fn run(state: &SharedState<'_>, folders: bool, known: &retired::Known
     let mut emptied = Vec::new();
 
     for (id, signal, old, removed) in rows {
-        let target = super::recording_file(id, signal);
+        let target = super::canonical_file(id, signal, &old);
 
         let row = FileMove {
             id,
@@ -309,10 +309,7 @@ fn report_leftovers(
         tracks,
         &mut |path, relative| {
             let name = tree::file_name_of(&relative);
-            let take = name.ends_with(&format!(".{}", file::WAV))
-                || name.ends_with(&format!(".{}", midi::MIDI));
-
-            if take
+            if super::is_take_name(name)
                 && !named.contains(&relative)
                 && !known.contains_key(&relative)
                 && !storage.exists(&retired::note_path(path))

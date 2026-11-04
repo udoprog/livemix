@@ -913,6 +913,39 @@ pub async fn every_page_draws_the_same_switch(
     Ok(())
 }
 
+/// **The take format is a desk setting**: WAV until it is changed, and the
+/// chosen format is still chosen after a reload and a restart.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_format_is_chosen_and_kept(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const FORMAT: &str = "[data-test='tracks-take-format']";
+    const FLAC: &str = "FLAC, compressed after Stop";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+    driver.wait_texts(FORMAT, ["WAV"]).await?;
+
+    driver
+        .choose("tracks-take-format", "flac-after-stop")
+        .await?;
+    driver.wait_texts(FORMAT, [FLAC]).await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+    driver.wait_texts(FORMAT, [FLAC]).await?;
+
+    driver.choose("tracks-take-format", "wav").await?;
+    driver.wait_texts(FORMAT, ["WAV"]).await?;
+    Ok(())
+}
+
 /// **The recordings folder is picked by browsing the desk's own folders**:
 /// the picker opens where the field points, shows the folders there and not
 /// the files, opens one by its row, and choosing puts its path in the field.

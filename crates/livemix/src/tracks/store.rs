@@ -31,6 +31,8 @@ struct Recording {
     frames: u64,
     at: u64,
     generation: u32,
+    /// Compress to FLAC once finished, as the desk said when it started.
+    compress: bool,
 }
 
 /// What a take being written is being written *into*, which is the one thing an
@@ -285,6 +287,7 @@ impl Store {
 
         self.lanes = lanes;
         self.scratch = scratch;
+        super::compress::spawn_owed(&self.shared);
         result
     }
 
@@ -789,14 +792,18 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
         stem,
         writing,
         frames,
+        compress,
         ..
     } = recording;
+
+    let mut whole = true;
 
     match writing {
         Writing::Audio { writer, peaks, .. } => {
             let peaks = peaks.finish();
 
             if let Err(error) = writer.finalize() {
+                whole = false;
                 report_recording_problem(
                     state,
                     &stem,
@@ -835,6 +842,10 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
 
     state.finish_recording(recording_id, snippet_id, frames);
     state.forget_live_peaks(snippet_id);
+
+    if compress && whole && frames > 0 {
+        state.owe_compression(recording_id);
+    }
 }
 
 /// Start an audio take on every armed lane. A note take waits for its first
@@ -980,6 +991,8 @@ fn start_take(
         frames: 0,
         at,
         generation,
+        compress: !signal.is_midi()
+            && state.tracks_config().take_format == api::TakeFormat::FlacAfterStop,
     })
 }
 
@@ -3084,6 +3097,81 @@ mod tests {
         assert_eq!(rig.take(first), Some((1_000, true)));
         assert_eq!(rig.take(second), Some((1_000, true)));
         assert_eq!(rig.wavs()?.len(), 2, "a recording each");
+        Ok(())
+    }
+
+    /// **With the desk set to FLAC, a take is compressed once it stops**, and
+    /// the lane plays it from the FLAC. With the setting left alone it stays a
+    /// WAV.
+    #[tokio::test]
+    async fn a_take_is_compressed_after_stop_when_the_desk_says_flac() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let shared = rig.shared.clone();
+        let state = shared.shared();
+        let (wav_lane, mut wav_in, _) = rig.lane()?;
+
+        state.set_track_arm(wav_lane, true);
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+        Rig::feed_with(&mut wav_in, 4_800, 0.25);
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+        state.set_track_arm(wav_lane, false);
+
+        let config = api::TracksConfig {
+            take_format: api::TakeFormat::FlacAfterStop,
+            ..state.tracks_config()
+        };
+        state.set_config(api::TracksConfig::KEY, config.encode().expect("encodes"));
+
+        let (flac_lane, mut flac_in, mut flac_out) = rig.lane()?;
+        state.set_track_arm(flac_lane, true);
+        rig.seek(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+        Rig::feed_with(&mut flac_in, 4_800, 0.25);
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let file_of = |lane| {
+            let snippet = rig.snippet(lane).expect("a take");
+            let (_, file, ..) = state.snippet_export(snippet).expect("a finished take");
+            file
+        };
+
+        let mut file = file_of(flac_lane);
+
+        for _ in 0..200 {
+            if file.ends_with(".flac") {
+                break;
+            }
+
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            file = file_of(flac_lane);
+        }
+
+        assert!(file.ends_with(".flac"), "still {file}");
+        assert!(file_of(wav_lane).ends_with(".wav"));
+
+        let files = state.track_files();
+        assert!(files.storage().exists(&files.directory().join(&file)));
+        assert!(
+            !files
+                .storage()
+                .exists(&files.directory().join(&file).with_extension("wav")),
+            "its WAV is gone"
+        );
+
+        state.set_track_arm(flac_lane, false);
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+        assert!(Rig::heard(&mut flac_out), "the lane plays the FLAC");
         Ok(())
     }
 

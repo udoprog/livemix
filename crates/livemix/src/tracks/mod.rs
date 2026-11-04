@@ -6,6 +6,7 @@ pub(crate) use self::ring::{
     Ring,
 };
 
+pub(crate) mod compress;
 pub(crate) mod file;
 pub(crate) mod flac;
 
@@ -117,6 +118,31 @@ pub(crate) fn recording_file(recording_id: RecordingId, signal: api::Signal) -> 
     };
 
     sharded(recording_id, ending)
+}
+
+/// Where a recording's audio is once it is kept as FLAC.
+pub(crate) fn flac_file(recording_id: RecordingId) -> String {
+    sharded(recording_id, flac::FLAC)
+}
+
+/// **Where a recording's file belongs**, keeping the container `current`
+/// already names: a FLAC take stays a FLAC wherever it is moved to.
+pub(crate) fn canonical_file(
+    recording_id: RecordingId,
+    signal: api::Signal,
+    current: &str,
+) -> String {
+    match signal {
+        api::Signal::Audio if file::is_flac(Path::new(current)) => flac_file(recording_id),
+        signal => recording_file(recording_id, signal),
+    }
+}
+
+/// Whether a file name in the takes folder is a take's audio or notes.
+pub(crate) fn is_take_name(name: &str) -> bool {
+    [file::WAV, flac::FLAC, midi::MIDI]
+        .iter()
+        .any(|ending| name.ends_with(&format!(".{ending}")))
 }
 
 fn sharded(recording_id: RecordingId, ending: &str) -> String {

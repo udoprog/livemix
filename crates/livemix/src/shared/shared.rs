@@ -333,6 +333,7 @@ impl Shared {
                 transport: Arc::new(Transport::default()),
                 exchange: Arc::new(crate::tracks::Exchange::default()),
                 live_peaks: Mutex::new(HashMap::new()),
+                compressions: Mutex::new(Vec::new()),
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 tracks_pinned: std::sync::atomic::AtomicBool::new(false),
@@ -1870,6 +1871,9 @@ pub(super) struct Inner {
     transport: Arc<Transport>,
     exchange: Arc<crate::tracks::Exchange>,
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
+    /// Takes finished since the track worker last looked, to be compressed
+    /// to FLAC; see [`crate::tracks::compress`].
+    compressions: Mutex<Vec<RecordingId>>,
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
     /// Whether the command line fixed `tracks_directory`, so the setting is not
