@@ -1228,6 +1228,9 @@ pub async fn serve(
 
     let (closing, closed) = tokio::sync::watch::channel(false);
     let _closing = Closing(closing);
+    let peaks = Arc::new(crate::tracks::peaks::Cache::with_operations(
+        shared.shared().recording_operations(),
+    ));
 
     let router = common_routes(
         Router::new(),
@@ -1239,7 +1242,7 @@ pub async fn serve(
             closed,
             bound: bound.clone(),
             stopping,
-            peaks: Arc::default(),
+            peaks,
             deferrable_channels,
             protocol_version,
             protocol_probe,

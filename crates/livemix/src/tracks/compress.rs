@@ -66,24 +66,60 @@ pub(crate) fn spawn_owed(shared: &Shared) {
 /// **Compress one finished take to FLAC.** On any failure the FLAC is
 /// removed and the WAV take stays exactly as it was.
 ///
-/// A take too loud for a FLAC says so in its history, which the Library
-/// shows as a note on it.
+/// It runs as an operation on the recording, so every page shows how far
+/// it has got. A take too loud for a FLAC says so in its history, which the
+/// Library shows as a note on it.
 pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
-    let compressed = to_flac(shared, recording_id, Replaced::Removed, |_, _| {}).await;
+    let state = shared.shared();
+    let operation = state
+        .recording(recording_id)
+        .filter(convertible)
+        .and_then(|recording| {
+            let after = recording.history.first().map_or(0, |entry| entry.at);
+            state.recording_operations().begin_after(
+                recording_id,
+                api::RecordingHistoryAction::Converted,
+                after,
+            )
+        });
 
-    if let Err(error) = &compressed
-        && flac::is_too_loud(error)
-    {
-        shared.shared().add_recording_history_at(
+    let progress: Box<dyn FnMut(u64, u64) + Send> = match &operation {
+        Some(operation) => Box::new(operation.reporter()),
+        None => Box::new(|_, _| {}),
+    };
+
+    let compressed = to_flac(shared, recording_id, Replaced::Removed, progress).await;
+    let too_loud = matches!(&compressed, Err(error) if flac::is_too_loud(error));
+    let detail = too_loud.then_some(api::RecordingHistoryDetail::TooLoud);
+
+    if too_loud {
+        state.add_recording_history_at(
             recording_id,
             0,
             api::RecordingHistoryAction::Converted,
             api::RecordingHistoryOutcome::Failed,
-            Some(api::RecordingHistoryDetail::TooLoud),
+            detail.clone(),
         );
     }
 
+    if let Some(operation) = operation {
+        let outcome = match &compressed {
+            Ok(_) => api::RecordingHistoryOutcome::Succeeded,
+            Err(_) => api::RecordingHistoryOutcome::Failed,
+        };
+        operation.finish_with_detail(outcome, detail);
+    }
+
     compressed
+}
+
+/// Whether a recording is an audio take kept as WAV, which is all that can
+/// be converted.
+fn convertible(recording: &crate::shared::Recording) -> bool {
+    !(recording.signal.is_midi()
+        || recording.removed
+        || recording.file.is_empty()
+        || file::is_flac(Path::new(&recording.file)))
 }
 
 /// **Convert a WAV take in the Library to `format`**, putting its WAV in
@@ -117,11 +153,7 @@ async fn to_flac(
         return Ok(Compressed::Skipped);
     };
 
-    if recording.signal.is_midi()
-        || recording.removed
-        || recording.file.is_empty()
-        || file::is_flac(Path::new(&recording.file))
-    {
+    if !convertible(&recording) {
         return Ok(Compressed::Skipped);
     }
 
@@ -308,6 +340,39 @@ mod tests {
             .shared()
             .set_tracks_directory(PathBuf::from("/takes"));
         shared
+    }
+
+    /// **Compressing after Stop runs as an operation on the take**, which
+    /// counts its frames up to the total and ends as succeeded.
+    #[tokio::test]
+    async fn compressing_after_stop_shows_its_progress() {
+        let memory = Arc::new(Memory::new());
+        let shared = desk(&memory);
+        let id = take(&shared, &memory, &signal());
+
+        assert_eq!(
+            after_stop(&shared, id).await.unwrap(),
+            Compressed::Converted
+        );
+
+        let operations = shared.shared().recording_operations().snapshot();
+        let operation = operations
+            .operations
+            .iter()
+            .find(|op| op.recording_id == id)
+            .expect("the compression ran as an operation");
+        assert_eq!(operation.action, api::RecordingHistoryAction::Converted);
+        assert_eq!(
+            operation.progress,
+            Some(api::RecordingOperationProgress {
+                frames: 2 * FRAMES as u64,
+                total_frames: 2 * FRAMES as u64,
+            })
+        );
+        assert_eq!(
+            operation.outcome,
+            Some(api::RecordingHistoryOutcome::Succeeded)
+        );
     }
 
     /// **A take ends as a verified FLAC with its WAV gone**, reading back as

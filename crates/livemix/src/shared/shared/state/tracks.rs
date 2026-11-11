@@ -2348,6 +2348,12 @@ impl<'a> SharedState<'a> {
         true
     }
 
+    /// The file work running on recordings, shared with the web server's
+    /// waveform cache.
+    pub(crate) fn recording_operations(&self) -> Arc<crate::tracks::operations::Operations> {
+        self.inner.recording_operations.clone()
+    }
+
     /// A finished take to be compressed once the track worker hands it on.
     pub(crate) fn owe_compression(&self, recording_id: RecordingId) {
         self.inner.compressions.lock().push(recording_id);

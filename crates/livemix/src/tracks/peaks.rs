@@ -64,6 +64,14 @@ impl Default for Cache {
 }
 
 impl Cache {
+    /// A cache whose file work is `operations`, shared with the desk.
+    pub(crate) fn with_operations(operations: Arc<super::operations::Operations>) -> Self {
+        Self {
+            operations,
+            ..Self::default()
+        }
+    }
+
     /// Admit one automatic attempt. Busy operations are retryable; an actual
     /// failed attempt stays suppressed until an explicit rebuild succeeds.
     pub(crate) fn begin_automatic(
