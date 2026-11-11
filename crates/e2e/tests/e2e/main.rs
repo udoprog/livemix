@@ -410,6 +410,7 @@ e2e::harness! {
         a_phasers_stages_and_centre_come_back,
         a_saturators_curve_and_drive_come_back,
         a_stereo_imagers_width_comes_back,
+        a_positioners_place_survives_switching_placement,
         a_transient_shapers_amounts_come_back,
         a_de_essers_band_and_threshold_come_back,
         an_amplifiers_negative_gain_comes_back,

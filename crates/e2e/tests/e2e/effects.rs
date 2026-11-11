@@ -337,3 +337,65 @@ pub async fn an_amplifiers_negative_gain_comes_back(
 
     Ok(())
 }
+
+/// **A positioner keeps its source where it is when its placement is
+/// switched**: a place set in metres reads as the same place in angles, a
+/// distance changed there reads back in metres, and the desk holds it after
+/// a reload. Each placement shows only the settings it reads.
+#[tracing::instrument(skip_all)]
+pub async fn a_positioners_place_survives_switching_placement(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const POSITION: &str = "builtin:position";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, POSITION).await?;
+
+    driver
+        .wait_texts(&choice("placement"), ["Position"])
+        .await?;
+    driver.wait_texts(&reading("forward"), ["1.0 m"]).await?;
+    driver.wait_count(&row("direction"), 0).await?;
+
+    type_value(driver, "forward", "2", "2.0 m").await?;
+    type_value(driver, "left", "2", "2.0 m").await?;
+
+    pick(driver, "placement", "Angles").await?;
+    driver.wait_count(&row("forward"), 0).await?;
+    driver
+        .wait_texts(&reading("direction"), ["45\u{b0}"])
+        .await?;
+    driver.wait_texts(&reading("height"), ["0\u{b0}"]).await?;
+    driver.wait_texts(&reading("distance"), ["2.8 m"]).await?;
+
+    type_value(driver, "distance", "4", "4.0 m").await?;
+    type_value(driver, "height", "30", "30\u{b0}").await?;
+
+    driver.snapshot("plugin-position").await?;
+
+    pick(driver, "placement", "Position").await?;
+    driver.wait_count(&row("distance"), 0).await?;
+    driver.wait_texts(&reading("forward"), ["2.4 m"]).await?;
+    driver.wait_texts(&reading("left"), ["2.4 m"]).await?;
+    driver.wait_texts(&reading("up"), ["2.0 m"]).await?;
+
+    reload_effect(driver, POSITION).await?;
+
+    driver
+        .wait_texts(&choice("placement"), ["Position"])
+        .await?;
+    driver.wait_texts(&reading("forward"), ["2.4 m"]).await?;
+    driver.wait_texts(&reading("up"), ["2.0 m"]).await?;
+
+    pick(driver, "placement", "Angles").await?;
+    driver
+        .wait_texts(&reading("direction"), ["45\u{b0}"])
+        .await?;
+    driver.wait_texts(&reading("height"), ["30\u{b0}"]).await?;
+    driver.wait_texts(&reading("distance"), ["4.0 m"]).await?;
+
+    Ok(())
+}
