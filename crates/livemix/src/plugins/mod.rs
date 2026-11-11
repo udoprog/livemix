@@ -17,6 +17,7 @@ mod generator;
 mod limiter;
 mod phaser;
 mod pitch;
+mod position;
 mod reverb;
 mod saturation;
 mod shift;
@@ -753,6 +754,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Phaser => Box::new(phaser::Phaser::default()),
         PluginKind::Saturation => Box::new(saturation::Saturation::default()),
         PluginKind::StereoWidth => Box::new(stereo_width::StereoWidth::default()),
+        PluginKind::Position => Box::new(position::Position::default()),
         PluginKind::Transient => Box::new(transient::Transient::default()),
         PluginKind::Amplifier => Box::new(amplifier::Amplifier::default()),
         PluginKind::DeEsser => Box::new(de_esser::DeEsser::default()),

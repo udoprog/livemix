@@ -26,6 +26,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Phaser => "arrow-path",
         PluginKind::Saturation => "fire",
         PluginKind::StereoWidth => "arrows-pointing-out",
+        PluginKind::Position => "map-pin",
         PluginKind::Transient => "bolt",
         PluginKind::DeEsser => "scissors",
         PluginKind::Amplifier => "speaker-wave",
@@ -89,9 +90,11 @@ pub(crate) fn category(kind: PluginKind) -> Category {
         PluginKind::Eq | PluginKind::Saturation | PluginKind::Voice | PluginKind::Pitch => {
             Category::Tone
         }
-        PluginKind::Reverb | PluginKind::Delay | PluginKind::Align | PluginKind::StereoWidth => {
-            Category::Space
-        }
+        PluginKind::Reverb
+        | PluginKind::Delay
+        | PluginKind::Align
+        | PluginKind::StereoWidth
+        | PluginKind::Position => Category::Space,
         PluginKind::Chorus | PluginKind::Phaser => Category::Modulation,
         PluginKind::Synth | PluginKind::Generator => Category::Sources,
     }
@@ -109,6 +112,7 @@ fn keywords(kind: PluginKind) -> Option<&'static str> {
         PluginKind::Align => Some("fx-kind-align-words"),
         PluginKind::Saturation => Some("fx-kind-saturation-words"),
         PluginKind::StereoWidth => Some("fx-kind-stereo-width-words"),
+        PluginKind::Position => Some("fx-kind-position-words"),
         PluginKind::Transient => Some("fx-kind-transient-words"),
         PluginKind::DeEsser => Some("fx-kind-de-esser-words"),
         PluginKind::Amplifier => Some("fx-kind-amplifier-words"),

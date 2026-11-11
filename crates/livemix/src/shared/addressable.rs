@@ -1241,6 +1241,7 @@ fn unit_word(unit: Unit) -> &'static str {
         Unit::Cents => "cents",
         Unit::Semitones => "st",
         Unit::Degrees => "deg",
+        Unit::Metres => "m",
         Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
     }
 }

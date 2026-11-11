@@ -101,6 +101,7 @@ pub enum Unit {
     Cents,
     Semitones,
     Degrees,
+    Metres,
     Bool,
     Choice(&'static [&'static str]),
     Count,
@@ -129,6 +130,7 @@ impl Unit {
             Unit::Cents => " cents",
             Unit::Semitones => " st",
             Unit::Degrees => "\u{b0}",
+            Unit::Metres => " m",
             Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
@@ -557,6 +559,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Phaser => &PHASER,
         PluginKind::Saturation => &SATURATION,
         PluginKind::StereoWidth => &STEREO_WIDTH,
+        PluginKind::Position => &POSITION,
         PluginKind::Transient => &TRANSIENT,
         PluginKind::DeEsser => &DE_ESSER,
         PluginKind::Amplifier => &AMPLIFIER,
@@ -1846,6 +1849,239 @@ static STEREO_WIDTH: PluginDescriptor = PluginDescriptor {
     stereo_only: true,
 };
 
+/// **Parameter indices and the head model for the positioner**, which places
+/// a source around the listener with a computed head: an arrival-time
+/// difference between the ears, a shadow on the far ear, a height and a
+/// front/back colouring, and a level falling with distance.
+///
+/// Coordinates are metres with the listener's head at the origin: forward,
+/// left and up are positive. The direction left/right is degrees with left
+/// positive, so both modes agree on which way is which.
+pub mod position {
+    /// The two ways a place is described.
+    pub static MODES: &[&str] = &["Position", "Angles"];
+
+    /// Forward, left and up in metres.
+    pub const BY_POSITION: i64 = 0;
+    /// Direction and height in degrees, and a distance.
+    pub const BY_ANGLES: i64 = 1;
+
+    /// The furthest a source can be in any one coordinate, and away in all.
+    /// A position further away than this renders at this distance, in its own
+    /// direction, so every place one mode can render the other can describe.
+    pub const MAX_METRES: f32 = 20.0;
+
+    /// The distance at which the level is unchanged. Closer stays at it.
+    pub const UNITY_DISTANCE: f32 = 1.0;
+
+    /// Half the width of an average head, in metres.
+    pub const HEAD_RADIUS: f32 = 0.0875;
+
+    /// In metres per second.
+    pub const SPEED_OF_SOUND: f32 = 343.0;
+
+    /// Where the far ear's shadow turns over, and how deep it is with the
+    /// source straight out to the other side.
+    pub const SHADOW_HZ: f32 = 1_500.0;
+    pub const SHADOW_DB: f32 = -15.0;
+
+    /// The band overhead sources lift and sources below dip.
+    pub const ABOVE_HZ: f32 = 8_000.0;
+    pub const ABOVE_Q: f32 = 1.0;
+    pub const ABOVE_DB: f32 = 6.0;
+
+    /// Where a source behind is darkened, and by how much straight behind.
+    pub const BACK_HZ: f32 = 4_000.0;
+    pub const BACK_DB: f32 = -8.0;
+
+    pub const MODE: usize = 0;
+    pub const FORWARD: usize = 1;
+    pub const LEFT: usize = 2;
+    pub const UP: usize = 3;
+    pub const DIRECTION: usize = 4;
+    pub const HEIGHT: usize = 5;
+    pub const DISTANCE: usize = 6;
+
+    pub const PARAMS: usize = 7;
+
+    /// **Where a source is**: a unit direction and a distance in metres.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct Place {
+        pub forward: f32,
+        pub left: f32,
+        pub up: f32,
+        pub distance: f32,
+    }
+
+    impl Place {
+        /// Straight ahead at unity distance.
+        pub const AHEAD: Place = Place {
+            forward: 1.0,
+            left: 0.0,
+            up: 0.0,
+            distance: UNITY_DISTANCE,
+        };
+
+        /// A place from metres forward, left and up. A source at the head
+        /// itself is taken to be straight ahead.
+        pub fn from_position(forward: f32, left: f32, up: f32) -> Place {
+            let forward = finite(forward);
+            let left = finite(left);
+            let up = finite(up);
+            let length = (forward * forward + left * left + up * up).sqrt();
+
+            if !length.is_finite() || length <= 1e-6 {
+                return Place {
+                    distance: 0.0,
+                    ..Place::AHEAD
+                };
+            }
+
+            Place {
+                forward: forward / length,
+                left: left / length,
+                up: up / length,
+                distance: length.min(MAX_METRES),
+            }
+        }
+
+        /// A place from a direction (left positive) and a height in degrees,
+        /// and a distance in metres.
+        pub fn from_angles(azimuth: f32, elevation: f32, distance: f32) -> Place {
+            let azimuth = finite(azimuth).to_radians();
+            let elevation = finite(elevation).clamp(-90.0, 90.0).to_radians();
+            let level = elevation.cos();
+
+            Place {
+                forward: level * azimuth.cos(),
+                left: level * azimuth.sin(),
+                up: elevation.sin(),
+                distance: finite(distance).clamp(0.0, MAX_METRES),
+            }
+        }
+
+        /// The place as metres forward, left and up.
+        pub fn position(&self) -> (f32, f32, f32) {
+            (
+                self.forward * self.distance,
+                self.left * self.distance,
+                self.up * self.distance,
+            )
+        }
+
+        /// The place as direction and height in degrees and a distance. Straight
+        /// up or down has no direction, and answers straight ahead.
+        pub fn angles(&self) -> (f32, f32, f32) {
+            let up = self.up.clamp(-1.0, 1.0);
+            let elevation = up.asin().to_degrees();
+
+            let azimuth = if self.forward.abs() < 1e-6 && self.left.abs() < 1e-6 {
+                0.0
+            } else {
+                self.left.atan2(self.forward).to_degrees()
+            };
+
+            (azimuth, elevation, self.distance)
+        }
+
+        /// What the source is multiplied by for its distance.
+        pub fn gain(&self) -> f32 {
+            UNITY_DISTANCE / self.distance.max(UNITY_DISTANCE)
+        }
+
+        /// **How much later the sound reaches the right ear than the left**, in
+        /// seconds, negative when the right ear hears it first. Woodworth's
+        /// formula for a sphere, over the angle out of the middle.
+        pub fn arrival_difference(&self) -> f32 {
+            let lateral = self.left.clamp(-1.0, 1.0).asin();
+            HEAD_RADIUS / SPEED_OF_SOUND * (lateral + lateral.sin())
+        }
+
+        /// The shadow on each ear, left and right, in decibels. The ear on the
+        /// side of the source is not shadowed, and straight ahead neither is.
+        pub fn shadow_db(&self) -> (f32, f32) {
+            let left = self.left.clamp(-1.0, 1.0);
+            (SHADOW_DB * (-left).max(0.0), SHADOW_DB * left.max(0.0))
+        }
+
+        /// The lift (above) or dip (below) of the height band, in decibels.
+        pub fn height_db(&self) -> f32 {
+            ABOVE_DB * self.up.clamp(-1.0, 1.0)
+        }
+
+        /// How much a source behind is darkened, in decibels.
+        pub fn back_db(&self) -> f32 {
+            BACK_DB * (-self.forward).clamp(0.0, 1.0)
+        }
+    }
+
+    /// The longest arrival difference there can be, in seconds.
+    pub fn max_arrival_difference() -> f32 {
+        HEAD_RADIUS / SPEED_OF_SOUND * (core::f32::consts::FRAC_PI_2 + 1.0)
+    }
+
+    /// **The place a set of parameters describes**, read through `value` in
+    /// the mode it names. The one reading of these parameters, shared by the
+    /// audio thread and the controls.
+    pub fn place(mode: i64, value: impl Fn(usize) -> f32) -> Place {
+        if mode == BY_ANGLES {
+            Place::from_angles(value(DIRECTION), value(HEIGHT), value(DISTANCE))
+        } else {
+            Place::from_position(value(FORWARD), value(LEFT), value(UP))
+        }
+    }
+
+    fn finite(value: f32) -> f32 {
+        if value.is_finite() { value } else { 0.0 }
+    }
+}
+
+// A source starts a metre straight ahead in both modes, where it is heard at
+// the level it came in at.
+static POSITION_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("placement", position::MODES, position::BY_POSITION as usize),
+    ParamDesc::new(
+        "forward",
+        -position::MAX_METRES,
+        position::MAX_METRES,
+        position::UNITY_DISTANCE,
+        Unit::Metres,
+    ),
+    ParamDesc::new(
+        "left",
+        -position::MAX_METRES,
+        position::MAX_METRES,
+        0.0,
+        Unit::Metres,
+    ),
+    ParamDesc::new(
+        "up",
+        -position::MAX_METRES,
+        position::MAX_METRES,
+        0.0,
+        Unit::Metres,
+    ),
+    ParamDesc::new("direction", -180.0, 180.0, 0.0, Unit::Degrees),
+    ParamDesc::new("height", -90.0, 90.0, 0.0, Unit::Degrees),
+    ParamDesc::new(
+        "distance",
+        0.0,
+        position::MAX_METRES,
+        position::UNITY_DISTANCE,
+        Unit::Metres,
+    ),
+];
+
+static POSITION: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Position,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: POSITION_PARAMS,
+    latency: 0,
+    stereo_only: true,
+};
+
 /// Parameter indices and layout for the transient shaper.
 pub mod transient {
     /// The most a start or a tail is turned up or down, in decibels.
@@ -2005,8 +2241,8 @@ mod tests {
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_HZ, MIN_THRESHOLD_DB, Range, SignalRole, Source,
         Unit, align, amplifier, chorus, compressor, de_esser, delay, descriptor, eq, expander,
-        generator, limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient,
-        voice,
+        generator, limiter, phaser, pitch, position, reverb, saturation, stereo_width, synth,
+        transient, voice,
     };
 
     #[test]
@@ -2299,6 +2535,10 @@ mod tests {
             stereo_width::PARAMS
         );
         assert_eq!(
+            descriptor(PluginKind::Position).params.len(),
+            position::PARAMS
+        );
+        assert_eq!(
             descriptor(PluginKind::Transient).params.len(),
             transient::PARAMS
         );
@@ -2480,14 +2720,14 @@ mod tests {
         }
     }
 
-    /// **Only the stereo imager is stereo only**: everything else has
-    /// something to do to one channel.
+    /// **Only the stereo imager and the positioner are stereo only**:
+    /// everything else has something to do to one channel.
     #[test]
-    fn only_the_stereo_imager_is_stereo_only() {
+    fn only_the_stereo_imager_and_positioner_are_stereo_only() {
         for &kind in PluginKind::ALL {
             assert_eq!(
                 descriptor(kind).stereo_only,
-                kind == PluginKind::StereoWidth,
+                matches!(kind, PluginKind::StereoWidth | PluginKind::Position),
                 "{kind:?}"
             );
         }
@@ -2498,6 +2738,126 @@ mod tests {
         assert_eq!(stereo_width::balance(f32::NAN), (1.0, 1.0));
         assert!(!stereo_width::cuts(MIN_HZ));
         assert!(stereo_width::cuts(100.0));
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    /// **Both modes start at one place**, a metre straight ahead, where the
+    /// level is unchanged and nothing is coloured.
+    #[test]
+    fn the_positioner_defaults_agree_between_modes() {
+        let params = descriptor(PluginKind::Position).params;
+        let value = |index: usize| params[index].default_f32();
+
+        let by_position = position::place(position::BY_POSITION, value);
+        let by_angles = position::place(position::BY_ANGLES, value);
+
+        assert_eq!(by_position, position::Place::AHEAD);
+        assert_eq!(by_angles, position::Place::AHEAD);
+        assert_eq!(by_position.gain(), 1.0);
+        assert_eq!(by_position.arrival_difference(), 0.0);
+        assert_eq!(by_position.shadow_db(), (0.0, 0.0));
+        assert_eq!(by_position.height_db(), 0.0);
+        assert_eq!(by_position.back_db(), 0.0);
+
+        for p in params {
+            assert!(p.key.parse::<api::ConfigKey>().is_ok(), "{}", p.key);
+        }
+    }
+
+    /// **A position and its angles are the same place**, both ways round.
+    #[test]
+    fn positions_and_angles_convert_both_ways() {
+        let cases = [
+            (5.0, 2.0, 2.0),
+            (-3.0, -4.0, 0.5),
+            (0.0, 0.0, 7.0),
+            (0.0, -2.0, 0.0),
+            (-1.0, 0.0, -1.0),
+        ];
+
+        for (forward, left, up) in cases {
+            let place = position::Place::from_position(forward, left, up);
+            let (azimuth, elevation, distance) = place.angles();
+            let back = position::Place::from_angles(azimuth, elevation, distance);
+            let (f, l, u) = back.position();
+
+            assert!(close(f, forward), "{forward} {left} {up}: {f}");
+            assert!(close(l, left), "{forward} {left} {up}: {l}");
+            assert!(close(u, up), "{forward} {left} {up}: {u}");
+        }
+
+        let (azimuth, elevation, distance) = position::Place::from_position(0.0, 3.0, 0.0).angles();
+        assert!(close(azimuth, 90.0) && close(elevation, 0.0) && close(distance, 3.0));
+
+        let (azimuth, _, _) = position::Place::from_position(-2.0, 0.0, 0.0).angles();
+        assert!(close(azimuth.abs(), 180.0), "{azimuth}");
+    }
+
+    /// **Further than the travel allows renders at its end**, in its own
+    /// direction, so the angles can always say where it is.
+    #[test]
+    fn a_far_corner_is_held_to_the_furthest_distance() {
+        let max = position::MAX_METRES;
+        let place = position::Place::from_position(max, max, max);
+
+        assert_eq!(place.distance, max);
+        assert!(close(place.forward, place.left) && close(place.left, place.up));
+
+        let (azimuth, elevation, distance) = place.angles();
+        assert_eq!(
+            position::Place::from_angles(azimuth, elevation, distance).distance,
+            max
+        );
+    }
+
+    /// **The head model points the right way**: a source on the left reaches
+    /// the left ear first and shadows the right; behind darkens, above lifts.
+    #[test]
+    fn the_head_model_follows_the_source() {
+        let left = position::Place::from_angles(90.0, 0.0, 1.0);
+        assert!(close(
+            left.arrival_difference(),
+            position::max_arrival_difference()
+        ));
+        assert_eq!(left.shadow_db(), (0.0, position::SHADOW_DB));
+
+        let right = position::Place::from_angles(-90.0, 0.0, 1.0);
+        assert!(right.arrival_difference() < 0.0);
+        assert_eq!(right.shadow_db(), (position::SHADOW_DB, 0.0));
+
+        assert!(position::max_arrival_difference() < 0.001);
+
+        let behind = position::Place::from_angles(180.0, 0.0, 1.0);
+        assert!(close(behind.back_db(), position::BACK_DB));
+        assert!(behind.arrival_difference().abs() < 1e-6);
+
+        let above = position::Place::from_angles(0.0, 90.0, 1.0);
+        assert!(close(above.height_db(), position::ABOVE_DB));
+        assert!(close(
+            position::Place::from_angles(0.0, -90.0, 1.0).height_db(),
+            -position::ABOVE_DB
+        ));
+    }
+
+    /// **Level falls as one over the distance from a metre**, and closer
+    /// than that is held at the level it came in at.
+    #[test]
+    fn level_falls_with_distance() {
+        let at = |distance| position::Place::from_angles(30.0, 10.0, distance).gain();
+
+        assert_eq!(at(1.0), 1.0);
+        assert_eq!(at(0.25), 1.0);
+        assert_eq!(at(0.0), 1.0);
+        assert!(close(at(4.0) / at(2.0), 0.5));
+        assert!(close(at(20.0), 0.05));
+        assert!(
+            position::Place::from_position(f32::NAN, f32::INFINITY, 0.0)
+                .gain()
+                .is_finite()
+        );
     }
 
     /// **The amplifier's one setting clamps to its range** and starts where

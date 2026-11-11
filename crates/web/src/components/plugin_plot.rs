@@ -128,6 +128,7 @@ fn draws(kind: PluginKind) -> bool {
             | PluginKind::Expander
             | PluginKind::DeEsser
             | PluginKind::Limiter
+            | PluginKind::Position
             | PluginKind::Voice
             | PluginKind::Pitch
     )
@@ -285,6 +286,7 @@ fn figure(plugin: &Plugin) -> Option<Figure> {
         | PluginKind::Expander
         | PluginKind::DeEsser
         | PluginKind::Limiter
+        | PluginKind::Position
         | PluginKind::Voice
         | PluginKind::Pitch => None,
     }

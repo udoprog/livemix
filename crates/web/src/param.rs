@@ -46,6 +46,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         // control says and a bare 0 reads as unset rather than as unshifted.
         Unit::Cents => format!("{value:+.0} cents"),
         Unit::Degrees => format!("{value:.0}\u{b0}"),
+        Unit::Metres => format!("{value:.1} m"),
         Unit::Db if rounded(value, 1) <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db if rounded(value, 1) >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),

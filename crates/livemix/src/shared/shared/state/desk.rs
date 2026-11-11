@@ -2470,6 +2470,22 @@ mod tests {
     }
 
     #[test]
+    fn a_positioner_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::Position,
+            &[
+                ("placement", 1.0),
+                ("forward", 5.0),
+                ("left", -2.0),
+                ("up", 2.5),
+                ("direction", 45.0),
+                ("height", -30.0),
+                ("distance", 3.5),
+            ],
+        );
+    }
+
+    #[test]
     fn an_amplifier_round_trips_through_a_desk_file() {
         assert_plugin_round_trips(PluginKind::Amplifier, &[("gain", -18.5)]);
     }

@@ -1966,6 +1966,8 @@ pub enum PluginKind {
     Saturation,
     #[musli(Text, name = "builtin:stereo-width")]
     StereoWidth,
+    #[musli(Text, name = "builtin:position")]
+    Position,
     #[musli(Text, name = "builtin:transient")]
     Transient,
     #[musli(Text, name = "builtin:de-esser")]
@@ -1992,6 +1994,7 @@ impl PluginKind {
         PluginKind::Phaser,
         PluginKind::Saturation,
         PluginKind::StereoWidth,
+        PluginKind::Position,
         PluginKind::Transient,
         PluginKind::DeEsser,
         PluginKind::Amplifier,
@@ -2019,6 +2022,7 @@ impl PluginKind {
             PluginKind::Phaser => "builtin:phaser",
             PluginKind::Saturation => "builtin:saturation",
             PluginKind::StereoWidth => "builtin:stereo-width",
+            PluginKind::Position => "builtin:position",
             PluginKind::Transient => "builtin:transient",
             PluginKind::DeEsser => "builtin:de-esser",
             PluginKind::Amplifier => "builtin:amplifier",
@@ -2047,6 +2051,7 @@ impl PluginKind {
             PluginKind::Phaser => "fx-kind-phaser",
             PluginKind::Saturation => "fx-kind-saturation",
             PluginKind::StereoWidth => "fx-kind-stereo-width",
+            PluginKind::Position => "fx-kind-position",
             PluginKind::Transient => "fx-kind-transient",
             PluginKind::DeEsser => "fx-kind-de-esser",
             PluginKind::Amplifier => "fx-kind-amplifier",
@@ -2078,6 +2083,7 @@ impl PluginKind {
             PluginKind::Phaser => "fx-tag-phaser",
             PluginKind::Saturation => "fx-tag-saturation",
             PluginKind::StereoWidth => "fx-tag-stereo-width",
+            PluginKind::Position => "fx-tag-position",
             PluginKind::Transient => "fx-tag-transient",
             PluginKind::DeEsser => "fx-tag-de-esser",
             PluginKind::Amplifier => "fx-tag-amplifier",
@@ -2113,6 +2119,7 @@ impl FromStr for PluginKind {
             "builtin:phaser" => Ok(PluginKind::Phaser),
             "builtin:saturation" => Ok(PluginKind::Saturation),
             "builtin:stereo-width" => Ok(PluginKind::StereoWidth),
+            "builtin:position" => Ok(PluginKind::Position),
             "builtin:transient" => Ok(PluginKind::Transient),
             "builtin:de-esser" => Ok(PluginKind::DeEsser),
             "builtin:amplifier" => Ok(PluginKind::Amplifier),
