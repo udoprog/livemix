@@ -164,7 +164,8 @@ async fn convert_with_history(
             too_loud: false,
         };
     };
-    let (response, detail) = convert_recording(server, &shared, id, format).await;
+    let (response, detail) =
+        convert_recording(server, &shared, id, format, operation.reporter()).await;
     finish_recording_operation(
         &shared,
         operation,
@@ -181,6 +182,7 @@ async fn convert_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
     format: api::RecordingFormat,
+    progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> (
     api::ConvertRecordingResponse,
     Option<api::RecordingHistoryDetail>,
@@ -228,7 +230,7 @@ async fn convert_recording(
         return refused(api::ActionRefusal::Missing);
     }
 
-    match crate::tracks::compress::convert(server, recording_id, format).await {
+    match crate::tracks::compress::convert(server, recording_id, format, progress).await {
         Ok(crate::tracks::compress::Compressed::Converted) => (
             api::ConvertRecordingResponse {
                 converted: true,

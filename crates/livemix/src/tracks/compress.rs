@@ -69,7 +69,7 @@ pub(crate) fn spawn_owed(shared: &Shared) {
 /// A take too loud for a FLAC says so in its history, which the Library
 /// shows as a note on it.
 pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
-    let compressed = to_flac(shared, recording_id, Replaced::Removed).await;
+    let compressed = to_flac(shared, recording_id, Replaced::Removed, |_, _| {}).await;
 
     if let Err(error) = &compressed
         && flac::is_too_loud(error)
@@ -87,14 +87,18 @@ pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Re
 }
 
 /// **Convert a WAV take in the Library to `format`**, putting its WAV in
-/// Trash.
+/// Trash. `progress` is told the frames done and the frames there are, across
+/// writing the new file and checking it.
 pub(crate) async fn convert(
     shared: &Shared,
     recording_id: RecordingId,
     format: api::RecordingFormat,
+    progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> Result<Compressed> {
     match format {
-        api::RecordingFormat::Flac => to_flac(shared, recording_id, Replaced::Trashed).await,
+        api::RecordingFormat::Flac => {
+            to_flac(shared, recording_id, Replaced::Trashed, progress).await
+        }
     }
 }
 
@@ -102,6 +106,7 @@ async fn to_flac(
     shared: &Shared,
     recording_id: RecordingId,
     replaced: Replaced,
+    mut progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> Result<Compressed> {
     let _one = ONE_AT_A_TIME.lock().await;
 
@@ -129,8 +134,14 @@ async fn to_flac(
     let (from, to) = (wav.clone(), flac.clone());
 
     let encoded = blocking::spawn("take-compress", move || {
-        let result =
-            flac::encode(&*storage, &from, &to).and_then(|_| flac::verify(&*storage, &from, &to));
+        let result = flac::encode(&*storage, &from, &to, &mut |done, total| {
+            progress(done, total.saturating_mul(2));
+        })
+        .and_then(|_| {
+            flac::verify(&*storage, &from, &to, &mut |done, total| {
+                progress(total.saturating_add(done), total.saturating_mul(2));
+            })
+        });
 
         if result.is_err() {
             remove_quietly(&*storage, &to);

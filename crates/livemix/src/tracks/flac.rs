@@ -376,9 +376,16 @@ fn quantized(
 
 /// **Encode the WAV at `from` into a new FLAC at `to`**, a frame at a time,
 /// so a take of any length needs no more memory than one frame of it.
-/// Returns how many frames were written.
-pub(crate) fn encode(storage: &dyn Storage, from: &Path, to: &Path) -> Result<u64> {
+/// Returns how many frames were written. `progress` is told the frames done
+/// and the frames there are after each frame.
+pub(crate) fn encode(
+    storage: &dyn Storage,
+    from: &Path,
+    to: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<u64> {
     let mut reader = super::file::open_wav(storage, from)?;
+    let total = reader.duration();
     let spec = reader.spec();
     let (quantize, bits) = Quantize::of(spec)?;
     let channels = usize::from(spec.channels);
@@ -391,6 +398,8 @@ pub(crate) fn encode(storage: &dyn Storage, from: &Path, to: &Path) -> Result<u6
 
     let mut writer = Writer::new(out, spec.sample_rate, channels, bits)?;
     let mut samples = Vec::with_capacity(BLOCK * channels);
+    let mut done = 0u64;
+    progress(0, total);
 
     loop {
         quantized(&mut reader, quantize, &mut samples, BLOCK * channels)?;
@@ -401,6 +410,8 @@ pub(crate) fn encode(storage: &dyn Storage, from: &Path, to: &Path) -> Result<u6
         }
 
         writer.write(&samples)?;
+        done += (samples.len() / channels.max(1)) as u64;
+        progress(done.min(total), total);
     }
 
     let (frames, out) = writer.finish()?;
@@ -413,8 +424,14 @@ pub(crate) fn encode(storage: &dyn Storage, from: &Path, to: &Path) -> Result<u6
 
 /// **Check that the FLAC at `flac` decodes to exactly the samples [`encode`]
 /// made from the WAV at `wav`**, read back through the decoder playback uses
-/// rather than trusting the encoder's own account.
-pub(crate) fn verify(storage: &dyn Storage, wav: &Path, flac: &Path) -> Result<()> {
+/// rather than trusting the encoder's own account. `progress` is told the
+/// frames checked and the frames there are as it goes.
+pub(crate) fn verify(
+    storage: &dyn Storage,
+    wav: &Path,
+    flac: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
     let mut expected = super::file::open_wav(storage, wav)?;
     let spec = expected.spec();
     let (quantize, bits) = Quantize::of(spec)?;
@@ -442,6 +459,8 @@ pub(crate) fn verify(storage: &dyn Storage, wav: &Path, flac: &Path) -> Result<(
     let mut want = Vec::with_capacity(BLOCK * width);
     let mut read = vec![0.0f32; BLOCK * width];
     let mut at = 0u64;
+    let total = decoded.duration();
+    progress(0, total);
 
     loop {
         quantized(&mut expected, quantize, &mut want, BLOCK * width)?;
@@ -465,6 +484,7 @@ pub(crate) fn verify(storage: &dyn Storage, wav: &Path, flac: &Path) -> Result<(
         }
 
         at += (count / width) as u64;
+        progress(at.min(total), total);
     }
 }
 

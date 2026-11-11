@@ -50,7 +50,9 @@ async fn a_converted_wav_goes_to_trash_and_comes_back_as_its_own_recording() {
     let state = shared.shared();
     let wav_file = crate::tracks::recording_file(id, api::Signal::Audio);
 
-    let response = super::convert_recording(&shared, &state, id, FLAC).await.0;
+    let response = super::convert_recording(&shared, &state, id, FLAC, |_, _| {})
+        .await
+        .0;
     assert!(response.converted, "{:?}", response.refusal);
     assert_eq!(response.refusal, None);
 
@@ -107,13 +109,15 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
     let state = shared.shared();
 
     assert!(
-        super::convert_recording(&shared, &state, id, FLAC)
+        super::convert_recording(&shared, &state, id, FLAC, |_, _| {})
             .await
             .0
             .converted
     );
 
-    let again = super::convert_recording(&shared, &state, id, FLAC).await.0;
+    let again = super::convert_recording(&shared, &state, id, FLAC, |_, _| {})
+        .await
+        .0;
     assert!(!again.converted);
     assert_eq!(again.refusal, Some(api::ActionRefusal::Failed));
 
@@ -123,7 +127,7 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
         .remove(&Path::new(DIRECTORY).join(crate::tracks::recording_file(gone, api::Signal::Audio)))
         .unwrap();
     assert_eq!(
-        super::convert_recording(&shared, &state, gone, FLAC)
+        super::convert_recording(&shared, &state, gone, FLAC, |_, _| {})
             .await
             .0
             .refusal,
@@ -132,7 +136,7 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
 
     state.set_recording_removed(gone, true);
     assert_eq!(
-        super::convert_recording(&shared, &state, gone, FLAC)
+        super::convert_recording(&shared, &state, gone, FLAC, |_, _| {})
             .await
             .0
             .refusal,
@@ -185,5 +189,57 @@ async fn converting_a_take_too_loud_for_flac_says_why() {
             .unwrap()
             .is_empty(),
         "nothing goes to Trash"
+    );
+}
+
+/// **A conversion reports its progress as it goes**: writing the FLAC and
+/// checking it each count their frames into the running operation, which
+/// ends at its total.
+#[tokio::test]
+async fn a_conversion_reports_progress_up_to_its_total() {
+    let (shared, _memory, id, _) = desk(20_000);
+    let state = shared.shared();
+
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let response = super::convert_recording(&shared, &state, id, FLAC, move |done, total| {
+        record.lock().push((done, total));
+    })
+    .await
+    .0;
+    assert!(response.converted, "{:?}", response.refusal);
+
+    let seen = seen.lock();
+    assert!(seen.len() > 4, "{seen:?}");
+    assert!(seen.iter().all(|&(_, total)| total == 40_000), "{seen:?}");
+    assert!(
+        seen.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+        "{seen:?}"
+    );
+    assert!(seen.iter().any(|&(done, _)| done == 20_000), "{seen:?}");
+    assert_eq!(seen.last(), Some(&(40_000, 40_000)));
+
+    let (shared, _memory, id, _) = desk(20_000);
+    let cache = crate::tracks::peaks::Cache::default();
+    let response =
+        super::convert_with_history(&shared, musli_web::api::ChannelId::NONE, &cache, id, FLAC)
+            .await;
+    assert!(response.converted, "{:?}", response.refusal);
+
+    let operations = cache.operations.snapshot().operations;
+    let operation = operations
+        .iter()
+        .find(|op| op.recording_id == id)
+        .expect("the conversion ran as an operation");
+    assert_eq!(
+        operation.progress,
+        Some(api::RecordingOperationProgress {
+            frames: 40_000,
+            total_frames: 40_000,
+        })
+    );
+    assert_eq!(
+        operation.outcome,
+        Some(api::RecordingHistoryOutcome::Succeeded)
     );
 }
