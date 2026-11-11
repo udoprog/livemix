@@ -5,7 +5,9 @@ use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, RawTarget, SampleTarget,
     Style,
 };
-use dsp::{ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, synth, voice};
+use dsp::{
+    ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, position, synth, voice,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -569,9 +571,56 @@ impl Plugins {
     ) {
         let host = ctx.props().host;
 
+        if let Some(plugin) = self.plugin(host, plugin_id)
+            && let Some(follows) = position_follows(&plugin, param, value)
+        {
+            for (index, value) in follows {
+                if let Some(param) = plugin.params().get(index) {
+                    self.global
+                        .set_plugin_setting(host, plugin_id, param.key, param.encode(value));
+                }
+            }
+        }
+
         self.global
             .set_plugin_setting(host, plugin_id, param.key, param.encode_setting(value));
     }
+}
+
+/// **What else a positioner's edit writes, so its two modes keep describing
+/// one place**: a switch of mode writes the new mode's settings from where the
+/// source is, and an edit in one mode writes the other's to match. Whichever
+/// order they arrive in, the mode being heard is already right.
+fn position_follows(
+    plugin: &Plugin,
+    param: &'static ParamDesc,
+    value: Setting,
+) -> Option<[(usize, f32); 3]> {
+    if plugin.kind != PluginKind::Position {
+        return None;
+    }
+
+    let index = plugin.params().iter().position(|p| p.key == param.key)?;
+    let mode = plugin.count_at(position::MODE);
+    let new = param.decode(&param.encode_setting(value));
+
+    if index == position::MODE {
+        let wanted = new.round() as i64;
+
+        if wanted == mode {
+            return None;
+        }
+
+        let place = position::place(mode, |at| plugin.at(at));
+        return Some(position::describe(wanted, &place));
+    }
+
+    if !position::reads(mode, index) {
+        return None;
+    }
+
+    let place = position::place(mode, |at| if at == index { new } else { plugin.at(at) });
+    Some(position::describe(position::other(mode), &place))
 }
 
 impl Plugins {
@@ -627,7 +676,6 @@ impl Plugins {
             | PluginKind::Phaser
             | PluginKind::Saturation
             | PluginKind::StereoWidth
-            | PluginKind::Position
             | PluginKind::Transient
             | PluginKind::Amplifier => {
                 let controls = plugin
@@ -668,6 +716,20 @@ impl Plugins {
 
                     self.control(ctx, plugin, param, label)
                 });
+
+                html! {
+                    <>{ for controls }</>
+                }
+            }
+            PluginKind::Position => {
+                let mode = plugin.count_at(position::MODE);
+
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, _)| position::reads(mode, *index))
+                    .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
                     <>{ for controls }</>

@@ -618,6 +618,7 @@ mod tests {
         assert_eq!(find("stereo w"), [PluginKind::StereoWidth]);
         assert_eq!(find("flanger"), [PluginKind::Chorus]);
         assert_eq!(find("trim"), [PluginKind::Amplifier]);
+        assert_eq!(find("3d"), [PluginKind::Position]);
         assert_eq!(find("stereo echo"), []);
         assert!(finds("De-ESS", "De-esser"));
         assert!(!finds("x", ""));
@@ -653,6 +654,7 @@ mod tests {
         assert_eq!(families(&sources), [Category::Sources]);
         let mono = offered(false, false);
         assert!(!mono.contains(&PluginKind::StereoWidth));
+        assert!(!mono.contains(&PluginKind::Position));
         assert_eq!(
             listed(&mono, None, "wide", english),
             [],

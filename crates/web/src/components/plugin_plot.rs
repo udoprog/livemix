@@ -10,8 +10,8 @@ use api::PluginKind;
 use dsp::descriptor::{MAX_HZ, MIN_HZ};
 use dsp::transients::{Times, Transients};
 use dsp::{
-    align, amplifier, chorus, delay, generator, phaser, reverb, saturation, stereo_width, synth,
-    transient,
+    align, amplifier, chorus, delay, generator, phaser, position, reverb, saturation, stereo_width,
+    synth, transient,
 };
 use yew::prelude::*;
 
@@ -128,7 +128,6 @@ fn draws(kind: PluginKind) -> bool {
             | PluginKind::Expander
             | PluginKind::DeEsser
             | PluginKind::Limiter
-            | PluginKind::Position
             | PluginKind::Voice
             | PluginKind::Pitch
     )
@@ -273,6 +272,7 @@ fn figure(plugin: &Plugin) -> Option<Figure> {
             Some(shape(move |x| gain * x))
         }
         PluginKind::StereoWidth => Some(image(plugin)),
+        PluginKind::Position => Some(placement(plugin)),
         PluginKind::Delay => Some(echoes(plugin)),
         PluginKind::Reverb => Some(tail(plugin)),
         PluginKind::Align => Some(offset(plugin)),
@@ -286,7 +286,6 @@ fn figure(plugin: &Plugin) -> Option<Figure> {
         | PluginKind::Expander
         | PluginKind::DeEsser
         | PluginKind::Limiter
-        | PluginKind::Position
         | PluginKind::Voice
         | PluginKind::Pitch => None,
     }
@@ -374,6 +373,55 @@ fn image(plugin: &Plugin) -> Figure {
     Figure {
         frame: Frame::Square,
         marks,
+        axis: None,
+    }
+}
+
+/// How far out from the head a source's distance is drawn, as a share of the
+/// way to the edge: spread so that a metre and the furthest both read.
+fn reach(distance: f32) -> f64 {
+    let furthest = f64::from(position::MAX_METRES);
+    (1.0 + f64::from(distance.max(0.0))).ln() / (1.0 + furthest).ln()
+}
+
+/// A ring about a point on the square, `radius` across in viewBox units.
+fn ring(x: f64, y: f64, radius: f64) -> Vec<(f64, f64)> {
+    (0..=32)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i) / 32.0;
+            (x + radius * angle.cos(), y + radius * angle.sin())
+        })
+        .collect()
+}
+
+/// **Where a positioned source is, seen from above**: the head in the middle
+/// facing up, a ring a metre out, and the source with a line to it. Height is
+/// shown by drawing the source nearer the head the further up or down it is.
+fn placement(plugin: &Plugin) -> Figure {
+    let place = position::place(plugin.count_at(position::MODE), |at| plugin.at(at));
+    let centre = SQ * 0.5;
+    let radius = SQ * 0.45;
+
+    let out = reach(place.distance) * radius;
+    let x = centre - f64::from(place.left) * out;
+    let y = centre - f64::from(place.forward) * out;
+
+    Figure {
+        frame: Frame::Square,
+        marks: vec![
+            Mark::Guide(Line::across(centre, SQ)),
+            Mark::Guide(Line::down(centre, SQ)),
+            Mark::Reference(ring(centre, centre, reach(1.0) * radius)),
+            Mark::Rule(Line {
+                x1: centre,
+                y1: centre - 12.0,
+                x2: centre,
+                y2: centre - 18.0,
+            }),
+            Mark::Reference(ring(centre, centre, 12.0)),
+            Mark::Curve(vec![(centre, centre), (x, y)]),
+            Mark::Curve(ring(x, y, 6.0)),
+        ],
         axis: None,
     }
 }
@@ -770,7 +818,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use api::{Insertion, PluginId, PluginKind};
-    use dsp::{chorus, delay, generator, reverb, saturation, stereo_width, synth, transient};
+    use dsp::{
+        chorus, delay, generator, position, reverb, saturation, stereo_width, synth, transient,
+    };
 
     use super::{
         FLOOR_DB, Figure, H, Mark, SQ, W, draws, figure, impulse_y, placed, saturated, square_y,
@@ -889,6 +939,32 @@ mod tests {
                 .iter()
                 .all(|&(_, y)| (y - SQ * 0.5).abs() < 0.01)
         );
+    }
+
+    /// **A source is drawn where it is from above**: a metre ahead straight
+    /// up from the head, and one to the left out to the left.
+    #[test]
+    fn a_positioned_source_is_drawn_where_it_is() {
+        let tip = |figure: &Figure| {
+            figure
+                .marks
+                .iter()
+                .find_map(|mark| match mark {
+                    Mark::Curve(points) if points.len() == 2 => Some(points[1]),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        let (x, y) = tip(&drawn(&plugin(PluginKind::Position, &[])));
+        assert!((x - SQ * 0.5).abs() < 1e-6 && y < SQ * 0.5, "{x} {y}");
+
+        let left = plugin(
+            PluginKind::Position,
+            &[(position::FORWARD, 0.0), (position::LEFT, 3.0)],
+        );
+        let (x, y) = tip(&drawn(&left));
+        assert!(x < SQ * 0.5 && (y - SQ * 0.5).abs() < 1e-6, "{x} {y}");
     }
 
     #[test]

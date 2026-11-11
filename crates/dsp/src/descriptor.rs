@@ -2031,6 +2031,40 @@ pub mod position {
         }
     }
 
+    /// **The parameters `mode` describes `place` with**, as index and value.
+    /// What a switch of mode writes, so the source stays where it was.
+    pub fn describe(mode: i64, place: &Place) -> [(usize, f32); 3] {
+        if mode == BY_ANGLES {
+            let (direction, height, distance) = place.angles();
+            [
+                (DIRECTION, direction),
+                (HEIGHT, height),
+                (DISTANCE, distance),
+            ]
+        } else {
+            let (forward, left, up) = place.position();
+            [(FORWARD, forward), (LEFT, left), (UP, up)]
+        }
+    }
+
+    /// The mode that is not `mode`.
+    pub fn other(mode: i64) -> i64 {
+        if mode == BY_ANGLES {
+            BY_POSITION
+        } else {
+            BY_ANGLES
+        }
+    }
+
+    /// Whether the parameter at `index` is one `mode` reads.
+    pub fn reads(mode: i64, index: usize) -> bool {
+        match index {
+            FORWARD | LEFT | UP => mode != BY_ANGLES,
+            DIRECTION | HEIGHT | DISTANCE => mode == BY_ANGLES,
+            _ => true,
+        }
+    }
+
     fn finite(value: f32) -> f32 {
         if value.is_finite() { value } else { 0.0 }
     }
@@ -2794,6 +2828,28 @@ mod tests {
 
         let (azimuth, _, _) = position::Place::from_position(-2.0, 0.0, 0.0).angles();
         assert!(close(azimuth.abs(), 180.0), "{azimuth}");
+    }
+
+    /// **Describing a place in the other mode keeps it where it was.**
+    #[test]
+    fn a_place_described_in_either_mode_reads_back_the_same() {
+        let place = position::Place::from_position(-4.0, 3.0, 1.0);
+        let values = position::describe(position::BY_ANGLES, &place);
+        let value = |index| {
+            values
+                .iter()
+                .find(|(at, _)| *at == index)
+                .map_or(0.0, |(_, value)| *value)
+        };
+
+        let back = position::place(position::BY_ANGLES, value);
+        assert!(close(back.forward, place.forward) && close(back.left, place.left));
+        assert!(close(back.up, place.up) && close(back.distance, place.distance));
+
+        assert!(position::reads(position::BY_ANGLES, position::DISTANCE));
+        assert!(!position::reads(position::BY_ANGLES, position::LEFT));
+        assert!(position::reads(position::BY_POSITION, position::MODE));
+        assert_eq!(position::other(position::BY_POSITION), position::BY_ANGLES);
     }
 
     /// **Further than the travel allows renders at its end**, in its own

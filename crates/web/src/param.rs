@@ -45,8 +45,8 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         // Signed, because which way the shift goes is the whole of what this
         // control says and a bare 0 reads as unset rather than as unshifted.
         Unit::Cents => format!("{value:+.0} cents"),
-        Unit::Degrees => format!("{value:.0}\u{b0}"),
-        Unit::Metres => format!("{value:.1} m"),
+        Unit::Degrees => format!("{:.0}\u{b0}", rounded(value, 0) + 0.0),
+        Unit::Metres => format!("{:.1} m", rounded(value, 1) + 0.0),
         Unit::Db if rounded(value, 1) <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db if rounded(value, 1) >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
@@ -494,6 +494,20 @@ mod tests {
 
         assert_eq!(parse_setting(&choice, "rms"), None);
         assert_eq!(parse_setting(&choice, "1"), None);
+    }
+
+    /// **A place worked out to a hair either side of nothing reads as
+    /// nothing**, not as a minus sign in front of it.
+    #[test]
+    fn metres_and_degrees_never_read_as_minus_nothing() {
+        let metres = real(Unit::Metres, -20.0, 20.0);
+        let degrees = real(Unit::Degrees, -180.0, 180.0);
+
+        assert_eq!(format_value(&metres, -1e-7), "0.0 m");
+        assert_eq!(format_value(&metres, -2.5), "-2.5 m");
+        assert_eq!(format_value(&degrees, -1e-5), "0\u{b0}");
+        assert_eq!(format_value(&degrees, -45.0), "-45\u{b0}");
+        assert_eq!(parse_setting(&metres, "3.5 m"), Some(Setting::Real(3.5)));
     }
 
     /// **A reading has to print as what it reads back as**, at every value and

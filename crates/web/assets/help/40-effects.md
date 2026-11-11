@@ -168,6 +168,32 @@ the middle, where a bass or kick drum usually belongs, while the rest stays
 wide; at its lowest setting it is off. **Balance** turns one side down,
 leaving the other at full level.
 
+## Position
+
+Position places a sound somewhere around the listener: ahead or behind, to
+either side, above or below, near or far. It works best on headphones. It is
+offered only on stereo strips, and the two sides are first combined into one
+sound, which is then placed.
+
+**Placement** chooses how you say where the sound is:
+
+- **Position** takes distances in metres from the listener: **forward**,
+  **left** and **up**. Use negative values for behind, to the right and below.
+- **Angles** takes a **direction** in degrees, 0 straight ahead, positive to
+  the left and negative to the right, with 180 behind; a **height** in
+  degrees, positive above and negative below; and a **distance** in metres.
+
+Switching between the two keeps the sound where it was and shows the same
+place in the other terms. The picture above the controls shows the listener
+from above, facing up, with a ring one metre out.
+
+At one metre the sound keeps its level, and twice as far is about 6 dB
+quieter. Closer than a metre is not made louder. Anything further than 20
+metres is held at 20 metres. A sound to one side reaches the nearer ear a
+little earlier and the far ear sounds duller; sounds behind are a little
+darker, and sounds above a little brighter. Moving the sound glides smoothly,
+so it can be moved while playing.
+
 ## Transient shaper
 
 The transient shaper changes how sounds start and how they carry on, however
