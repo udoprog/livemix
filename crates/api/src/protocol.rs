@@ -3709,13 +3709,21 @@ pub struct DeleteRecordingRequest {
     pub recording_id: RecordingId,
 }
 
-/// **Convert a WAV recording in the Library to FLAC.** The FLAC is checked
-/// against the WAV before the recording is pointed at it, and the WAV is
-/// then put in Trash under [`RetiredPass::Converted`]. Refused for a
-/// recording still being written, removed, or naming no file.
+/// A file format a recording can be converted to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RecordingFormat {
+    Flac,
+}
+
+/// **Convert a WAV recording in the Library to another format.** The new
+/// file is checked against the WAV before the recording is pointed at it,
+/// and the WAV is then put in Trash under [`RetiredPass::Converted`].
+/// Refused for a recording still being written, removed, or naming no file.
 #[derive(Debug, Encode, Decode)]
 pub struct ConvertRecordingRequest {
     pub recording_id: RecordingId,
+    pub format: RecordingFormat,
 }
 
 /// Whether a conversion ran, and why not when it did not.

@@ -3511,6 +3511,7 @@ impl Component for Library {
                 let link = ctx.link().clone();
                 self.global.convert_recording(
                     id,
+                    api::RecordingFormat::Flac,
                     link.callback(move |response| Msg::Converted(id, response)),
                 );
 

@@ -38,8 +38,8 @@ enum Replaced {
 /// What became of a take asked to be compressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Compressed {
-    /// The recording now reads from a FLAC, and its WAV is gone.
-    Flac,
+    /// The recording now reads from its new file, and its WAV is gone.
+    Converted,
     /// Nothing to do: not an audio take kept as WAV, removed, or changed
     /// while it was being encoded.
     Skipped,
@@ -86,9 +86,16 @@ pub(crate) async fn after_stop(shared: &Shared, recording_id: RecordingId) -> Re
     compressed
 }
 
-/// **Convert a WAV take in the Library to FLAC**, putting its WAV in Trash.
-pub(crate) async fn convert(shared: &Shared, recording_id: RecordingId) -> Result<Compressed> {
-    to_flac(shared, recording_id, Replaced::Trashed).await
+/// **Convert a WAV take in the Library to `format`**, putting its WAV in
+/// Trash.
+pub(crate) async fn convert(
+    shared: &Shared,
+    recording_id: RecordingId,
+    format: api::RecordingFormat,
+) -> Result<Compressed> {
+    match format {
+        api::RecordingFormat::Flac => to_flac(shared, recording_id, Replaced::Trashed).await,
+    }
 }
 
 async fn to_flac(
@@ -147,7 +154,7 @@ async fn to_flac(
         .await
         .context("The switch to FLAC did not finish")??;
 
-    if compressed == Compressed::Flac && replaced == Replaced::Trashed {
+    if compressed == Compressed::Converted && replaced == Replaced::Trashed {
         let pass = api::RetiredPass::Converted;
         let directory = files.directory().to_owned();
         let recorded = super::retired::record(state.db().as_ref(), &directory, &wav, pass).await;
@@ -206,14 +213,14 @@ fn switch(
     }
 
     if replaced == Replaced::Trashed {
-        return Ok(Compressed::Flac);
+        return Ok(Compressed::Converted);
     }
 
     if let Err(error) = storage.remove(&wav) {
         tracing::warn!(?error, path = %wav.display(), "Could not remove a compressed take's WAV");
     }
 
-    Ok(Compressed::Flac)
+    Ok(Compressed::Converted)
 }
 
 fn remove_quietly(storage: &dyn crate::Storage, path: &Path) {
@@ -303,7 +310,10 @@ mod tests {
         let id = take(&shared, &memory, &samples);
         let wav = Path::new("/takes").join(crate::tracks::recording_file(id, api::Signal::Audio));
 
-        assert_eq!(after_stop(&shared, id).await.unwrap(), Compressed::Flac);
+        assert_eq!(
+            after_stop(&shared, id).await.unwrap(),
+            Compressed::Converted
+        );
 
         let recording = shared.shared().recording(id).unwrap();
         assert_eq!(recording.file, crate::tracks::flac_file(id));
@@ -404,7 +414,10 @@ mod tests {
 
         writer.finalize().unwrap();
 
-        assert_eq!(after_stop(&shared, id).await.unwrap(), Compressed::Flac);
+        assert_eq!(
+            after_stop(&shared, id).await.unwrap(),
+            Compressed::Converted
+        );
         assert!(!listed(&state).too_loud, "a converted take has no note");
     }
 
@@ -428,7 +441,10 @@ mod tests {
         db.drain(&client);
         db.flush(&client).await.unwrap();
 
-        assert_eq!(after_stop(&shared, id).await.unwrap(), Compressed::Flac);
+        assert_eq!(
+            after_stop(&shared, id).await.unwrap(),
+            Compressed::Converted
+        );
 
         let reloaded = crate::Db::open(&path).unwrap().load().await.unwrap();
         assert_eq!(reloaded.recordings[&id].file, crate::tracks::flac_file(id));

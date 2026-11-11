@@ -5,6 +5,7 @@ use crate::storage::{Memory, Storage};
 use crate::tracks::{file, flac, retired, wav};
 
 const DIRECTORY: &str = "/takes";
+const FLAC: api::RecordingFormat = api::RecordingFormat::Flac;
 
 /// A desk with one Library recording: a stereo WAV of `frames` frames.
 fn desk(frames: usize) -> (crate::Shared, Arc<Memory>, api::RecordingId, Vec<f32>) {
@@ -49,7 +50,7 @@ async fn a_converted_wav_goes_to_trash_and_comes_back_as_its_own_recording() {
     let state = shared.shared();
     let wav_file = crate::tracks::recording_file(id, api::Signal::Audio);
 
-    let response = super::convert_recording(&shared, &state, id).await.0;
+    let response = super::convert_recording(&shared, &state, id, FLAC).await.0;
     assert!(response.converted, "{:?}", response.refusal);
     assert_eq!(response.refusal, None);
 
@@ -106,13 +107,13 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
     let state = shared.shared();
 
     assert!(
-        super::convert_recording(&shared, &state, id)
+        super::convert_recording(&shared, &state, id, FLAC)
             .await
             .0
             .converted
     );
 
-    let again = super::convert_recording(&shared, &state, id).await.0;
+    let again = super::convert_recording(&shared, &state, id, FLAC).await.0;
     assert!(!again.converted);
     assert_eq!(again.refusal, Some(api::ActionRefusal::Failed));
 
@@ -122,7 +123,7 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
         .remove(&Path::new(DIRECTORY).join(crate::tracks::recording_file(gone, api::Signal::Audio)))
         .unwrap();
     assert_eq!(
-        super::convert_recording(&shared, &state, gone)
+        super::convert_recording(&shared, &state, gone, FLAC)
             .await
             .0
             .refusal,
@@ -131,7 +132,7 @@ async fn a_conversion_is_refused_where_there_is_no_wav_to_convert() {
 
     state.set_recording_removed(gone, true);
     assert_eq!(
-        super::convert_recording(&shared, &state, gone)
+        super::convert_recording(&shared, &state, gone, FLAC)
             .await
             .0
             .refusal,
@@ -161,7 +162,8 @@ async fn converting_a_take_too_loud_for_flac_says_why() {
 
     let cache = crate::tracks::peaks::Cache::default();
     let response =
-        super::convert_with_history(&shared, musli_web::api::ChannelId::NONE, &cache, id).await;
+        super::convert_with_history(&shared, musli_web::api::ChannelId::NONE, &cache, id, FLAC)
+            .await;
     assert!(!response.converted);
     assert!(response.too_loud);
 

@@ -152,6 +152,7 @@ async fn convert_with_history(
     origin: ChannelId,
     cache: &crate::tracks::peaks::Cache,
     id: api::RecordingId,
+    format: api::RecordingFormat,
 ) -> api::ConvertRecordingResponse {
     let shared = server.shared_from(origin);
     let Some(operation) =
@@ -163,7 +164,7 @@ async fn convert_with_history(
             too_loud: false,
         };
     };
-    let (response, detail) = convert_recording(server, &shared, id).await;
+    let (response, detail) = convert_recording(server, &shared, id, format).await;
     finish_recording_operation(
         &shared,
         operation,
@@ -173,12 +174,13 @@ async fn convert_with_history(
     response
 }
 
-/// **Convert a WAV recording to FLAC**, its WAV going to Trash; see
+/// **Convert a WAV recording to `format`**, its WAV going to Trash; see
 /// [`crate::tracks::compress::convert`].
 async fn convert_recording(
     server: &Shared,
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
+    format: api::RecordingFormat,
 ) -> (
     api::ConvertRecordingResponse,
     Option<api::RecordingHistoryDetail>,
@@ -226,8 +228,8 @@ async fn convert_recording(
         return refused(api::ActionRefusal::Missing);
     }
 
-    match crate::tracks::compress::convert(server, recording_id).await {
-        Ok(crate::tracks::compress::Compressed::Flac) => (
+    match crate::tracks::compress::convert(server, recording_id, format).await {
+        Ok(crate::tracks::compress::Compressed::Converted) => (
             api::ConvertRecordingResponse {
                 converted: true,
                 refusal: None,
@@ -245,7 +247,7 @@ async fn convert_recording(
             Some(api::RecordingHistoryDetail::TooLoud),
         ),
         Err(error) => {
-            tracing::warn!(?error, ?recording_id, "Converting a recording to FLAC");
+            tracing::warn!(?error, ?recording_id, ?format, "Converting a recording");
             refused(api::ActionRefusal::Failed)
         }
     }
@@ -3803,7 +3805,14 @@ impl ws::Handler for MyHandler {
                 let peaks = self.peaks.clone();
                 let origin = incoming.channel();
                 let response = tokio::spawn(async move {
-                    convert_with_history(&server, origin, &peaks, request.recording_id).await
+                    convert_with_history(
+                        &server,
+                        origin,
+                        &peaks,
+                        request.recording_id,
+                        request.format,
+                    )
+                    .await
                 })
                 .await
                 .unwrap_or_default();

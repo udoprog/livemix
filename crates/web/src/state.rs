@@ -6361,10 +6361,11 @@ impl Global {
         });
     }
 
-    /// Ask the server to convert one WAV recording to FLAC.
+    /// Ask the server to convert one WAV recording to `format`.
     pub(crate) fn convert_recording(
         &self,
         recording_id: api::RecordingId,
+        format: api::RecordingFormat,
         on_done: Callback<api::ConvertRecordingResponse>,
     ) {
         self.when_open(move |state| {
@@ -6374,7 +6375,10 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::ConvertRecordingRequest { recording_id })
+                .body(api::ConvertRecordingRequest {
+                    recording_id,
+                    format,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
