@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "definitions": {
+    "name": { "type": "string" },
+    "color": { "type": "string", "format": "color" },
+    "gain": { "type": "number", "min": 0, "step": 0.01 },
+    "trim": { "type": "number", "min": 0.063095734, "max": 15.848932, "step": 0.01 },
+    "balance": { "type": "number", "min": -1, "max": 1, "step": 0.01 },
+    "order": { "type": "integer", "min": 0 },
+    "strip-width": { "type": "integer", "min": 1, "max": 8, "step": 1 },
+    "channel-map": { "type": "integer", "min": 0, "max": 65535 },
+    "kind": {
+      "type": "enum",
+      "values": [
+        { "name": "unknown", "stored": 0 },
+        { "name": "mono", "stored": 1 },
+        { "name": "stereo", "stored": 2 },
+        { "name": "none", "stored": 3 }
+      ]
+    },
+    "insertion": {
+      "type": "enum",
+      "values": [
+        { "name": "unknown", "stored": 0 },
+        { "name": "pre", "stored": 1 },
+        { "name": "pre-fx", "stored": 2 },
+        { "name": "post", "stored": 3 },
+        { "name": "post-fx", "stored": 4 }
+      ]
+    },
+    "insertion-text": {
+      "type": "enum",
+      "values": ["pre", "pre-fx", "post", "post-fx"]
+    },
+    "direction": { "type": "enum", "values": ["in", "out"] },
+    "rule": {
+      "type": "union",
+      "tag": "type",
+      "variants": {
+        "all": { "fields": { "rules": { "type": "list", "of": { "ref": "rule" } } } },
+        "any": { "fields": { "rules": { "type": "list", "of": { "ref": "rule" } } } },
+        "not": { "fields": { "rule": { "ref": "rule" } } },
+        "eq": { "fields": { "property": { "type": "string" }, "value": { "type": "string" } } },
+        "match": { "fields": { "property": { "type": "string" }, "pattern": { "type": "string", "format": "pattern" } } },
+        "set": { "fields": { "property": { "type": "string" } } }
+      }
+    },
+    "graph-link": {
+      "type": "object",
+      "fields": {
+        "version": { "type": "integer", "min": 2, "max": 2 },
+        "direction": { "ref": "direction" },
+        "enabled": { "type": "bool" },
+        "exclusive": { "type": "bool" },
+        "rule": { "ref": "rule" },
+        "target": {
+          "type": "union",
+          "tag": "type",
+          "variants": {
+            "node": {
+              "fields": {
+                "layout": {
+                  "type": "union",
+                  "tag": "type",
+                  "variants": {
+                    "auto": {},
+                    "from": { "fields": { "channel": { "type": "integer", "min": 0 } } }
+                  }
+                }
+              }
+            },
+            "port": { "fields": { "channel": { "type": "integer", "min": 0 } } }
+          }
+        }
+      }
+    }
+  },
+  "targets": {
+    "global": {
+      "graph": {
+        "type": "object",
+        "fields": {
+          "version": { "type": "integer", "min": 1, "max": 1 },
+          "quantum": { "type": "optional", "of": { "type": "integer", "min": 1 } },
+          "rate": { "type": "optional", "of": { "type": "integer", "min": 1, "unit": "Hz" } },
+          "enforce": { "type": "optional", "of": { "type": "bool" } },
+          "realtime": { "type": "optional", "of": { "type": "bool" } },
+          "backend": { "type": "optional", "of": { "type": "enum", "values": ["pipewire", "wasapi", "null"] } },
+          "latency-compensation": { "type": "optional", "of": { "type": "bool" } },
+          "async-outputs": { "type": "optional", "of": { "type": "bool" } }
+        }
+      },
+      "solo": {
+        "type": "object",
+        "fields": {
+          "version": { "type": "integer", "min": 2, "max": 2 },
+          "insertion": { "type": "optional", "of": { "ref": "insertion-text" } },
+          "exclusive": { "type": "optional", "of": { "type": "bool" } },
+          "level-db": { "type": "optional", "of": { "type": "number", "unit": "dB" } },
+          "sum": { "type": "optional", "of": { "type": "bool" } },
+          "duck-db": { "type": "optional", "of": { "type": "number", "unit": "dB" } }
+        }
+      }
+    },
+    "session": {
+      "name": { "ref": "name" },
+      "color": { "ref": "color" },
+      "text-color": { "ref": "color" }
+    },
+    "controller": {
+      "controller[*]": {
+        "type": "object",
+        "fields": {
+          "version": { "type": "integer", "min": 3, "max": 3 },
+          "name": { "type": "optional", "of": { "type": "string" } },
+          "color": { "type": "optional", "of": { "ref": "color" } },
+          "text-color": { "type": "optional", "of": { "ref": "color" } },
+          "order": { "type": "optional", "of": { "ref": "order" } },
+          "advertise": { "type": "optional", "of": { "type": "bool" } },
+          "protocol": { "type": "optional", "of": { "type": "enum", "values": ["raw", "mcu"] } },
+          "feedback": { "type": "optional", "of": { "type": "bool" } }
+        }
+      }
+    },
+    "port": {
+      "name": { "ref": "name" },
+      "channel": { "type": "string", "format": "channel" },
+      "color": { "ref": "color" },
+      "text-color": { "ref": "color" },
+      "desktop": { "type": "bool" },
+      "device": { "type": "bool" },
+      "app-hold": { "type": "enum", "values": ["suggest", "enforce", "link-directly"] },
+      "midi-enabled": { "type": "bool" },
+      "controller": { "type": "list", "of": { "type": "string" } },
+      "controller-managed": { "type": "bool" },
+      "width": { "ref": "strip-width" },
+      "ord": { "ref": "order" },
+      "kind": { "ref": "kind" },
+      "trim": { "ref": "trim" },
+      "output-gain": { "ref": "trim" },
+      "output-delay": { "type": "integer", "min": 0, "max": 2000, "step": 1, "unit": "ms" },
+      "auto-output-delay": { "type": "bool" },
+      "report-latency": { "type": "bool" },
+      "polarity": { "type": "integer", "min": 0 },
+      "gain": { "ref": "gain" },
+      "mute": { "type": "bool" },
+      "solo": { "type": "bool" },
+      "balance": { "ref": "balance" },
+      "analyze": { "type": "bool" },
+      "meter": { "ref": "insertion" },
+      "monitor": { "type": "bool" },
+      "connected": { "type": "bool" },
+      "disconnectable": { "type": "bool" },
+      "graph-link[*]": { "ref": "graph-link" }
+    },
+    "bus": {
+      "name": { "ref": "name" },
+      "color": { "ref": "color" },
+      "text-color": { "ref": "color" },
+      "desktop": { "type": "bool" },
+      "midi-enabled": { "type": "bool" },
+      "width": { "ref": "strip-width" },
+      "ord": { "ref": "order" },
+      "kind": { "ref": "kind" },
+      "gain": { "ref": "gain" },
+      "mute": { "type": "bool" },
+      "solo": { "type": "bool" },
+      "balance": { "ref": "balance" },
+      "analyze": { "type": "bool" },
+      "meter": { "ref": "insertion" }
+    },
+    "dca": {
+      "name": { "ref": "name" },
+      "color": { "ref": "color" },
+      "text-color": { "ref": "color" },
+      "desktop": { "type": "bool" },
+      "width": { "ref": "strip-width" },
+      "ord": { "ref": "order" },
+      "gain": { "ref": "gain" },
+      "mute": { "type": "bool" },
+      "solo": { "type": "bool" }
+    },
+    "send": {
+      "enabled": { "type": "bool" },
+      "gain": { "ref": "gain" },
+      "mute": { "type": "bool" },
+      "solo": { "type": "bool" },
+      "balance": { "ref": "balance" },
+      "analyze": { "type": "bool" },
+      "meter": { "ref": "insertion" },
+      "insertion": { "ref": "insertion" },
+      "channels": { "ref": "channel-map" }
+    },
+    "bus-output": {
+      "channels": { "ref": "channel-map" }
+    },
+    "direct-out": {
+      "channels": { "ref": "channel-map" },
+      "insertion": { "ref": "insertion" }
+    },
+    "plugin": {
+      "insertion": { "ref": "insertion" },
+      "ord": { "ref": "order" },
+      "enabled": { "type": "bool" },
+      "name": { "ref": "name" },
+      "plugin-width": { "type": "integer", "min": 0, "max": 2, "step": 1 },
+      "chain-in": { "type": "integer", "min": 0, "max": 255 },
+      "chain-out": { "type": "integer", "min": 0, "max": 255 },
+      "chain-in-channels": { "type": "integer", "min": 0 },
+      "chain-out-channels": { "type": "integer", "min": 0 }
+    },
+    "track": {
+      "ord": { "ref": "order" },
+      "name": { "ref": "name" },
+      "color": { "ref": "color" },
+      "text-color": { "ref": "color" },
+      "height": { "type": "integer", "min": 0, "unit": "px" },
+      "insertion": { "ref": "insertion" },
+      "channels": { "ref": "channel-map" },
+      "feed-insertion": { "ref": "insertion" },
+      "playback-insertion": { "ref": "insertion" },
+      "audio-layout": {
+        "type": "enum",
+        "values": [
+          { "name": "none", "stored": 0 },
+          { "name": "mono", "stored": 1 },
+          { "name": "stereo", "stored": 2 }
+        ]
+      },
+      "fold": {
+        "type": "enum",
+        "values": [
+          { "name": "refuse", "stored": 0 },
+          { "name": "natural", "stored": 1 }
+        ]
+      },
+      "capture": {
+        "type": "enum",
+        "values": [
+          { "name": "both", "stored": 0 },
+          { "name": "audio", "stored": 1 },
+          { "name": "notes", "stored": 2 }
+        ]
+      },
+      "armed": { "type": "bool" },
+      "gain": { "ref": "gain" },
+      "mute": { "type": "bool" },
+      "solo": { "type": "bool" }
+    },
+    "snippet": {
+      "at": { "type": "integer", "min": 0 },
+      "ord": { "ref": "order" },
+      "mute": { "type": "bool" },
+      "name": { "ref": "name" }
+    },
+    "recording": {
+      "file": { "type": "string" },
+      "rate": { "type": "integer", "min": 0, "unit": "Hz" },
+      "signal": {
+        "type": "enum",
+        "values": [
+          { "name": "audio", "stored": 0 },
+          { "name": "midi", "stored": 1 }
+        ]
+      },
+      "channels": { "type": "integer", "min": 0, "max": 255 },
+      "format": {
+        "type": "enum",
+        "values": [
+          { "name": "float32", "stored": 0 },
+          { "name": "int16", "stored": 1 },
+          { "name": "int24", "stored": 2 },
+          { "name": "int32", "stored": 3 }
+        ]
+      },
+      "frames": { "type": "integer", "min": 0 },
+      "started": { "type": "integer", "min": 0 },
+      "name": { "ref": "name" },
+      "folder": { "type": "string" },
+      "removed": { "type": "bool" },
+      "notes-edited": { "type": "integer", "min": 0 }
+    }
+  }
+}

@@ -1911,6 +1911,26 @@ struct GlobalState {
     requests: RefCell<ws::Requests>,
     stated: Cell<Stated>,
     errors: ErrorSink,
+    /// What each known stored field holds, for the stored editor.
+    schema: Rc<api::schema::Schema>,
+}
+
+/// The shipped stored schema, read once per page. An entry that cannot be read
+/// is left out and logged, and its field is edited as raw JSON.
+fn stored_schema() -> Rc<api::schema::Schema> {
+    thread_local! {
+        static SCHEMA: Rc<api::schema::Schema> = {
+            let schema = api::schema::Schema::stored();
+
+            for error in schema.errors() {
+                tracing::warn!(%error, "Left an entry of the stored schema out");
+            }
+
+            Rc::new(schema)
+        };
+    }
+
+    SCHEMA.with(Rc::clone)
 }
 
 /// **How much of what this browser looks at the server has finished stating.**
@@ -2029,6 +2049,7 @@ impl GlobalState {
             requests: RefCell::new(ws::Requests::new()),
             stated: Cell::new(Stated::default()),
             errors,
+            schema: stored_schema(),
             configs: RefCell::new(BTreeMap::new()),
             session_configs: RefCell::new(BTreeMap::new()),
             config_seq: RefCell::new(BTreeMap::new()),
@@ -2088,6 +2109,13 @@ impl Global {
         Self {
             state: Rc::new(GlobalState::new(errors)),
         }
+    }
+
+    /// What each known stored field holds; see [`api::schema`].
+    #[expect(dead_code, reason = "read by the stored editor's typed controls")]
+    #[inline]
+    pub(crate) fn schema(&self) -> &api::schema::Schema {
+        &self.state.schema
     }
 
     /// A model with nothing behind it, which names what it creates itself.
@@ -8287,6 +8315,20 @@ mod tests {
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
+
+    /// The page reads the schema it ships whole, once: every model shares it.
+    #[test]
+    fn every_model_shares_the_whole_stored_schema() {
+        let one = super::stored_schema();
+        let two = super::stored_schema();
+
+        assert!(one.errors().is_empty(), "{:?}", one.errors());
+        assert!(Rc::ptr_eq(&one, &two));
+        assert!(
+            one.lookup(api::schema::RawTargetKind::Port, &ConfigField::Mute.key())
+                .is_some()
+        );
+    }
 
     /// **A reset sends the sentinel but never shows it.** The picker that
     /// sends it also displays what it sent, and the sentinel draws as a tap
