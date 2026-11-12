@@ -233,6 +233,8 @@ e2e::harness! {
         the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_rows(desk),
         a_plugins_structural_rows_offer_save_and_survive_reload(desk),
         a_stored_controls_address_is_copied_from_its_row(desk),
+        a_stored_flag_and_choice_are_set_from_typed_controls(desk),
+        a_typed_row_is_switched_to_text_and_back(desk),
     },
     matrix::{
         a_device_is_wired_to_this_desk_from_the_matrix(graph),

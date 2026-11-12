@@ -103,11 +103,12 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
         .click()
         .await?;
     driver
-        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-value")), 1)
+        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-key")), 1)
         .await?;
 
     for field in api::ConfigField::PLUGIN_ROW {
         let key = field.key().to_string();
+        as_text(driver, WINDOW, &key).await?;
         let value = driver
             .find_one_by_xpath(&raw_row(WINDOW, &key, "raw-value"))
             .await?;
@@ -164,9 +165,10 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver
-        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-value")), 1)
+        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-key")), 1)
         .await?;
     for (key, payload) in written {
+        as_text(driver, WINDOW, key).await?;
         driver
             .wait_until(format!("stored {key} to survive reload"), async || {
                 Ok(driver
@@ -245,6 +247,7 @@ pub async fn long_raw_keys_leave_room_to_read_and_edit_values(
                 .any(|key| key.starts_with("window[") && key.len() >= 24))
         })
         .await?;
+    as_text(driver, RAW_WINDOW, "name").await?;
     let table = driver.find_one_by(RAW_TABLE).await?;
     let narrow = table.rect().await?;
     ensure!(
@@ -326,6 +329,7 @@ pub async fn long_raw_keys_leave_room_to_read_and_edit_values(
             Ok(driver.find_one_by(RAW_TABLE).await?.rect().await?.width > 800.0)
         })
         .await?;
+    as_text(driver, RAW_WINDOW, "name").await?;
     raw_columns_fit(driver).await?;
     let table = driver.find_one_by(RAW_TABLE).await?;
     let key = driver
@@ -511,6 +515,7 @@ pub async fn a_strips_stored_settings_are_reached_from_its_menu(
         })
         .await?;
 
+    as_text(driver, RAW_WINDOW, "gain").await?;
     let field = driver.find_one_by_xpath(GAIN_VALUE).await?;
     field.send_keys(&retype("0.25")).await?;
     driver.wait_count(INVALID, 0).await?;
@@ -627,6 +632,25 @@ fn raw_row(window: &str, key: &str, part: &str) -> String {
     )
 }
 
+/// What every raw window's `data-window` starts with.
+const RAW_WINDOW: &str = "raw:";
+
+/// Show the row keyed `key` in the raw window aimed at `window` as raw JSON,
+/// where it is drawn with a typed control.
+async fn as_text(driver: &TestDriver, window: &str, key: &str) -> Result<()> {
+    let mode = raw_row(window, key, "raw-mode");
+
+    for press in driver.find_all(By::XPath(&mode)).await? {
+        if press.attr("aria-pressed").await? != "true" {
+            press.click().await?;
+        }
+    }
+
+    driver
+        .wait_count(By::XPath(&raw_row(window, key, "raw-value")), 1)
+        .await
+}
+
 /// The same for the row every strip keeps its MIDI flag in.
 fn midi_row(window: &str, part: &str) -> String {
     raw_row(window, MIDI_KEY, part)
@@ -643,8 +667,9 @@ async fn open_strip_row(
 ) -> Result<()> {
     driver.strip_menu(menu, index, STRIP_RAW).await?;
     driver
-        .wait_count(By::XPath(&raw_row(window, key, "raw-value")), 1)
-        .await
+        .wait_count(By::XPath(&raw_row(window, key, "raw-key")), 1)
+        .await?;
+    as_text(driver, window, key).await
 }
 
 /// Open the first strip's stored rows, which is where the MIDI flag is read.
@@ -1413,10 +1438,173 @@ pub async fn an_empty_name_is_not_kept_as_a_stored_setting(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, MIDI_KEY, "raw-value")), 1)
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, MIDI_KEY, "raw-key")), 1)
         .await?;
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-value")), 0)
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-key")), 0)
         .await?;
+    Ok(())
+}
+
+/// The stored row a strip keeps its meter's tap point in, an enum stored as a
+/// number.
+const METER_KEY: &str = "meter";
+
+/// **A stored flag and a stored choice are set from their typed controls.** The
+/// MIDI flag is a switch and the meter's tap point a list of its stored names;
+/// each is saved the way a typed payload is, the strip obeys the flag, and what
+/// reads back after a reload is the number the chosen name is stored as.
+#[tracing::instrument(skip_all)]
+pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let switch = raw_row(PORT_WINDOW, MIDI_KEY, "raw-switch");
+    let choice = raw_row(PORT_WINDOW, METER_KEY, "raw-choice");
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_MIDI_METER, 0).await?;
+    driver.strip_menu(PORT_STRIP_MENU, 0, STRIP_RAW).await?;
+    driver.wait_count(By::XPath(&switch), 1).await?;
+    driver.wait_count(By::XPath(&choice), 1).await?;
+    driver.snapshot("raw-typed").await?;
+
+    let press = driver.find_one_by_xpath(&switch).await?;
+    ensure!(
+        press.attr("aria-pressed").await? == "false",
+        "the flag starts off, so what reads back proves the write"
+    );
+    press.click().await?;
+    driver
+        .wait_until("the switch to read on", async || {
+            Ok(driver
+                .find_one_by_xpath(&switch)
+                .await?
+                .attr("aria-pressed")
+                .await?
+                == "true")
+        })
+        .await?;
+    driver
+        .find_one_by_xpath(&midi_row(PORT_WINDOW, "raw-save"))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PORT_MIDI_METER, 1).await?;
+
+    driver.find_one_by_xpath(&choice).await?.click().await?;
+    driver
+        .find_one_by("[data-test='select-option'][data-choice='pre']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the choice to read pre", async || {
+            Ok(driver.find_one_by_xpath(&choice).await?.text().await? == "pre")
+        })
+        .await?;
+    driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-save"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the meter row to be saved", async || {
+            Ok(!driver
+                .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-save"))
+                .await?
+                .enabled()
+                .await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_MIDI_METER, 1).await?;
+    driver.wait_count(By::XPath(&switch), 1).await?;
+    ensure!(
+        driver
+            .find_one_by_xpath(&switch)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "true"
+    );
+
+    as_text(driver, PORT_WINDOW, METER_KEY).await?;
+    let stored = driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-value"))
+        .await?
+        .value()
+        .await?;
+    ensure!(stored == "1", "pre is stored as 1, read {stored:?}");
+
+    Ok(())
+}
+
+/// **A row with a typed control is switched to raw JSON and back.** A strip's
+/// gain is a number field until its mode press shows the payload as text, an
+/// edit saved there is what the field shows once it is switched back, and the
+/// press says which of the two the row is in.
+#[tracing::instrument(skip_all)]
+pub async fn a_typed_row_is_switched_to_text_and_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const GAIN: &str = "gain";
+
+    let number = raw_row(PORT_WINDOW, GAIN, "raw-number");
+    let value = raw_row(PORT_WINDOW, GAIN, "raw-value");
+    let mode = raw_row(PORT_WINDOW, GAIN, "raw-mode");
+
+    driver.wait_page("page-mix").await?;
+    driver.strip_menu(PORT_STRIP_MENU, 0, STRIP_RAW).await?;
+    driver.wait_count(By::XPath(&number), 1).await?;
+    driver.wait_count(By::XPath(&value), 0).await?;
+    ensure!(
+        driver
+            .find_one_by_xpath(&mode)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "false"
+    );
+
+    driver.find_one_by_xpath(&mode).await?.click().await?;
+    driver.wait_count(By::XPath(&value), 1).await?;
+    driver.wait_count(By::XPath(&number), 0).await?;
+    ensure!(
+        driver
+            .find_one_by_xpath(&mode)
+            .await?
+            .attr("aria-pressed")
+            .await?
+            == "true"
+    );
+
+    driver
+        .find_one_by_xpath(&value)
+        .await?
+        .send_keys(&retype("0.5"))
+        .await?;
+    driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, GAIN, "raw-save"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the saved gain to come back", async || {
+            Ok(driver.find_one_by_xpath(&value).await?.value().await? == "0.5")
+        })
+        .await?;
+
+    driver.find_one_by_xpath(&mode).await?.click().await?;
+    driver.wait_count(By::XPath(&value), 0).await?;
+    driver
+        .wait_until("the number field to show the saved gain", async || {
+            Ok(driver.find_one_by_xpath(&number).await?.value().await? == "0.5")
+        })
+        .await?;
+
     Ok(())
 }

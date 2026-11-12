@@ -2112,7 +2112,6 @@ impl Global {
     }
 
     /// What each known stored field holds; see [`api::schema`].
-    #[expect(dead_code, reason = "read by the stored editor's typed controls")]
     #[inline]
     pub(crate) fn schema(&self) -> &api::schema::Schema {
         &self.state.schema

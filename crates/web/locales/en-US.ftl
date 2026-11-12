@@ -1285,10 +1285,10 @@ theme-light = Light
 
 ## Stored settings (raw.rs)
 
-raw-global-hint = Stored machine settings in JSON. Shared across all sessions.
+raw-global-hint = Stored machine settings. Shared across all sessions.
 raw-session-hint = Stored settings for this session.
 raw-session-hint-detail = Shared by everyone connected to this session.
-raw-thing-hint = Stored settings in JSON.
+raw-thing-hint = Stored settings.
 raw-thing-hint-detail = Edit a value and save its row to apply it.
 raw-empty = Nothing stored.
 raw-gone = This item has been removed.
@@ -1305,6 +1305,12 @@ raw-collapse-hint = Collapse JSON
 raw-conflict = Changed elsewhere. Accept the new value or overwrite it with your edit.
 raw-accept-hint = Discard your edit and use the new value
 raw-override-hint = Overwrite with your edit
+raw-json-hint = Edit as text
+raw-typed-hint = Edit with a control
+raw-misfit = This value is not one this setting normally holds, so it is shown as text.
+raw-unset = Not set
+raw-choice-prompt = Choose a value
+raw-clear-hint = Clear { $key }
 
 ## Realtime analyzer (rta.rs)
 

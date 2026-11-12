@@ -14,13 +14,17 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, RelatedItem,
-    RelatedToolbar,
+    BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, Number,
+    NumberField, RelatedItem, RelatedToolbar, Select, Switch, TextInput,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Conflict, Mistake};
+
+use self::typed::{Control, Typed};
+
+mod typed;
 
 /// The shortest and tallest a payload's block is drawn at. Short enough that an
 /// expanded row does not take the window over, tall enough that expanding one is
@@ -38,6 +42,20 @@ fn area_rows(value: &str) -> usize {
 struct Draft {
     text: String,
     base: String,
+    /// Whether it was made with the row's typed control rather than typed as
+    /// JSON, which keeps the row on its control while it is edited.
+    typed: bool,
+}
+
+/// How a row with a schema entry is drawn right now.
+struct Shape<'a> {
+    typed: Typed<'a>,
+    /// Drawn as raw JSON: asked for, or what is stored does not fit.
+    json: bool,
+    /// What is in the row right now fits the control, so it can go back to it.
+    typeable: bool,
+    /// What is stored does not fit the control.
+    misfit: bool,
 }
 
 pub(crate) enum Msg {
@@ -45,6 +63,8 @@ pub(crate) enum Msg {
     Stale,
     Entries(Option<Vec<api::RawEntry>>),
     Edit(ConfigKey, String),
+    Typed(ConfigKey, String),
+    Mode(ConfigKey),
     Save(ConfigKey),
     Revert(ConfigKey),
     Override(ConfigKey),
@@ -92,6 +112,8 @@ pub(crate) struct Raw {
     owed: bool,
     drafts: BTreeMap<ConfigKey, Draft>,
     expanded: BTreeSet<ConfigKey>,
+    /// Rows with a typed control that were switched to raw JSON.
+    as_json: BTreeSet<ConfigKey>,
     /// The row whose delete is waiting to be confirmed, and the press it was
     /// asked from.
     armed: Option<ConfigKey>,
@@ -137,6 +159,7 @@ impl Component for Raw {
             owed: false,
             drafts: BTreeMap::new(),
             expanded: BTreeSet::new(),
+            as_json: BTreeSet::new(),
             armed: None,
             remove_anchor: NodeRef::default(),
         };
@@ -152,6 +175,7 @@ impl Component for Raw {
 
         self.drafts.clear();
         self.expanded.clear();
+        self.as_json.clear();
         self.armed = None;
         self.entries.clear();
         self.addresses.clear();
@@ -202,18 +226,9 @@ impl Component for Raw {
 
                 true
             }
-            Msg::Edit(key, text) => {
-                let base = self.stored(key).unwrap_or_default();
-
-                match self.drafts.entry(key) {
-                    Entry::Vacant(e) => {
-                        e.insert(Draft { text, base });
-                    }
-                    Entry::Occupied(e) => e.into_mut().text = text,
-                }
-
-                true
-            }
+            Msg::Edit(key, text) => self.edit(key, text, false),
+            Msg::Typed(key, text) => self.edit(key, text, true),
+            Msg::Mode(key) => self.switch_mode(ctx.props().target, key),
             Msg::Save(key) => {
                 let Some(draft) = self.drafts.get(&key) else {
                     return false;
@@ -336,6 +351,209 @@ impl Raw {
         self.stored(key).unwrap_or_default() != draft.base
     }
 
+    /// Put `text` in one row's draft, started against what is stored now.
+    fn edit(&mut self, key: ConfigKey, text: String, typed: bool) -> bool {
+        let base = self.stored(key).unwrap_or_default();
+
+        match self.drafts.entry(key) {
+            Entry::Vacant(e) => {
+                e.insert(Draft { text, base, typed });
+            }
+            Entry::Occupied(e) => {
+                let draft = e.into_mut();
+                draft.text = text;
+                draft.typed = typed;
+            }
+        }
+
+        true
+    }
+
+    /// How a row is drawn, or `None` where it has no typed control and is
+    /// only ever raw JSON.
+    fn shape(&self, target: api::RawTarget, key: ConfigKey) -> Option<Shape<'_>> {
+        if !self.settable(target, key) {
+            return None;
+        }
+
+        let schema = self.global.schema();
+        let typed = Typed::of(schema, schema.lookup(target.kind(), &key)?)?;
+        let stored = &self.entries.iter().find(|entry| entry.key == key)?.value;
+        let draft = self.drafts.get(&key);
+        let misfit = !typed.fits(stored);
+
+        let typeable = match draft {
+            Some(draft) => api::value_from_json(&draft.text).is_some_and(|v| typed.fits(&v)),
+            None => !misfit,
+        };
+
+        let json = self.as_json.contains(&key)
+            || match draft {
+                Some(draft) => !draft.typed,
+                None => misfit,
+            };
+
+        Some(Shape {
+            typed,
+            json,
+            typeable,
+            misfit,
+        })
+    }
+
+    /// Switch one row between its typed control and raw JSON, keeping any
+    /// draft. It goes back to the control only where what is in it fits.
+    fn switch_mode(&mut self, target: api::RawTarget, key: ConfigKey) -> bool {
+        let Some(shape) = self.shape(target, key) else {
+            return false;
+        };
+
+        let (json, typeable) = (shape.json, shape.typeable);
+
+        if !json {
+            self.as_json.insert(key);
+
+            if let Some(draft) = self.drafts.get_mut(&key) {
+                draft.typed = false;
+            }
+
+            return true;
+        }
+
+        if !typeable {
+            return false;
+        }
+
+        self.as_json.remove(&key);
+
+        if let Some(draft) = self.drafts.get_mut(&key) {
+            draft.typed = true;
+        }
+
+        true
+    }
+
+    /// The typed control of one row, showing `current`: the draft where there
+    /// is one, else what is stored.
+    fn control(
+        &self,
+        ctx: &Context<Self>,
+        key: ConfigKey,
+        typed: Typed<'_>,
+        current: Option<&api::Value>,
+    ) -> Html {
+        let link = ctx.link();
+        let typed_edit =
+            move |value: api::Value| Msg::Typed(key, value.to_json().unwrap_or_default());
+        let null = current.is_none_or(typed::is_null);
+
+        let control = match typed.control {
+            Control::Switch => {
+                let on = current.and_then(|v| v.as_bool()).unwrap_or(false);
+
+                html! {
+                    <Switch
+                        {on}
+                        test="raw-switch"
+                        onchange={link.callback(move |on: bool| typed_edit(api::Value::from(on)))}
+                    />
+                }
+            }
+            Control::Choice(values) => {
+                let chosen =
+                    current.and_then(|v| values.iter().position(|choice| choice.matches(v)));
+
+                let options = values
+                    .iter()
+                    .enumerate()
+                    .map(|(at, choice)| {
+                        Choice::new(Some(at), choice.name.clone()).key(choice.name.clone())
+                    })
+                    .collect::<Vec<_>>();
+
+                let values = values.to_vec();
+
+                html! {
+                    <Select<Option<usize>>
+                        current={chosen}
+                        {options}
+                        current_label={chosen.is_none().then(|| AttrValue::from(self.l10n.text("raw-unset")))}
+                        prompt={self.l10n.text("raw-choice-prompt")}
+                        test="raw-choice"
+                        onchange={link.batch_callback(move |at: Option<usize>| {
+                            Some(typed_edit(values.get(at?)?.value()))
+                        })}
+                    />
+                }
+            }
+            Control::Integer(range) => {
+                let value = current.and_then(typed::integer);
+                let bound = |bound: Option<f64>, or: i64| bound.map_or(or, |b| b as i64);
+                let number = Number::new(
+                    value,
+                    bound(range.min, i64::MIN),
+                    bound(range.max, i64::MAX),
+                );
+
+                html! {
+                    <NumberField<i64>
+                        number={presented(number, range)}
+                        on_commit={link.callback(move |v: i64| typed_edit(api::Value::i64(v)))}
+                    />
+                }
+            }
+            Control::Number(range) => {
+                let value = current.and_then(|v| v.as_f64());
+                let number = Number::new(
+                    value,
+                    range.min.unwrap_or(-UNBOUNDED),
+                    range.max.unwrap_or(UNBOUNDED),
+                );
+                let number = presented(number, range);
+
+                html! {
+                    <NumberField<f64>
+                        {number}
+                        on_commit={link.callback(move |v: f64| typed_edit(api::Value::f64(v)))}
+                    />
+                }
+            }
+            Control::Text => {
+                let text = current
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+
+                html! {
+                    <TextInput
+                        class="fill"
+                        value={text}
+                        test="raw-text"
+                        oninput={link.callback(move |text: String| typed_edit(api::Value::from(text)))}
+                    />
+                }
+            }
+        };
+
+        html! {
+            <>
+                {control}
+
+                if typed.optional && !null {
+                    <button
+                        type="button"
+                        class="btn joined-press raw-press"
+                        data-test="raw-clear"
+                        title={self.l10n.msg("raw-clear-hint", &args([("key", key.to_string())]))}
+                        onclick={link.callback(move |_: MouseEvent| Msg::Typed(key, String::from("null")))}
+                    >
+                        <icon name="backspace" />
+                    </button>
+                }
+            </>
+        }
+    }
+
     /// One stored setting: what it is keyed by, what is kept against it, and
     /// what can be done about it.
     fn row(&self, ctx: &Context<Self>, entry: &api::RawEntry) -> Html {
@@ -353,6 +571,9 @@ impl Raw {
         };
 
         let settable = self.settable(target, key);
+        let shape = self.shape(target, key);
+        let json = shape.as_ref().is_none_or(|shape| shape.json);
+        let misfit = shape.as_ref().is_some_and(|shape| shape.misfit) && json;
 
         let valid = api::value_from_json(&value).is_some();
         let conflict = draft.is_some_and(|draft| self.conflict(key, draft));
@@ -387,6 +608,66 @@ impl Raw {
 
         let address = self.addresses.get(&key).cloned();
 
+        let typed_keys = link.batch_callback(move |e: KeyboardEvent| match e.key().as_str() {
+            "Escape" => Some(Msg::Revert(key)),
+            "Enter" if e.target_dyn_into::<HtmlInputElement>().is_some() => {
+                e.prevent_default();
+                Some(Msg::Save(key))
+            }
+            _ => None,
+        });
+
+        let field = match &shape {
+            Some(shape) if !json => {
+                let current = match draft {
+                    Some(draft) => api::value_from_json(&draft.text),
+                    None => Some(entry.value.clone()),
+                };
+
+                self.control(ctx, key, shape.typed, current.as_ref())
+            }
+            _ if expanded => html! {
+                <textarea
+                    class={classes!("raw-field", "raw-area", (!valid).then_some("invalid"))}
+                    data-test="raw-value"
+                    rows={rows}
+                    value={value}
+                    readonly={!settable}
+                    oninput={onarea}
+                    onkeydown={onkeydown}
+                />
+            },
+            _ => html! {
+                <input
+                    type="text"
+                    class={classes!("raw-field", (!valid).then_some("invalid"))}
+                    data-test="raw-value"
+                    value={value}
+                    readonly={!settable}
+                    oninput={oninput}
+                    onkeydown={onkeydown}
+                />
+            },
+        };
+
+        let mode = shape.as_ref().map(|shape| {
+            let disabled = json && !shape.typeable;
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("btn", "joined-press", "raw-press", json.then_some("active"), disabled.then_some("disabled"))}
+                    aria-pressed={json.to_string()}
+                    data-test="raw-mode"
+                    {disabled}
+                    title={self.l10n.text(if json { "raw-typed-hint" } else { "raw-json-hint" })}
+                    onclick={link.callback(move |_: MouseEvent| Msg::Mode(key))}
+                >
+                    <icon name="code-bracket" />
+                </button>
+            }
+        });
+
         html! {
             <div class="raw-row" data-test="raw-row" key={key.to_string()}>
                 <div
@@ -397,27 +678,11 @@ impl Raw {
                 >
                     {key.to_string()}
                 </div>
-                <row class="raw-value center gap-sm">
-                    if expanded {
-                        <textarea
-                            class={classes!("raw-field", "raw-area", (!valid).then_some("invalid"))}
-                            data-test="raw-value"
-                            rows={rows}
-                            value={value}
-                            readonly={!settable}
-                            oninput={onarea}
-                            onkeydown={onkeydown}
-                        />
-                    } else {
-                        <input
-                            type="text"
-                            class={classes!("raw-field", (!valid).then_some("invalid"))}
-                            data-test="raw-value"
-                            value={value}
-                            readonly={!settable}
-                            oninput={oninput}
-                            onkeydown={onkeydown}
-                        />
+                <row class="raw-value center gap-sm" onkeydown={(!json).then_some(typed_keys)}>
+                    {field}
+
+                    if misfit {
+                        <Mistake text={self.l10n.text("raw-misfit")} />
                     }
 
                     if !valid {
@@ -430,18 +695,22 @@ impl Raw {
                 </row>
 
                 <div class="raw-presses">
-                    <button
-                        type="button"
-                        class={classes!("btn", "joined-press", "raw-press", expanded.then_some("active"))}
-                        aria-pressed={expanded.to_string()}
-                        data-test="raw-expand"
-                        title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
-                        onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
-                    >
-                        <icon
-                            name={if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }}
-                        />
-                    </button>
+                    {mode}
+
+                    if shape.is_none() {
+                        <button
+                            type="button"
+                            class={classes!("btn", "joined-press", "raw-press", expanded.then_some("active"))}
+                            aria-pressed={expanded.to_string()}
+                            data-test="raw-expand"
+                            title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
+                            onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
+                        >
+                            <icon
+                                name={if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }}
+                            />
+                        </button>
+                    }
 
                     if conflict {
                         <button
@@ -1265,7 +1534,25 @@ impl Raw {
     }
 }
 
-/// A stored channel layout, read the way the loader reads one.
+/// The bounds a number field is held to where its schema gives none: far past
+/// anything stored, and still written as a plain number.
+const UNBOUNDED: f64 = 1e15;
+
+/// A row's number field, stepping and read the way its schema says.
+fn presented<T: 'static>(number: Number<T>, range: &api::schema::Range) -> Number<T> {
+    let number = number.test("raw-number");
+
+    let number = match range.step {
+        Some(step) => number.step(step.to_string()),
+        None => number,
+    };
+
+    match &range.unit {
+        Some(unit) => number.unit(unit.clone()),
+        None => number,
+    }
+}
+
 /// **The control a stored row is the value of**, where it is one: a strip's
 /// gain is the `gain` row of its port, an effect's switch the `enabled` row of
 /// the effect. Only a control the desk can actually read is answered, so a row
@@ -1440,9 +1727,61 @@ mod tests {
             owed: false,
             drafts: BTreeMap::new(),
             expanded: BTreeSet::new(),
+            as_json: BTreeSet::new(),
             armed: None,
             remove_anchor: NodeRef::default(),
         }
+    }
+
+    /// **A stored value that does not fit its control opens as raw JSON**, and
+    /// the row goes back to its control only once what is in it fits. A row
+    /// with no schema entry has no control to go to.
+    #[test]
+    fn a_misfit_opens_as_json_and_returns_once_it_fits() {
+        let mut raw = raw();
+        let target = api::RawTarget::Session;
+        let key = ConfigField::Name.key();
+        let layout = ConfigField::Layout.key();
+
+        raw.entries = vec![
+            api::RawEntry {
+                key,
+                value: api::Value::i64(5),
+            },
+            api::RawEntry {
+                key: layout,
+                value: api::Value::from(true),
+            },
+        ];
+
+        let shape = |raw: &Raw| {
+            let shape = raw.shape(target, key).unwrap();
+            (shape.json, shape.typeable, shape.misfit)
+        };
+
+        assert!(raw.shape(target, layout).is_none());
+        assert!(!raw.switch_mode(target, layout));
+
+        assert_eq!(shape(&raw), (true, false, true));
+        assert!(
+            !raw.switch_mode(target, key),
+            "nothing the control can show"
+        );
+
+        raw.edit(key, String::from("\"Kick\""), false);
+        assert_eq!(shape(&raw), (true, true, true), "text typed stays text");
+        assert!(raw.switch_mode(target, key));
+        assert_eq!(shape(&raw), (false, true, true));
+        assert!(raw.switch_mode(target, key));
+        assert_eq!(shape(&raw), (true, true, true));
+
+        raw.drafts.clear();
+        raw.as_json.clear();
+        raw.entries[0].value = api::Value::from(String::from("Kick"));
+        assert_eq!(shape(&raw), (false, true, false));
+
+        raw.edit(key, String::from("\"Snare\""), true);
+        assert_eq!(shape(&raw), (false, true, false));
     }
 
     #[test]
