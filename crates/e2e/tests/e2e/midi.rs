@@ -2349,12 +2349,12 @@ pub async fn a_peers_ports_are_drawn_on_both_sides(
     let address = format!("localhost:{}", far.port());
 
     let near = driver
-        .visit(&format!("http://localhost:{}/", far.port()))
+        .visit(&format!("http://localhost:{}/", far.port()), "page-mix")
         .await?;
 
     add_midi_channels(driver).await?;
 
-    driver.visit(&near).await?;
+    driver.visit(&near, "page-mix").await?;
     add_midi_channels(driver).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;

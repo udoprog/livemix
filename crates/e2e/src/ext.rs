@@ -82,34 +82,8 @@ pub trait DriverExt {
     /// Observe native selection and recording drags without manufacturing either.
     async fn watch_text_selection(&self) -> Result<()>;
 
-    async fn text_selection(&self) -> Result<(String, u64)>;
-
-    /// Run in a second tab showing `window`, then close it and return.
-    async fn in_new_tab(&self, window: &str, run: impl AsyncFnOnce() -> Result<()>) -> Result<()>;
-
-    /// Run in a second window showing `window`, then close it and return.
-    async fn in_new_window(
-        &self,
-        window: &str,
-        run: impl AsyncFnOnce() -> Result<()>,
-    ) -> Result<()>;
-
-    /// Wait for a visible window named by its `data-window` value.
-    /// A second context restores the session's view, which may have no mixer
-    /// to publish `page-mix`.
-    async fn wait_window(&self, window: &str) -> Result<()>;
-
-    /// Go to another livemix and wait for its mixer to be up.
-    async fn visit(&self, url: &str) -> Result<String>;
-
-    /// **Wait for `page` to have rendered everything it has.**
-    ///
-    /// `page-mix`, which is every caller, is published by a mix view rendering
-    /// and by nothing else. A page that never claims it is therefore usually a
-    /// page with no mix view open rather than a page that failed to start, and
-    /// the report says so: the two look identical from here and are nothing
-    /// alike to chase.
-    async fn wait_page(&self, page: &str) -> Result<()>;
+    /// How many recording drags began since [`Self::watch_text_selection`].
+    async fn recording_drags(&self) -> Result<u64>;
 
     /// **Close the window `window` names, and only it.** A window standing in
     /// a tab group is closed from its own tab, since the titlebar's close takes
@@ -455,106 +429,15 @@ impl DriverExt for TestDriver {
         Ok(())
     }
 
-    async fn text_selection(&self) -> Result<(String, u64)> {
-        let value = self.webdriver().execute(
-            "return [window.getSelection().toString(), Number(document.body.dataset.recordingDrags || 0)];",
-            Vec::new()).await?;
+    async fn recording_drags(&self) -> Result<u64> {
+        let value = self
+            .webdriver()
+            .execute(
+                "return Number(document.body.dataset.recordingDrags || 0);",
+                Vec::new(),
+            )
+            .await?;
         Ok(serde_json::from_value(value.json().clone())?)
-    }
-
-    async fn in_new_tab(&self, window: &str, run: impl AsyncFnOnce() -> Result<()>) -> Result<()> {
-        self.in_second_tab(async move || {
-            self.wait_window(window).await?;
-            run().await
-        })
-        .await
-    }
-
-    async fn in_new_window(
-        &self,
-        window: &str,
-        run: impl AsyncFnOnce() -> Result<()>,
-    ) -> Result<()> {
-        self.in_second_window(async move || {
-            self.wait_window(window).await?;
-            run().await
-        })
-        .await
-    }
-
-    async fn wait_window(&self, window: &str) -> Result<()> {
-        let selector = By::Css(format!("[data-window='{window}']"));
-        let arrived = self
-            .wait_until_within(
-                self.load_timeout(),
-                format_args!("window {window}"),
-                async || {
-                    for element in self
-                        .find_all_within(self.load_timeout(), selector.clone())
-                        .await?
-                    {
-                        if element.visible().await.unwrap_or(false) {
-                            return Ok(true);
-                        }
-                    }
-                    Ok(false)
-                },
-            )
-            .await;
-
-        if let Err(error) = arrived {
-            bail!(
-                "{error}{}",
-                self.what_the_page_says().await.unwrap_or_default()
-            );
-        }
-
-        self.watch_for_errors().await
-    }
-
-    async fn visit(&self, url: &str) -> Result<String> {
-        let was = self.webdriver().current_url().await?;
-
-        tracing::trace!(url, %was, "Going to another mixer");
-
-        self.webdriver().goto(url).await?;
-        self.wait_page("page-mix").await?;
-
-        Ok(was.to_string())
-    }
-
-    async fn wait_page(&self, page: &str) -> Result<()> {
-        tracing::trace!(page, "Waiting for page");
-
-        let selector = format!("body[data-page='{page}']");
-
-        let arrived = self
-            .wait_until_within(
-                self.load_timeout(),
-                format_args!("page {page}"),
-                async || {
-                    Ok(!self
-                        .find_all_within(self.load_timeout(), By::Css(&selector))
-                        .await?
-                        .is_empty())
-                },
-            )
-            .await;
-
-        if let Err(error) = arrived {
-            let told = self.what_the_page_says().await.unwrap_or_default();
-            let why = match told.contains("nothing has claimed the page yet") {
-                true => format!(
-                    "; nothing publishes '{page}' but a mix view rendering, so \
-                     check one is open before reading for it"
-                ),
-                false => String::new(),
-            };
-
-            bail!("{error}{told}{why}");
-        }
-
-        self.watch_for_errors().await
     }
 
     async fn close_window(&self, window: impl IntoBy) -> Result<()> {

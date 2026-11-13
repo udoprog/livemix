@@ -1344,7 +1344,8 @@ pub async fn a_library_recording_shows_check_history(
         )
         .await?;
         driver.drop_held().await?;
-        let (selected, drags) = driver.text_selection().await?;
+        let selected = driver.text_selection().await?;
+        let drags = driver.recording_drags().await?;
         ensure!(
             !selected.trim().is_empty(),
             "history text could not be selected: {selector}"
@@ -2837,7 +2838,8 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
             )
             .await?;
         driver.drop_held().await?;
-        let (selected, drags) = driver.text_selection().await?;
+        let selected = driver.text_selection().await?;
+        let drags = driver.recording_drags().await?;
         ensure!(
             !selected.trim().is_empty(),
             "paginated history text could not be selected"
