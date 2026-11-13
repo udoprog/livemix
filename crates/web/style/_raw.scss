@@ -90,6 +90,11 @@
     min-width: 0;
 }
 
+.raw-value > .fill,
+.raw-form-control > .fill {
+    min-width: 0;
+}
+
 .raw-form-end {
     justify-content: flex-end;
 }
