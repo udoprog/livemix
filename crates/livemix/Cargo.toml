@@ -4,30 +4,16 @@ edition = "2024"
 publish = false
 
 [features]
-# Keep the console on Windows, for a build meant to be run from a prompt. The
-# default is a GUI binary, which the desktop launches without opening a terminal
-# beside the tray icon; see the attribute at the top of `main.rs`. Every other
-# target ignores this entirely.
 cli = []
 test-pipewire-sys = []
 timings = []
 bundle = []
-# Exposes the synthetic transport so `benches/`, which links this crate
-# externally, can drive a whole process cycle without a PipeWire graph.
 bench = []
 
 [dependencies]
-# The machine, whichever machine it is: the audio thread's doorbell and the
-# addresses this host can be reached at. Unconditional, unlike the PipeWire
-# stack below, because both have an answer on every target livemix builds for.
 system = { path = "../system" }
-# `tungstenite029` is the client half: livemix serves a socket to browsers and
-# *dials* one to another livemix, and both ends of a peer link speak the same
-# protocol through the same machinery. See `crate::peer`.
 musli-web = { version = "0.5.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
-# The wire between two livemix instances, which shares nothing with `api` but
-# the machinery for defining a protocol; see the crate's own documentation.
 peer = { path = "../peer" }
 dsp = { path = "../dsp" }
 systray = { path = "../systray" }
@@ -45,27 +31,16 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
 tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.8", features = ["json", "ws", "tokio", "http1", "http2"] }
-# Streaming a long export's file straight into the response body, instead of
-# holding the whole rendered take in memory to send it; see `web::export`.
 bytes = "1.10"
 futures-core = "0.3.31"
 tokio-util = { version = "0.7.19", default-features = false, features = ["io"] }
-# `storage` for the waveform sidecar beside each recording: compact and
-# positional, and only this build ever reads one back. The same choice, for the
-# same reason, as the timing history in the cache.
 musli = { version = "0.2.0", features = ["storage", "value", "json"] }
 slab = "0.4.11"
 parking_lot = "0.12.4"
-tempfile = "3.20.0"
 rand = "0.10.0"
 async-fuse = "1.0.0"
 rust-embed = { version = "8.7.2", default-features = false }
-# Not behind `bundle`: `--serve` reads the same frontend off disk and needs the
-# same content types, and it is there in every build precisely because it is
-# what a browser test and a `trunk build` are pointed at.
 mime_guess = { version = "2.0.5", default-features = false }
-# `string` so the version can be worked out when the binary is built rather
-# than written down here; see `buildinfo`.
 clap = { version = "4.5.45", features = ["derive", "string"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }
 directories-next = "2.0.0"
@@ -76,9 +51,6 @@ flacenc = { version = "0.5.1", default-features = false }
 sweep = { path = "../sweep" }
 logging = { path = "../logging", features = ["tap"] }
 divan = "0.1.21"
-# Reading back what `tracks::export::zip_stream` wrote, the same crate
-# `crates/e2e` already reads a downloaded export with -- so a unit test can
-# prove a real zip reader accepts the zip64 records without a browser.
 zip = { version = "8.6.0", default-features = false }
 
 [[bench]]
@@ -96,24 +68,16 @@ name = "plugins"
 harness = false
 required-features = ["bench"]
 
-# The PipeWire stack. Only the PipeWire audio backend speaks any of it, and it is
-# the one backend that cannot be built for a target with no PipeWire to speak to:
-# `system` is epoll, eventfd and unix sockets all the way down. Same shape, and
-# the same reason, as `realtime` and `instance`.
 [target.'cfg(unix)'.dependencies]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 client = { path = "../client" }
-# `--install` tells Plasma about the widget it wrote, over the session bus.
 tokio-dbus = "0.2.1"
 tokio-dbus-runtime = "0.2.1"
 
-# The Win32 surface the WASAPI backend and the doorbell beside it are written
-# against. `windows-sys` rather than `windows`: everything reached for here is a
-# plain C function or a COM vtable call, and the generated bindings are the whole
-# of what is wanted.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
@@ -126,4 +90,4 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_System_Threading",
     "Win32_System_Variant",
-] }
+]
