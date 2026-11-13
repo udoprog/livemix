@@ -4,19 +4,12 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli-web = { version = "0.5.0", default-features = false, features = ["web03", "yew023", "format-descriptive", "format-json"] }
+musli-web = { version = "0.6.0", default-features = false, features = ["web03", "yew023", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["yew"] }
-# Every stored setting is a versioned envelope decoded straight out of the value
-# the row holds; see `crate::stored`.
 musli = { version = "0.2.0", default-features = false, features = ["alloc", "std", "value", "json"] }
-# The same coefficients and curves the audio backend runs, so a plugin's
-# visualization is derived from the DSP rather than restating it.
 dsp = { path = "../dsp" }
 
 wasm-bindgen = "0.2.100"
-# `Math.random`, which is where a new window's identifier comes from. The
-# browser already has a generator; pulling `rand` into a wasm build means
-# arranging a `getrandom` backend for it, to arrive at the same numbers.
 js-sys = "0.3.77"
 yew = { version = "0.23.0", features = ["csr"] }
 console_error_panic_hook = "0.1.7"
@@ -25,42 +18,21 @@ tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 phrasebook = { version = "0.2.0", features = ["browser", "yew023", "koine03"] }
 derive_more = { version = "2", features = ["display"] }
-# How much room a name asks for, which the stylesheet has no way of knowing:
-# there is no CSS selector for "how long is the text in here". Display width
-# rather than a count of characters, so a name in a script whose glyphs are twice
-# as wide asks for twice the room. See `components::name_length`.
 unicode-width = "0.2.2"
-# The help pages and their pictures, picked up from `assets/help` rather than
-# listed: adding a page is adding a file. `debug-embed` because this is a page —
-# rust-embed otherwise reads from the filesystem in a debug build, and a browser
-# has no filesystem to read. `mime-guess` so a picture's media type comes off its
-# name, which is the one thing a `data:` URL needs that the bytes do not say.
 rust-embed = { version = "8.7.2", default-features = false, features = ["debug-embed", "mime-guess"] }
-# The tutorials livemix ships are markdown. Without `html`, because nothing here
-# renders to a string: the events go straight to virtual-DOM nodes, so a document
-# cannot bring markup of its own. See `ui/markdown.rs`.
 pulldown-cmark = { version = "0.13.4", default-features = false }
 
 [dependencies.web-sys]
 version = "0.3.77"
 features = [
-    # Importing a take: the file the picker hands back is sent to the server as
-    # the request body, so the browser streams it and nothing here has to read
-    # a hundred megabytes of audio into wasm memory to hand it straight back.
     "Blob",
     "File",
     "FileList",
     "XmlHttpRequest",
-    # A project file: written out to the browser as a download, and read back
-    # from the one somebody picked. See `crate::file_io`.
     "BlobPropertyBag",
     "FileReader",
     "HtmlAnchorElement",
     "Url",
-    # The analyzer's waterfall, which is the one drawing in this application
-    # that is not made of elements: it is a pixel per band per row, two hundred
-    # and forty rows deep, redrawn as each row arrives. As SVG that is fifty
-    # thousand nodes rebuilt behind a panel somebody is watching a fader on.
     "CanvasRenderingContext2d",
     "HtmlCanvasElement",
     "ImageData",
@@ -73,43 +45,24 @@ features = [
     "EventTarget",
     "HtmlElement",
     "HtmlSelectElement",
-    # Reached only to copy a control's address, which is a debugging affordance
-    # and best effort: a browser that refuses it is not an error worth raising.
     "Clipboard",
     "Location",
     "MouseEvent",
     "Navigator",
     "Node",
-    # The fader owns its own pointer rather than being an `<input type="range">`;
-    # see `components::Slider`. Capture is what lets a drag run off the end of a
-    # strip and go on moving the fader it started on.
     "PointerEvent",
     "Performance",
     "ResizeObserver",
-    # Sending a reader to what a search found: the mark is drawn wherever the
-    # prose puts it, which on a long page is below the fold.
     "ScrollIntoViewOptions",
     "ScrollLogicalPosition",
-    # The observer has already measured by the time it calls back, so the entry
-    # is read instead of the element: asking an element its size forces a layout,
-    # and doing that once per watched box per frame is what a window drag costs.
     "ResizeObserverEntry",
     "ResizeObserverSize",
     "DomRectReadOnly",
     "Storage",
-    # Reading what the address says about how this page was opened, which is
-    # where the connection's own format is asked for; see `crate::query`.
     "UrlSearchParams",
-    # The probe that waits for livemix to come back on a new address; see
-    # `ui/relocate.rs` for why it is a websocket and not a fetch.
     "WebSocket",
     "Window",
 ]
 
 [dev-dependencies]
-# The dangling-class, dangling-string and shared-test-id sweeps, which `classes.rs`,
-# `l10n.rs` and `test_ids.rs` gate on and `cargo run -p tools -- check-*` prints. A dev-dependency
-# because the wasm build has no use for it. It is the gate to reach for before
-# anything that starts a browser, so keep what it pulls in to what web's tests
-# already build: today that is phrasebook, for reading the catalog's ids.
 sweep = { path = "../sweep" }

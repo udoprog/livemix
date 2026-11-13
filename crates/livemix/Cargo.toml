@@ -12,7 +12,7 @@ bench = []
 
 [dependencies]
 system = { path = "../system" }
-musli-web = { version = "0.5.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.6.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 peer = { path = "../peer" }
 dsp = { path = "../dsp" }
@@ -51,7 +51,7 @@ flacenc = { version = "0.5.1", default-features = false }
 sweep = { path = "../sweep" }
 logging = { path = "../logging", features = ["tap"] }
 divan = "0.1.21"
-zip = { version = "8.6.0", default-features = false }
+zip = { version = "9.5.1", default-features = false }
 
 [[bench]]
 name = "cycle"

@@ -11,36 +11,21 @@ path = "src/main.rs"
 api = { path = "../api" }
 buildinfo = { path = "../buildinfo" }
 dsp = { path = "../dsp" }
-
-# `tungstenite029` is the client half of the same protocol `crates/web` speaks,
-# so this talks to livemix through the API livemix already has rather than
-# through one written for it.
-musli-web = { version = "0.5.0", default-features = false, features = ["tungstenite029", "format-descriptive"] }
+musli-web = { version = "0.6.0", default-features = false, features = ["tungstenite029", "format-descriptive"] }
 
 anyhow = "1.0.98"
-# `env` so `--url` and `LIVEMIX_URL` are one option said once, and appear
-# together in `--help` rather than only in prose somewhere. `string` so the
-# version can be worked out when the binary is built; see `buildinfo`.
 clap = { version = "4.5", features = ["derive", "env", "string"] }
 tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }
 
-# Only Linux has a session bus to ask where livemix is; everywhere else the
-# default and `--url` are the whole answer. Same shape as `realtime` and
-# `systray` take for a platform with no backend.
 [target.'cfg(unix)'.dependencies]
 tokio-dbus = "0.2.1"
 tokio-dbus-runtime = "0.2.1"
 
-# Unconditional, because build dependencies resolve against the host and
-# `build.rs` decides for itself whether the target wants any bindings.
 [build-dependencies]
 tokio-dbus-codegen = "0.2.1"
 
 [dev-dependencies]
-# The tests stand a real livemix up in-process, on a database in memory, exactly
-# as `crates/e2e` does. It is a development dependency and not a dependency:
-# nothing the tool itself does goes anywhere near the server's own code.
 livemix = { path = "../livemix" }
 tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }

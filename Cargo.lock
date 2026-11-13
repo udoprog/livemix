@@ -92,7 +92,7 @@ dependencies = [
  "koine",
  "midi",
  "musli",
- "musli-web",
+ "musli-web 0.5.0",
  "rand 0.10.3",
  "regex-lite",
  "sqll",
@@ -478,7 +478,7 @@ dependencies = [
  "clap",
  "dsp",
  "livemix",
- "musli-web",
+ "musli-web 0.6.0",
  "tokio",
  "tokio-dbus",
  "tokio-dbus-codegen",
@@ -832,7 +832,7 @@ dependencies = [
  "api",
  "livemix",
  "logging",
- "musli-web",
+ "musli-web 0.6.0",
  "png",
  "serde_json",
  "tempfile",
@@ -841,7 +841,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "yew-e2e",
- "zip 8.6.0",
+ "zip",
 ]
 
 [[package]]
@@ -1925,7 +1925,7 @@ dependencies = [
  "logging",
  "mime_guess",
  "musli",
- "musli-web",
+ "musli-web 0.6.0",
  "parking_lot",
  "peer",
  "pod",
@@ -1946,7 +1946,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
- "zip 8.6.0",
+ "zip",
 ]
 
 [[package]]
@@ -2143,6 +2143,25 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95cbe47ee2a2d7ede9377df7be4a76a3bfe9307ca1d3dce85158ea1f0a899fbb"
 dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "http 1.5.0",
+ "musli",
+ "musli-web-macros 0.5.0",
+ "rand 0.10.3",
+ "slab",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "musli-web"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f64895a828e159ae193686835f80632cfccdcc9c9b202743c755ae35cde60b57"
+dependencies = [
  "axum",
  "axum-core",
  "bytes",
@@ -2151,7 +2170,7 @@ dependencies = [
  "http 1.5.0",
  "implicit-clone",
  "musli",
- "musli-web-macros",
+ "musli-web-macros 0.6.0",
  "rand 0.10.3",
  "slab",
  "tokio",
@@ -2167,6 +2186,17 @@ name = "musli-web-macros"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4584b9d4646545fa7b4c0838772fa32b7c370cf57bc2f8b5aa0471497f45c22a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "musli-web-macros"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5944cdee0c526a6fc18ca2e28d13ae110089f2f957c6ce0284cde8f357abeff3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2281,7 +2311,7 @@ name = "peer"
 version = "0.0.0"
 dependencies = [
  "musli",
- "musli-web",
+ "musli-web 0.6.0",
 ]
 
 [[package]]
@@ -3537,7 +3567,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
- "zip 9.5.1",
+ "zip",
 ]
 
 [[package]]
@@ -3980,12 +4010,6 @@ dependencies = [
 
 [[package]]
 name = "typed-path"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
-
-[[package]]
-name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
@@ -4219,7 +4243,7 @@ dependencies = [
  "dsp",
  "js-sys",
  "musli",
- "musli-web",
+ "musli-web 0.6.0",
  "phrasebook",
  "pulldown-cmark",
  "rust-embed",
@@ -4556,7 +4580,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "zip 9.5.1",
+ "zip",
 ]
 
 [[package]]
@@ -4697,20 +4721,6 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "8.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
-dependencies = [
- "crc32fast",
- "flate2",
- "indexmap",
- "memchr",
- "typed-path 0.12.4",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
 version = "9.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3476fd497ac8af5b1ec7b51acab7bef380f7e8dd8e0487595bafd839417a302"
@@ -4723,7 +4733,7 @@ dependencies = [
  "libc",
  "memchr",
  "nix",
- "typed-path 0.13.0",
+ "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
  "zopfli",

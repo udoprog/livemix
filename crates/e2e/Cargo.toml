@@ -3,50 +3,29 @@ name = "e2e"
 edition = "2024"
 publish = false
 
-# Keep custom harness arguments out of libtest/doctest.
-# Pure helper tests require an explicit `cargo test -p e2e --lib`.
 [lib]
 test = false
 doctest = false
 
 [dependencies]
-# The runner, the browser and the driver every test is handed; this crate adds
-# the livemix started for each test and what its frontend asks of a browser.
 yew-e2e = "0.2.2"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 logging = { path = "../logging" }
 thirtyfour = "0.38.2"
 tokio = { version = "1", features = ["full", "net"] }
-# Deliberately *without* `bundle`. That feature embeds `crates/web/dist` through
-# `rust-embed`, which names the path in an attribute — so it is fixed at compile
-# time, shared by every run, and has to exist for this crate to compile at all.
-# The suite builds its own frontend and serves it with `--serve`; see
-# `yew_e2e::dist`.
 livemix = { path = "../livemix" }
 anyhow = "1.0.99"
-# The one file this suite puts on a disk, and it is not livemix's: an import goes
-# through a file input, which the browser opens itself. See `Session::write_wav`.
 tempfile = "3.20.0"
 serde_json = "1.0.150"
-# The suite's own fixtures speak the wire types: a seeded timing history is
-# written as the very `TimingsHistoryEvent` a run of livemix writes, so that the
-# restore and the chart are tested rather than mocked. See `Session::timings`.
 api = { path = "../api" }
 
 [dev-dependencies]
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
-# Reading a frame back, for the one assertion that measures pixels rather than
-# counting nodes: see `chrome.rs` and the edge two windows-worth of chrome have
-# to share. Already in the tree through `image`, so it is not a new one.
+zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 png = "0.18.1"
-musli-web = { version = "0.5.0", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.6.0", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
 tokio = { version = "1", features = ["test-util"] }
 
-# One binary and one entrypoint, in place of libtest's one-binary-per-file and
-# its thread per core. Every test here is a browser, a geckodriver and a server,
-# so how many run at once is a decision the suite has to make for itself rather
-# than inherit from how many cores the machine has; see `tests/e2e/main.rs`.
 [[test]]
 name = "e2e"
 path = "tests/e2e/main.rs"
