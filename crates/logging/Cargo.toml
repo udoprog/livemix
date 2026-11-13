@@ -11,7 +11,7 @@ tap = []
 [dependencies]
 api = { path = "../api", default-features = false }
 anyhow = "1.0.98"
-parking_lot = "0.12.4"
+parking_lot = "0.13.0"
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
 

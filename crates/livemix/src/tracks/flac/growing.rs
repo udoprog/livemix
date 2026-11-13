@@ -6,9 +6,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::{CODEC_TYPE_FLAC, CodecParameters, Decoder, DecoderOptions};
-use symphonia::core::formats::Packet;
+use symphonia::core::audio::{Audio, GenericAudioBufferRef};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia::core::packet::Packet;
+use symphonia::core::units::{Duration, Timestamp};
 use symphonia::default::codecs::FlacDecoder;
 
 use crate::storage::{Handle, Storage};
@@ -96,11 +98,11 @@ impl Growing {
                 });
             };
 
-            let mut params = CodecParameters::new();
+            let mut params = AudioCodecParameters::new();
             params
-                .for_codec(CODEC_TYPE_FLAC)
+                .for_codec(CODEC_ID_FLAC)
                 .with_extra_data(Box::from(&head.info[..]));
-            let decoder = FlacDecoder::try_new(&params, &DecoderOptions::default())
+            let decoder = FlacDecoder::try_new(&params, &AudioDecoderOptions::default())
                 .context("Opening the FLAC decoder")?;
 
             self.found = Some(Found {
@@ -186,11 +188,11 @@ fn decode(
     file.seek(SeekFrom::Start(frame.start))?;
     file.read_exact(&mut bytes)?;
 
-    let packet = Packet::new_from_boxed_slice(
+    let packet = Packet::new(
         0,
-        frame.first,
-        u64::from(frame.block),
-        bytes.into_boxed_slice(),
+        Timestamp::new(i64::try_from(frame.first).context("A FLAC frame out of range")?),
+        Duration::new(u64::from(frame.block)),
+        bytes,
     );
 
     let decoded = found
@@ -198,28 +200,28 @@ fn decode(
         .decode(&packet)
         .with_context(|| format!("Decoding the FLAC frame at {}", frame.first))?;
 
-    let AudioBufferRef::S32(buffer) = decoded else {
+    let GenericAudioBufferRef::S32(buffer) = decoded else {
         bail!("The FLAC decoder produced something other than 32-bit samples");
     };
 
     let bits = u32::from(found.head.bits);
     let shift = 32 - bits;
     let scale = (1u64 << (bits - 1)) as f32;
-    let planes = buffer.planes();
-    let planes = planes.planes();
     let width = usize::from(found.head.channels.max(1));
 
     ensure!(
-        planes.len() == width && buffer.frames() == frame.block as usize,
+        buffer.num_planes() == width && buffer.frames() == frame.block as usize,
         "A FLAC frame that does not match its stream"
     );
 
     pending.clear();
-    pending.reserve(buffer.frames() * width);
+    pending.resize(buffer.frames() * width, 0.0);
 
-    for n in 0..buffer.frames() {
-        for plane in planes {
-            pending.push((plane[n] >> shift) as f32 / scale);
+    for (channel, plane) in buffer.iter_planes().enumerate() {
+        let out = pending.iter_mut().skip(channel).step_by(width);
+
+        for (out, sample) in out.zip(plane) {
+            *out = (*sample >> shift) as f32 / scale;
         }
     }
 

@@ -36,7 +36,7 @@ futures-core = "0.3.31"
 tokio-util = { version = "0.7.19", default-features = false, features = ["io"] }
 musli = { version = "0.2.0", features = ["storage", "value", "json"] }
 slab = "0.4.11"
-parking_lot = "0.12.4"
+parking_lot = "0.13.0"
 rand = "0.10.0"
 async-fuse = "1.0.0"
 rust-embed = { version = "8.7.2", default-features = false }
@@ -44,13 +44,14 @@ mime_guess = { version = "2.0.5", default-features = false }
 clap = { version = "4.5.45", features = ["derive", "string"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }
 directories-next = "2.0.0"
-symphonia = { version = "0.5.5", default-features = false, features = ["flac"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["flac"] }
 flacenc = { version = "0.5.1", default-features = false }
 
 [dev-dependencies]
 sweep = { path = "../sweep" }
 logging = { path = "../logging", features = ["tap"] }
 divan = "0.1.21"
+tempfile = "3.20.0"
 zip = { version = "9.5.1", default-features = false }
 
 [[bench]]

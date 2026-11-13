@@ -5,11 +5,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::audio::{Audio, GenericAudioBufferRef};
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::units::Timestamp;
 use symphonia::default::codecs::FlacDecoder;
 use symphonia::default::formats::FlacReader;
 
@@ -69,7 +70,7 @@ impl MediaSource for Source {
 /// A FLAC take, decoded a packet at a time into samples normalized the way
 /// [`super::file::read_frames`] normalizes an integer WAV's.
 pub(crate) struct Reader {
-    format: FlacReader,
+    format: FlacReader<'static>,
     decoder: FlacDecoder,
     spec: wav::WavSpec,
     frames: u64,
@@ -94,17 +95,22 @@ impl Reader {
             MediaSourceStreamOptions::default(),
         );
 
-        let format = FlacReader::try_new(stream, &FormatOptions::default())
+        let format = FlacReader::try_new(stream, FormatOptions::default())
             .context("Reading the FLAC header")?;
 
         let track = format
             .tracks()
             .first()
             .context("A FLAC stream with no audio")?;
-        let params = &track.codec_params;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|params| params.audio())
+            .context("A FLAC stream with no audio parameters")?;
 
         let channels = params
             .channels
+            .as_ref()
             .map(|channels| channels.count())
             .context("A FLAC stream with no channel count")?;
         let rate = params
@@ -119,11 +125,11 @@ impl Reader {
             "Unsupported FLAC bit depth {bits}"
         );
 
-        let Some(frames) = params.n_frames else {
+        let Some(frames) = track.num_frames else {
             bail!("A FLAC stream that does not say how long it is");
         };
 
-        let decoder = FlacDecoder::try_new(params, &DecoderOptions::default())
+        let decoder = FlacDecoder::try_new(params, &AudioDecoderOptions::default())
             .context("Opening the FLAC decoder")?;
 
         Ok(Self {
@@ -176,8 +182,8 @@ impl Reader {
         self.format
             .seek(
                 SeekMode::Accurate,
-                SeekTo::TimeStamp {
-                    ts: frame,
+                SeekTo::Timestamp {
+                    ts: Timestamp::new(i64::try_from(frame).context("A FLAC frame out of range")?),
                     track_id: 0,
                 },
             )
@@ -234,7 +240,11 @@ impl Reader {
     /// stream.
     fn decode(&mut self) -> Result<bool> {
         let packet = match self.format.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => {
+                self.finished = true;
+                return Ok(false);
+            }
             Err(Error::IoError(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
                 self.finished = true;
                 return Ok(false);
@@ -242,14 +252,14 @@ impl Reader {
             Err(error) => return Err(error).context("Reading a FLAC packet"),
         };
 
-        let ts = packet.ts();
+        let ts = u64::try_from(packet.pts.get()).unwrap_or(0);
 
         let decoded = self
             .decoder
             .decode(&packet)
             .with_context(|| anyhow::anyhow!("Decoding the FLAC packet at frame {ts}"))?;
 
-        let AudioBufferRef::S32(buffer) = decoded else {
+        let GenericAudioBufferRef::S32(buffer) = decoded else {
             bail!("The FLAC decoder produced something other than 32-bit samples");
         };
 
@@ -271,20 +281,20 @@ impl Reader {
 
         self.pending.clear();
         self.taken = 0;
-        self.pending.reserve((length - skip) * width);
-
-        let planes = buffer.planes();
-        let planes = planes.planes();
 
         ensure!(
-            planes.len() == width,
+            buffer.num_planes() == width,
             "A FLAC packet with {} channels in a {width}-channel stream",
-            planes.len()
+            buffer.num_planes()
         );
 
-        for frame in skip..length {
-            for plane in planes {
-                self.pending.push((plane[frame] >> shift) as f32 / scale);
+        self.pending.resize((length - skip) * width, 0.0);
+
+        for (channel, plane) in buffer.iter_planes().enumerate() {
+            let out = self.pending.iter_mut().skip(channel).step_by(width);
+
+            for (out, sample) in out.zip(&plane[skip..length]) {
+                *out = (*sample >> shift) as f32 / scale;
             }
         }
 

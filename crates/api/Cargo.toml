@@ -12,7 +12,7 @@ yew = ["dep:yew", "dep:implicit-clone", "koine/yew023"]
 midi = { path = "../midi" }
 koine = "0.3.0"
 musli = { version = "0.2.0", features = ["storage", "value", "json"] }
-musli-web = { version = "0.5.0", features = ["api", "format-descriptive"] }
+musli-web = { version = "0.6.0", features = ["api", "format-descriptive"] }
 base64 = "0.23.0"
 regex-lite = "0.1.9"
 rand = { version = "0.10.0", optional = true }
