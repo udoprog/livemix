@@ -65,3 +65,55 @@
         @include danger-lit;
     }
 }
+
+.raw-form {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding-inline-start: $padding;
+}
+
+.raw-form-line {
+    min-width: 0;
+}
+
+.raw-form-label {
+    flex: 0 0 auto;
+    min-width: 6em;
+    color: $text-color;
+    font-family: $monospace-font;
+    font-size: $font-size-detail;
+    overflow-wrap: anywhere;
+}
+
+.raw-form-control {
+    flex: 1 1 10em;
+    min-width: 0;
+}
+
+.raw-form-end {
+    justify-content: flex-end;
+}
+
+.raw-form-group {
+    min-width: 0;
+}
+
+.raw-form-body {
+    min-width: 0;
+    padding-inline-start: $padding;
+    border-inline-start: 1px solid $border-color;
+}
+
+.raw-form-add {
+    @include ghost-add;
+
+    gap: $text-gap-sm;
+    min-height: $soft-control-height;
+    padding: 0 $padding;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
+}
+
+.raw-form-add.raw-form-fill {
+    flex: 1 1 auto;
+}

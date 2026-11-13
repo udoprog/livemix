@@ -1207,7 +1207,7 @@ pub async fn a_controllers_ports_are_reached_from_its_own_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    let listed = raw_row(PORT_WINDOW, CONTROLLER_KEY, "raw-value");
+    let listed = raw_row(PORT_WINDOW, CONTROLLER_KEY, "raw-key");
 
     driver.wait_page("page-mix").await?;
     driver.open_window(CONTROLLERS_ENTRY).await?;
@@ -1605,6 +1605,162 @@ pub async fn a_typed_row_is_switched_to_text_and_back(
             Ok(driver.find_one_by_xpath(&number).await?.value().await? == "0.5")
         })
         .await?;
+
+    Ok(())
+}
+
+/// One part of the port's graph-link row, inside the form member at `path`.
+fn link_part(path: &str, part: &str) -> String {
+    format!(
+        "//*[@data-window[starts-with(., '{PORT_WINDOW}')]]\
+         //div[@data-test='raw-row'][.//*[@data-test='raw-key'][starts-with(text(), 'graph-link')]]\
+         //*[@data-path='{path}']//*[@data-test='{part}']"
+    )
+}
+
+/// The same row's own part, outside its form.
+fn link_row(part: &str) -> String {
+    format!(
+        "//*[@data-window[starts-with(., '{PORT_WINDOW}')]]\
+         //div[@data-test='raw-row'][.//*[@data-test='raw-key'][starts-with(text(), 'graph-link')]]\
+         //*[@data-test='{part}']"
+    )
+}
+
+/// Pick `variant` from the variant list of the union at `path`.
+async fn pick_variant(driver: &TestDriver, path: &str, variant: &str) -> Result<()> {
+    driver
+        .find_one_by_xpath(&link_part(path, "raw-variant"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by(&format!(
+            "[data-test='select-option'][data-choice='{variant}']"
+        ))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until(format!("{path} to read {variant}"), async || {
+            Ok(driver
+                .find_one_by_xpath(&link_part(path, "raw-variant"))
+                .await?
+                .text()
+                .await?
+                == variant)
+        })
+        .await
+}
+
+/// **A nested field of a graph link is edited in its form and stored.** The
+/// rule a strip is wired by is a tagged union inside the link: its text is a
+/// field of the form, switching the rule to another kind keeps the property it
+/// shares and gives back what the first kind held when switched back, and
+/// what is stored after a reload is the new kind alone.
+#[tracing::instrument(skip_all)]
+pub async fn a_graph_links_rule_is_edited_in_its_form(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RULE_ADD: &str = "[data-test='rule-add']";
+    const RULE_INPUT: &str = "[data-test='rule-input']";
+
+    let value = link_part("rule.value", "raw-text");
+    let property = link_part("rule.property", "raw-text");
+    let pattern = link_part("rule.pattern", "raw-text");
+
+    driver.wait_page("page-mix").await?;
+    driver.strip_menu(PORT_STRIP_MENU, 0, "rules").await?;
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+
+    let input = driver.find_one_by(RULE_INPUT).await?;
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys("node.name = \"Kick\"").await?;
+    driver.press_key(Key::Enter).await?;
+    close_raw(driver, "rules:").await?;
+
+    driver.strip_menu(PORT_STRIP_MENU, 0, STRIP_RAW).await?;
+    driver
+        .wait_until("the rule's value to show in its form", async || {
+            let fields = driver.find_all(By::XPath(&value)).await?;
+            Ok(match fields.first() {
+                Some(field) => field.value().await? == "Kick",
+                None => false,
+            })
+        })
+        .await?;
+
+    driver
+        .find_one_by_xpath(&value)
+        .await?
+        .send_keys(&retype("Snare"))
+        .await?;
+
+    pick_variant(driver, "rule.type", "match").await?;
+    driver.wait_count(By::XPath(&value), 0).await?;
+    driver.wait_count(By::XPath(&pattern), 1).await?;
+    ensure!(
+        driver.find_one_by_xpath(&property).await?.value().await? == "node.name",
+        "the property both kinds hold is kept"
+    );
+    driver
+        .find_one_by_xpath(&pattern)
+        .await?
+        .send_keys(&retype("Sn*"))
+        .await?;
+    driver.snapshot("raw-union-form").await?;
+
+    pick_variant(driver, "rule.type", "eq").await?;
+    ensure!(
+        driver.find_one_by_xpath(&value).await?.value().await? == "Snare",
+        "switching back gives the value back before it is saved"
+    );
+    pick_variant(driver, "rule.type", "match").await?;
+
+    driver
+        .find_one_by_xpath(&link_row("raw-save"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the link to be saved", async || {
+            Ok(!driver
+                .find_one_by_xpath(&link_row("raw-save"))
+                .await?
+                .enabled()
+                .await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(By::XPath(&pattern), 1).await?;
+    ensure!(driver.find_one_by_xpath(&pattern).await?.value().await? == "Sn*");
+
+    let key = driver
+        .find_one_by_xpath(&link_row("raw-key"))
+        .await?
+        .text()
+        .await?;
+    as_text(driver, PORT_WINDOW, &key).await?;
+    let stored = driver
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, &key, "raw-value"))
+        .await?
+        .value()
+        .await?;
+    ensure!(
+        stored.contains(r#""type":"match""#)
+            && stored.contains(r#""pattern":"Sn*""#)
+            && stored.contains(r#""property":"node.name""#),
+        "the rule is stored as the new kind: {stored}"
+    );
+    ensure!(
+        !stored.contains("Snare") && !stored.contains("Kick"),
+        "what only the first kind held is dropped on save: {stored}"
+    );
 
     Ok(())
 }

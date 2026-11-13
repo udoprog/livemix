@@ -14,16 +14,18 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, Number,
-    NumberField, RelatedItem, RelatedToolbar, Select, Switch, TextInput,
+    BarHost, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, RelatedItem,
+    RelatedToolbar,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Conflict, Mistake};
 
+use self::form::{Form, Patch, Tree};
 use self::typed::{Control, Typed};
 
+mod form;
 mod typed;
 
 /// The shortest and tallest a payload's block is drawn at. Short enough that an
@@ -64,6 +66,7 @@ pub(crate) enum Msg {
     Entries(Option<Vec<api::RawEntry>>),
     Edit(ConfigKey, String),
     Typed(ConfigKey, String),
+    Form(ConfigKey, Patch),
     Mode(ConfigKey),
     Save(ConfigKey),
     Revert(ConfigKey),
@@ -228,6 +231,7 @@ impl Component for Raw {
             }
             Msg::Edit(key, text) => self.edit(key, text, false),
             Msg::Typed(key, text) => self.edit(key, text, true),
+            Msg::Form(key, patch) => self.patch(ctx.props().target, key, &patch),
             Msg::Mode(key) => self.switch_mode(ctx.props().target, key),
             Msg::Save(key) => {
                 let Some(draft) = self.drafts.get(&key) else {
@@ -236,6 +240,11 @@ impl Component for Raw {
 
                 let Some(value) = api::value_from_json(&draft.text) else {
                     return false;
+                };
+
+                let value = match draft.typed {
+                    true => self.saved(ctx.props().target, key, value),
+                    false => value,
                 };
 
                 if self.conflict(key, draft) {
@@ -380,10 +389,12 @@ impl Raw {
         let typed = Typed::of(schema, schema.lookup(target.kind(), &key)?)?;
         let stored = &self.entries.iter().find(|entry| entry.key == key)?.value;
         let draft = self.drafts.get(&key);
-        let misfit = !typed.fits(stored);
+        let misfit = !typed.fits(schema, stored);
 
         let typeable = match draft {
-            Some(draft) => api::value_from_json(&draft.text).is_some_and(|v| typed.fits(&v)),
+            Some(draft) => {
+                api::value_from_json(&draft.text).is_some_and(|v| typed.fits(schema, &v))
+            }
             None => !misfit,
         };
 
@@ -433,6 +444,85 @@ impl Raw {
         true
     }
 
+    /// The form a structured value is edited in, showing the draft where
+    /// there is one, else what is stored.
+    fn form(
+        &self,
+        ctx: &Context<Self>,
+        key: ConfigKey,
+        ty: &api::schema::Type,
+        current: Option<&api::Value>,
+    ) -> Html {
+        let schema = self.global.schema();
+
+        let tree = current
+            .filter(|value| !typed::is_null(value))
+            .and_then(Tree::of)
+            .unwrap_or_else(|| form::default(schema, ty));
+
+        let form = Form {
+            schema,
+            l10n: &self.l10n,
+            onpatch: ctx.link().callback(move |patch| Msg::Form(key, patch)),
+        };
+
+        form.view(ty, &tree)
+    }
+
+    /// Make one change to a row's structured value through its form, into
+    /// the row's draft.
+    fn patch(&mut self, target: api::RawTarget, key: ConfigKey, patch: &Patch) -> bool {
+        let Some(shape) = self.shape(target, key) else {
+            return false;
+        };
+
+        let Control::Form(ty) = shape.typed.control else {
+            return false;
+        };
+
+        let schema = self.global.schema();
+
+        let current = match self.drafts.get(&key) {
+            Some(draft) => api::value_from_json(&draft.text),
+            None => self
+                .entries
+                .iter()
+                .find(|entry| entry.key == key)
+                .map(|entry| entry.value.clone()),
+        };
+
+        let mut tree = current
+            .filter(|value| !typed::is_null(value))
+            .and_then(|value| Tree::of(&value))
+            .unwrap_or_else(|| form::default(schema, ty));
+
+        if !patch.apply(&mut tree) {
+            return false;
+        }
+
+        let Some(text) = tree.to_value().and_then(|value| value.to_json()) else {
+            return false;
+        };
+
+        self.edit(key, text, true)
+    }
+
+    /// A value made with a row's form as it is saved: what a union's other
+    /// variants left in it goes. See [`form::normalize`].
+    fn saved(&self, target: api::RawTarget, key: ConfigKey, value: api::Value) -> api::Value {
+        let Some(shape) = self.shape(target, key) else {
+            return value;
+        };
+
+        let Control::Form(ty) = shape.typed.control else {
+            return value;
+        };
+
+        Tree::of(&value)
+            .and_then(|tree| form::normalize(self.global.schema(), ty, &tree).to_value())
+            .unwrap_or(value)
+    }
+
     /// The typed control of one row, showing `current`: the draft where there
     /// is one, else what is stored.
     fn control(
@@ -443,113 +533,24 @@ impl Raw {
         current: Option<&api::Value>,
     ) -> Html {
         let link = ctx.link();
-        let typed_edit =
-            move |value: api::Value| Msg::Typed(key, value.to_json().unwrap_or_default());
         let null = current.is_none_or(typed::is_null);
 
-        let control = match typed.control {
-            Control::Switch => {
-                let on = current.and_then(|v| v.as_bool()).unwrap_or(false);
+        let onset = link.callback(move |value: api::Value| {
+            Msg::Typed(key, value.to_json().unwrap_or_default())
+        });
 
-                html! {
-                    <Switch
-                        {on}
-                        test="raw-switch"
-                        onchange={link.callback(move |on: bool| typed_edit(api::Value::from(on)))}
-                    />
-                }
-            }
-            Control::Choice(values) => {
-                let chosen =
-                    current.and_then(|v| values.iter().position(|choice| choice.matches(v)));
-
-                let options = values
-                    .iter()
-                    .enumerate()
-                    .map(|(at, choice)| {
-                        Choice::new(Some(at), choice.name.clone()).key(choice.name.clone())
-                    })
-                    .collect::<Vec<_>>();
-
-                let values = values.to_vec();
-
-                html! {
-                    <Select<Option<usize>>
-                        current={chosen}
-                        {options}
-                        current_label={chosen.is_none().then(|| AttrValue::from(self.l10n.text("raw-unset")))}
-                        prompt={self.l10n.text("raw-choice-prompt")}
-                        test="raw-choice"
-                        onchange={link.batch_callback(move |at: Option<usize>| {
-                            Some(typed_edit(values.get(at?)?.value()))
-                        })}
-                    />
-                }
-            }
-            Control::Integer(range) => {
-                let value = current.and_then(typed::integer);
-                let bound = |bound: Option<f64>, or: i64| bound.map_or(or, |b| b as i64);
-                let number = Number::new(
-                    value,
-                    bound(range.min, i64::MIN),
-                    bound(range.max, i64::MAX),
-                );
-
-                html! {
-                    <NumberField<i64>
-                        number={presented(number, range)}
-                        on_commit={link.callback(move |v: i64| typed_edit(api::Value::i64(v)))}
-                    />
-                }
-            }
-            Control::Number(range) => {
-                let value = current.and_then(|v| v.as_f64());
-                let number = Number::new(
-                    value,
-                    range.min.unwrap_or(-UNBOUNDED),
-                    range.max.unwrap_or(UNBOUNDED),
-                );
-                let number = presented(number, range);
-
-                html! {
-                    <NumberField<f64>
-                        {number}
-                        on_commit={link.callback(move |v: f64| typed_edit(api::Value::f64(v)))}
-                    />
-                }
-            }
-            Control::Text => {
-                let text = current
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-
-                html! {
-                    <TextInput
-                        class="fill"
-                        value={text}
-                        test="raw-text"
-                        oninput={link.callback(move |text: String| typed_edit(api::Value::from(text)))}
-                    />
-                }
-            }
-        };
+        let clear = (typed.optional && !null).then(|| {
+            form::clear_press(
+                &self.l10n,
+                key.to_string(),
+                link.callback(move |_: MouseEvent| Msg::Typed(key, String::from("null"))),
+            )
+        });
 
         html! {
             <>
-                {control}
-
-                if typed.optional && !null {
-                    <button
-                        type="button"
-                        class="btn joined-press raw-press"
-                        data-test="raw-clear"
-                        title={self.l10n.msg("raw-clear-hint", &args([("key", key.to_string())]))}
-                        onclick={link.callback(move |_: MouseEvent| Msg::Typed(key, String::from("null")))}
-                    >
-                        <icon name="backspace" />
-                    </button>
-                }
+                {form::scalar(&self.l10n, typed, current, onset)}
+                {clear}
             </>
         }
     }
@@ -617,15 +618,31 @@ impl Raw {
             _ => None,
         });
 
-        let field = match &shape {
-            Some(shape) if !json => {
-                let current = match draft {
-                    Some(draft) => api::value_from_json(&draft.text),
-                    None => Some(entry.value.clone()),
-                };
+        let current = || match draft {
+            Some(draft) => api::value_from_json(&draft.text),
+            None => Some(entry.value.clone()),
+        };
 
-                self.control(ctx, key, shape.typed, current.as_ref())
-            }
+        let structured = match &shape {
+            Some(Shape {
+                typed:
+                    Typed {
+                        control: Control::Form(ty),
+                        ..
+                    },
+                ..
+            }) => Some(*ty),
+            _ => None,
+        };
+
+        let form = match structured {
+            Some(ty) if !json => Some(self.form(ctx, key, ty, current().as_ref())),
+            _ => None,
+        };
+
+        let field = match &shape {
+            Some(_) if form.is_some() => Html::default(),
+            Some(shape) if !json => self.control(ctx, key, shape.typed, current().as_ref()),
             _ if expanded => html! {
                 <textarea
                     class={classes!("raw-field", "raw-area", (!valid).then_some("invalid"))}
@@ -697,7 +714,7 @@ impl Raw {
                 <div class="raw-presses">
                     {mode}
 
-                    if shape.is_none() {
+                    if shape.is_none() || (json && structured.is_some()) {
                         <button
                             type="button"
                             class={classes!("btn", "joined-press", "raw-press", expanded.then_some("active"))}
@@ -761,6 +778,10 @@ impl Raw {
                         </button>
                     }
                 </div>
+
+                if let Some(form) = form {
+                    {form}
+                }
 
                 if let (true, Some(removal)) = (armed, removal) {
                     {self.confirm(ctx, key, removal)}
@@ -1534,25 +1555,6 @@ impl Raw {
     }
 }
 
-/// The bounds a number field is held to where its schema gives none: far past
-/// anything stored, and still written as a plain number.
-const UNBOUNDED: f64 = 1e15;
-
-/// A row's number field, stepping and read the way its schema says.
-fn presented<T: 'static>(number: Number<T>, range: &api::schema::Range) -> Number<T> {
-    let number = number.test("raw-number");
-
-    let number = match range.step {
-        Some(step) => number.step(step.to_string()),
-        None => number,
-    };
-
-    match &range.unit {
-        Some(unit) => number.unit(unit.clone()),
-        None => number,
-    }
-}
-
 /// **The control a stored row is the value of**, where it is one: a strip's
 /// gain is the `gain` row of its port, an effect's switch the `enabled` row of
 /// the effect. Only a control the desk can actually read is answered, so a row
@@ -1782,6 +1784,51 @@ mod tests {
 
         raw.edit(key, String::from("\"Snare\""), true);
         assert_eq!(shape(&raw), (false, true, false));
+    }
+
+    /// **A graph link's form edits the row's draft**, keeping it on its form,
+    /// and what a switched-away variant left is dropped only as it is saved.
+    #[test]
+    fn a_form_edit_drafts_and_saves_the_variant_alone() {
+        let mut raw = raw();
+        let target = api::RawTarget::Port {
+            id: api::PortId::new(1),
+        };
+        let key = api::graph_link_key(api::GraphLinkId::new(1));
+
+        raw.entries = vec![api::RawEntry {
+            key,
+            value: api::value_from_json(
+                r#"{"version":2,"direction":"in","enabled":true,"exclusive":false,"rule":{"type":"eq","property":"node.name","value":"Kick"},"target":{"type":"port","channel":0}}"#,
+            )
+            .unwrap(),
+        }];
+
+        let shape = raw.shape(target, key).unwrap();
+        assert!(shape.typed.control.is_form());
+        assert_eq!((shape.json, shape.misfit), (false, false));
+
+        let pick = Patch {
+            path: vec![form::Step::Field(String::from("rule"))],
+            edit: form::Edit::Variant {
+                tag: String::from("type"),
+                name: String::from("set"),
+                fill: Vec::new(),
+            },
+        };
+
+        assert!(raw.patch(target, key, &pick));
+        let draft = raw.drafts.get(&key).unwrap();
+        assert!(draft.typed);
+        assert!(draft.text.contains(r#""value":"Kick""#));
+        assert!(!raw.shape(target, key).unwrap().json);
+
+        let saved = raw.saved(target, key, api::value_from_json(&draft.text).unwrap());
+        let saved = saved.to_json().unwrap();
+        assert!(
+            saved.contains(r#""rule":{"type":"set","property":"node.name"}"#),
+            "{saved}"
+        );
     }
 
     #[test]

@@ -5,6 +5,8 @@ use api::Value;
 use api::schema::{EnumValue, Range, Schema, Type};
 use musli::value::Any;
 
+use super::form::{self, Tree};
+
 /// The control a described row is edited with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Control<'a> {
@@ -13,6 +15,15 @@ pub(super) enum Control<'a> {
     Integer(&'a Range),
     Number(&'a Range),
     Text,
+    /// A form of its own, for an object, a list or a union.
+    Form(&'a Type),
+}
+
+impl Control<'_> {
+    /// Whether this is a form rather than one control.
+    pub(super) fn is_form(&self) -> bool {
+        matches!(self, Self::Form(_))
+    }
 }
 
 /// A row's control, and whether the row may also hold nothing.
@@ -24,7 +35,7 @@ pub(super) struct Typed<'a> {
 
 impl<'a> Typed<'a> {
     /// The control for a value of `ty`, or `None` where the row stays on raw
-    /// JSON: objects, lists, unions, and a type that cannot be resolved.
+    /// JSON: a type that cannot be resolved, or one optional twice over.
     pub(super) fn of(schema: &'a Schema, ty: &'a Type) -> Option<Self> {
         let (ty, optional) = match schema.resolve(ty)? {
             Type::Optional(inner) => (schema.resolve(inner)?, true),
@@ -37,7 +48,8 @@ impl<'a> Typed<'a> {
             Type::Integer(range) => Control::Integer(range),
             Type::Number(range) => Control::Number(range),
             Type::String { .. } => Control::Text,
-            _ => return None,
+            Type::Object(_) | Type::List(_) | Type::Union(_) => Control::Form(ty),
+            Type::Optional(_) | Type::Ref(_) => return None,
         };
 
         Some(Self { control, optional })
@@ -45,7 +57,7 @@ impl<'a> Typed<'a> {
 
     /// Whether `value` can be shown in the control without being changed. A
     /// number outside its range still fits; the field marks it.
-    pub(super) fn fits(&self, value: &Value) -> bool {
+    pub(super) fn fits(&self, schema: &Schema, value: &Value) -> bool {
         if is_null(value) {
             return self.optional;
         }
@@ -56,6 +68,7 @@ impl<'a> Typed<'a> {
             Control::Integer(_) => integer(value).is_some(),
             Control::Number(_) => value.as_f64().is_some(),
             Control::Text => value.as_str().is_some(),
+            Control::Form(ty) => Tree::of(value).is_some_and(|tree| form::fits(schema, ty, &tree)),
         }
     }
 }
@@ -148,13 +161,14 @@ mod tests {
         assert!(color.optional);
         assert!(!typed(&schema, ConfigField::Name).unwrap().optional);
 
-        for field in [
-            ConfigField::Controller,
-            ConfigField::Channel,
-            ConfigField::Width,
-        ] {
-            assert_eq!(control(field), None, "{field:?}");
+        for field in [ConfigField::Controller, ConfigField::Channel] {
+            assert!(
+                control(field).is_some_and(|control| control.is_form()),
+                "{field:?}"
+            );
         }
+
+        assert_eq!(control(ConfigField::Width), None);
     }
 
     /// **A value that is not of its type does not fit**, so the row opens on
@@ -162,7 +176,7 @@ mod tests {
     #[test]
     fn a_value_of_another_type_does_not_fit() {
         let schema = Schema::parse(FILE);
-        let fits = |field, text: &str| typed(&schema, field).unwrap().fits(&json(text));
+        let fits = |field, text: &str| typed(&schema, field).unwrap().fits(&schema, &json(text));
 
         assert!(fits(ConfigField::Mute, "true"));
         assert!(!fits(ConfigField::Mute, "1"));
@@ -199,7 +213,7 @@ mod tests {
     }
 
     /// **The schema this build ships draws the rows a strip is mostly made of**
-    /// with controls, and a graph link stays on raw JSON.
+    /// with controls, and a graph link with a form.
     #[test]
     fn the_shipped_schema_draws_a_ports_rows_with_controls() {
         let schema = Schema::stored();
@@ -217,6 +231,6 @@ mod tests {
         let ty = schema
             .lookup(api::schema::RawTargetKind::Port, &link)
             .unwrap();
-        assert_eq!(Typed::of(&schema, ty), None);
+        assert!(Typed::of(&schema, ty).is_some_and(|typed| typed.control.is_form()));
     }
 }

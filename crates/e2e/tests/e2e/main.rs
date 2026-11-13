@@ -235,6 +235,7 @@ e2e::harness! {
         a_stored_controls_address_is_copied_from_its_row(desk),
         a_stored_flag_and_choice_are_set_from_typed_controls(desk),
         a_typed_row_is_switched_to_text_and_back(desk),
+        a_graph_links_rule_is_edited_in_its_form(desk),
     },
     matrix::{
         a_device_is_wired_to_this_desk_from_the_matrix(graph),

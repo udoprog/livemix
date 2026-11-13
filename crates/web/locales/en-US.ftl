@@ -1311,6 +1311,13 @@ raw-misfit = This value is not one this setting normally holds, so it is shown a
 raw-unset = Not set
 raw-choice-prompt = Choose a value
 raw-clear-hint = Clear { $key }
+raw-variant-prompt = Choose a kind
+raw-form-entry = Entry { $number }
+raw-form-add = Add an entry
+raw-form-fill = Add { $field }
+raw-form-up-hint = Move up
+raw-form-down-hint = Move down
+raw-form-remove-hint = Remove this entry
 
 ## Realtime analyzer (rta.rs)
 
