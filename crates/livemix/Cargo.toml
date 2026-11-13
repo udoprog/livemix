@@ -51,7 +51,7 @@ flacenc = { version = "0.5.1", default-features = false }
 sweep = { path = "../sweep" }
 logging = { path = "../logging", features = ["tap"] }
 divan = "0.1.21"
-zip = { version = "8.6.0", default-features = false }
+zip = { version = "9.5.1", default-features = false }
 
 [[bench]]
 name = "cycle"

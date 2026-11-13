@@ -35,7 +35,7 @@ serde_json = "1.0.150"
 api = { path = "../api" }
 
 [dev-dependencies]
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 # Reading a frame back, for the one assertion that measures pixels rather than
 # counting nodes: see `chrome.rs` and the edge two windows-worth of chrome have
 # to share. Already in the tree through `image`, so it is not a new one.
