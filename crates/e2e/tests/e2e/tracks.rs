@@ -1577,7 +1577,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 /// The lane's own mute, the take's, and the strip's — three controls that are
 /// deliberately not each other.
 const LANE_MUTE: &str = "[data-test='lane-head'] [data-test='mute']";
-const LANE_MUTED: &str = ".tracks-lane.muted";
+const LANE_MUTED: &str = "[data-test='take'].silenced";
 const TAKE_MUTE: &str = "[data-test='take-mute']";
 const TAKE_MUTED: &str = "[data-test='take'].muted";
 const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
@@ -2674,7 +2674,7 @@ pub async fn a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const AIMED_LANE: &str = "[data-test='lane']";
+    const AIMED_LANE: &str = "[data-test='lane-head']";
 
     async fn aimed_index(driver: &TestDriver) -> Result<Option<usize>> {
         let classes = driver.find_all_attrs(AIMED_LANE, "class").await?;

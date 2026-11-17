@@ -2231,7 +2231,7 @@ pub async fn the_space_bar_plays_and_pauses_the_focused_player(
     const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
     const LOAD: &str = "[data-test='take-playlist-load']";
     const WAVEFORM: &str = "[data-test='take-player-waveform']";
-    const IDENTITY: &str = "[data-window='player'] .player-identity";
+    const IDENTITY: &str = "[data-window='player'] [data-test='take-player-recording']";
     const TRANSPORT_PLAY: &str = ".toolbar-transport [data-test='play']";
 
     const TAKE_RATE: u32 = 48_000;
