@@ -2672,7 +2672,10 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::RestoreRetiredTakeRequest { file: file.clone() })
+                .body(api::RestoreRetiredTakeRequest {
+                    file: file.clone(),
+                    recording_id: None,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -7172,7 +7175,10 @@ impl Global {
         done: Callback<api::RetiredTakeResponse>,
     ) {
         self.retired_remove_result(
-            api::RemoveRetiredTakeRequest { file },
+            api::RemoveRetiredTakeRequest {
+                file,
+                recording_id: None,
+            },
             Message::RemovingRetiredTake,
             done,
         );

@@ -273,6 +273,92 @@ async fn remove_with_history(
     response
 }
 
+/// **The Trash the desk shows**: the open project's removed recordings, or
+/// with none open the unowned ones and the audio no recording names.
+async fn open_trash(shared: &shared::SharedState<'_>) -> Result<Vec<api::RetiredTake>> {
+    let files = shared.track_files();
+    let directory = files.directory().to_owned();
+    let storage = files.storage.clone();
+    let known = crate::tracks::retired::known(shared.db().as_ref()).await;
+    let removed = crate::tracks::retired::removed_rows(shared);
+
+    let mut takes = blocking::spawn("retired-takes", move || {
+        crate::tracks::retired::trash(&*storage, &directory, &known, &removed)
+    })
+    .await??;
+
+    let open = shared.open_project_id();
+    let recordings = shared.recordings().lock();
+
+    takes.retain(|take| match take.recording_id {
+        Some(id) => recordings.get(&id).is_some_and(|r| r.project == open),
+        None => open.is_none(),
+    });
+
+    Ok(takes)
+}
+
+/// **Delete one Trash entry for good.** An entry that is a recording is
+/// deleted the way [`delete_recording`] deletes one, so its file stays while
+/// another recording names it. Audio no recording names, and a recording
+/// whose audio was already gone with nothing else on its file, is removed by
+/// file.
+async fn remove_trash_entry(
+    shared: &shared::SharedState<'_>,
+    file: String,
+    recording_id: Option<api::RecordingId>,
+) -> Option<api::ActionRefusal> {
+    let by_file = match recording_id {
+        None => Some(file),
+        Some(id) => {
+            let Some(recording) = shared.recording(id).filter(|r| {
+                r.removed && (r.file == file || crate::tracks::tree::file_name_of(&r.file) == file)
+            }) else {
+                return Some(api::ActionRefusal::Missing);
+            };
+
+            let files = shared.track_files();
+            let there = crate::tracks::tree::resolve(files.directory(), &recording.file)
+                .is_some_and(|path| files.storage().exists(&path));
+
+            (!there && !shared.file_named_elsewhere(id, &recording.file)).then_some(file)
+        }
+    };
+
+    let Some(file) = by_file else {
+        return delete_recording(shared, recording_id?).await;
+    };
+
+    crate::tracks::retired::remove_for_good(shared, Some(file))
+        .await
+        .err()
+        .map(|error| {
+            tracing::warn!(?error, "Removing retired take");
+            api::ActionRefusal::Failed
+        })
+}
+
+/// **Empty the Trash the desk shows**, entry by entry; see [`open_trash`].
+async fn empty_trash(shared: &shared::SharedState<'_>) -> Option<api::ActionRefusal> {
+    let takes = match open_trash(shared).await {
+        Ok(takes) => takes,
+        Err(error) => {
+            tracing::warn!(?error, "Listing Trash to empty it");
+            return Some(api::ActionRefusal::Failed);
+        }
+    };
+
+    let mut refusal = None;
+
+    for take in takes {
+        if let Some(refused) = remove_trash_entry(shared, take.file, take.recording_id).await {
+            refusal.get_or_insert(refused);
+        }
+    }
+
+    refusal
+}
+
 /// **Delete a recording's file from the disk for good**, from the Library or
 /// from among the removed: it is removed where it is first if it was not
 /// already, then deleted the way a removed one is, so its row goes unless
@@ -321,12 +407,24 @@ async fn delete_recording(
     }
 }
 
+#[cfg(test)]
 async fn restore_with_history(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     file: String,
 ) -> api::RetiredTakeResponse {
-    let old_id = retired_recording(shared, &file)
+    restore_with_history_of(shared, cache, file, None).await
+}
+
+/// Restore a Trash entry, `pick` being the entry's recording where it is one.
+async fn restore_with_history_of(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    file: String,
+    pick: Option<api::RecordingId>,
+) -> api::RetiredTakeResponse {
+    let old_id = pick
+        .or_else(|| retired_recording(shared, &file))
         .or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
     let after = old_id
         .and_then(|id| shared.recording(id))
@@ -346,10 +444,14 @@ async fn restore_with_history(
     let (restored_id, refusal) = if shared.track_files().is_unset() {
         (old_id, Some(api::ActionRefusal::Missing))
     } else {
-        restored_history_target(restore_retired_take(shared, file).await, old_id, |error| {
-            tracing::warn!(?error, "Restoring retired take");
-            api::ActionRefusal::Failed
-        })
+        restored_history_target(
+            restore_retired_take_of(shared, file, pick).await,
+            old_id,
+            |error| {
+                tracing::warn!(?error, "Restoring retired take");
+                api::ActionRefusal::Failed
+            },
+        )
     };
     finish_recording_operation(shared, operation, history_outcome(refusal), None);
     if let Some(id) = restored_id.filter(|id| Some(*id) != old_id) {
@@ -419,6 +521,9 @@ mod delete_tests;
 
 #[cfg(test)]
 mod restore_tests;
+
+#[cfg(test)]
+mod shared_file_tests;
 
 async fn load_take_player(
     shared: &shared::SharedState<'_>,
@@ -3622,20 +3727,10 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let files = shared.track_files();
-                let directory = files.directory().to_owned();
-                let storage = files.storage.clone();
-                let db = shared.db();
-                let known = crate::tracks::retired::known(db.as_ref()).await;
-                let removed = crate::tracks::retired::removed_rows(&shared);
-
-                let takes = blocking::spawn("retired-takes", move || {
-                    crate::tracks::retired::trash(&*storage, &directory, &known, &removed)
-                })
-                .await??;
+                let takes = open_trash(&shared).await?;
 
                 outgoing.write(api::RetiredTakesResponse {
-                    directory: files.directory().display().to_string(),
+                    directory: shared.track_files().directory().display().to_string(),
                     takes,
                 });
             }
@@ -3648,7 +3743,13 @@ impl ws::Handler for MyHandler {
                 let peaks = self.peaks.clone();
                 let origin = incoming.channel();
                 let response = tokio::spawn(async move {
-                    restore_with_history(&server.shared_from(origin), &peaks, request.file).await
+                    restore_with_history_of(
+                        &server.shared_from(origin),
+                        &peaks,
+                        request.file,
+                        request.recording_id,
+                    )
+                    .await
                 })
                 .await
                 .unwrap_or(api::RetiredTakeResponse {
@@ -3661,14 +3762,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let refusal =
-                    crate::tracks::retired::remove_for_good(&shared, Some(request.file.to_owned()))
-                        .await
-                        .err()
-                        .map(|error| {
-                            tracing::warn!(?error, "Removing retired take");
-                            api::ActionRefusal::Failed
-                        });
+                let refusal = remove_trash_entry(&shared, request.file, request.recording_id).await;
 
                 outgoing.write(api::RetiredTakeResponse { refusal });
             }
@@ -3677,13 +3771,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let refusal = crate::tracks::retired::remove_for_good(&shared, None)
-                    .await
-                    .err()
-                    .map(|error| {
-                        tracing::warn!(?error, "Removing retired takes");
-                        api::ActionRefusal::Failed
-                    });
+                let refusal = empty_trash(&shared).await;
 
                 outgoing.write(api::RetiredTakeResponse { refusal });
             }
@@ -5502,7 +5590,7 @@ async fn repair_recording_with_progress(
     }
 
     let files = shared.track_files();
-    let file = recording.file;
+    let mut file = recording.file;
     let frames = recording.frames;
 
     let checked = {
@@ -5559,6 +5647,20 @@ async fn repair_recording_with_progress(
 
     if check.needs_rewrite() || loss_rewrite.is_some() {
         let repair_token = loss_rewrite.map(|(_, token)| token);
+
+        // A file another recording also names is copied first, so the
+        // rewrite reaches only this one.
+        file = match shared.own_file(recording_id).await {
+            Ok(file) => file,
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    ?recording_id,
+                    "Giving a recording a file of its own"
+                );
+                return refused(api::ActionRefusal::Failed);
+            }
+        };
 
         match cache
             .repair(
@@ -5885,7 +5987,13 @@ async fn relink_recording(
         return refused(api::RelinkRefusal::Busy);
     };
 
-    let file = crate::tracks::recording_file(recording_id, recording.signal);
+    // Relinking reaches no other recording: one still naming the file this
+    // one's own name would be leaves it a fresh one.
+    let mut file = crate::tracks::recording_file(recording_id, recording.signal);
+
+    if shared.file_named_elsewhere(recording_id, &file) {
+        file = shared.free_file_for(recording_id, &file);
+    }
 
     let copied = {
         let files = files.clone();
@@ -6029,10 +6137,29 @@ fn import_retired_recording(
 /// become visible library-only recordings under a fresh identity. A removed
 /// recording with nothing set aside, its audio already gone when it was
 /// removed, comes back as it was, still missing its audio.
+#[cfg(test)]
 async fn restore_retired_take(
     shared: &shared::SharedState<'_>,
     file: String,
 ) -> Result<api::RecordingId> {
+    restore_retired_take_of(shared, file, None).await
+}
+
+/// Restore the Trash entry for `file`: `pick` alone where the entry is that
+/// recording, or every removed recording on the file where it names none.
+async fn restore_retired_take_of(
+    shared: &shared::SharedState<'_>,
+    file: String,
+    pick: Option<api::RecordingId>,
+) -> Result<api::RecordingId> {
+    if let Some(id) = pick
+        && !shared.recording(id).is_some_and(|r| {
+            r.removed && (r.file == file || crate::tracks::tree::file_name_of(&r.file) == file)
+        })
+    {
+        anyhow::bail!("{id:?} is not in Trash on {file}");
+    }
+
     let files = shared.track_files();
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
@@ -6051,7 +6178,7 @@ async fn restore_retired_take(
         .await?
     };
 
-    let named = retired_recording(shared, &file);
+    let named = pick.or_else(|| retired_recording(shared, &file));
     let held = named.is_some();
     let stem_id =
         named.or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
@@ -6079,7 +6206,11 @@ async fn restore_retired_take(
         if unmarked {
             crate::tracks::retired::forget(db.as_ref(), &file).await;
             shared.set_recording_removed(recording_id, false);
-            shared.restore_recordings_naming(&file);
+
+            if pick.is_none() {
+                shared.restore_recordings_naming(&file);
+            }
+
             return Ok(recording_id);
         }
 
@@ -6097,7 +6228,11 @@ async fn restore_retired_take(
 
         if held && !set_aside {
             shared.set_recording_removed(recording_id, false);
-            shared.restore_recordings_naming(&file);
+
+            if pick.is_none() {
+                shared.restore_recordings_naming(&file);
+            }
+
             return Ok(recording_id);
         }
 

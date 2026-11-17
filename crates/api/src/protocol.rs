@@ -3209,14 +3209,20 @@ pub enum RetiredPass {
     Converted,
 }
 
-/// Ask for every take that has been set aside and not yet removed for good.
+/// Ask for the open project's Trash, or the unowned recordings' Trash (with
+/// the audio no recording names) when none is open.
 #[derive(Debug, Encode, Decode)]
 pub struct RetiredTakesRequest;
 
-/// One take's audio, set aside rather than deleted.
-#[derive(Debug, Encode, Decode)]
+/// One entry in Trash: a recording taken out of its Library, or a take's
+/// audio set aside with no recording left to name it.
+#[derive(Debug, Clone, Encode, Decode)]
 pub struct RetiredTake {
     pub file: String,
+    /// The recording this entry is, `None` for audio no recording names.
+    /// Several recordings on one file are an entry each.
+    #[musli(default)]
+    pub recording_id: Option<RecordingId>,
     /// Where the file is: beside every other take, or in the folder an
     /// earlier desk moved set-aside takes into.
     pub path: String,
@@ -3242,6 +3248,9 @@ pub struct RetiredTakesResponse {
 #[derive(Debug, Encode, Decode)]
 pub struct RestoreRetiredTakeRequest {
     pub file: String,
+    /// The entry's recording, which alone comes back.
+    #[musli(default)]
+    pub recording_id: Option<RecordingId>,
 }
 
 /// Result of restoring or removing one retired take. A refusal is returned
@@ -3252,13 +3261,17 @@ pub struct RetiredTakeResponse {
     pub refusal: Option<ActionRefusal>,
 }
 
-/// Remove one set-aside take from disk, for good.
+/// Remove one set-aside take from disk, for good. With a recording, only
+/// that recording goes, and its file only when nothing else names it.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRetiredTakeRequest {
     pub file: String,
+    #[musli(default)]
+    pub recording_id: Option<RecordingId>,
 }
 
-/// Remove every set-aside take from disk, for good.
+/// Remove everything in the open project's Trash for good, or the unowned
+/// recordings' Trash with none open.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRetiredTakesRequest;
 

@@ -255,7 +255,7 @@ async fn emptying_trash_keeps_a_file_another_recording_plays() {
     let again = copy_of(&shared, &memory, copy);
     assert_eq!(super::remove_recording(&state, copy).await.refusal, None);
     assert_eq!(super::remove_recording(&state, again).await.refusal, None);
-    assert_eq!(trash(&shared).len(), 1);
+    assert_eq!(trash(&shared).len(), 2, "an entry for each recording");
 
     crate::tracks::retired::remove_for_good(&state, None)
         .await

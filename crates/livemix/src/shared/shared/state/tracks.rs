@@ -4205,6 +4205,9 @@ impl<'a> SharedState<'a> {
     /// nothing to win from a map of locks that has to be grown and reaped. It
     /// is an async lock because it is held across the blocking task, and it is
     /// taken by nothing the audio thread reaches.
+    ///
+    /// A take whose file another recording also names is first given a file
+    /// of its own (see [`Self::own_file`]), so the edit reaches no other.
     pub(crate) async fn run_note_work(&self, work: NoteWork) -> Option<NoteWork> {
         let file = self
             .inner
@@ -4223,6 +4226,16 @@ impl<'a> SharedState<'a> {
             return None;
         }
 
+        let _held = self.inner.note_work.lock().await;
+
+        let file = match self.own_file(work.recording_id).await {
+            Ok(file) => file,
+            Err(error) => {
+                tracing::warn!(?error, file, "Could not give a MIDI take a file of its own");
+                return None;
+            }
+        };
+
         let path = files.directory().join(&file);
         let storage = files.storage.clone();
 
@@ -4233,7 +4246,6 @@ impl<'a> SharedState<'a> {
         } = work;
 
         let written = {
-            let _held = self.inner.note_work.lock().await;
             let add = add.clone();
 
             blocking::spawn("edit-notes", move || {
@@ -5516,6 +5528,83 @@ impl<'a> SharedState<'a> {
             .lock()
             .values()
             .any(|r| r.id != recording_id && r.file == file)
+    }
+
+    /// **A file name for `recording_id` that no other recording names and
+    /// nothing is kept under**, of the same kind as `like`: its own name
+    /// where that is free, otherwise a fresh one.
+    pub(crate) fn free_file_for(&self, recording_id: RecordingId, like: &str) -> String {
+        let files = self.track_files();
+        let recordings = self.inner.recordings.lock();
+        let mut file = crate::tracks::own_file(recording_id, like);
+
+        for _ in 0..8 {
+            let named = recordings
+                .values()
+                .any(|r| r.id != recording_id && r.file == file);
+
+            if !named && !files.storage().exists(&files.directory().join(&file)) {
+                break;
+            }
+
+            file = crate::tracks::own_file(RecordingId::random(), like);
+        }
+
+        file
+    }
+
+    /// **Give `recording_id` a file of its own** where another recording
+    /// names the one it plays, so what is written to it next reaches no
+    /// other: the file is copied under a name of its own and only this
+    /// recording is pointed at the copy. Answers the file it plays.
+    pub(crate) async fn own_file(&self, recording_id: RecordingId) -> anyhow::Result<String> {
+        let file = self
+            .recording(recording_id)
+            .map(|r| r.file)
+            .ok_or_else(|| anyhow::anyhow!("no recording {recording_id:?}"))?;
+
+        if file.is_empty() || !self.file_named_elsewhere(recording_id, &file) {
+            return Ok(file);
+        }
+
+        let to = self.free_file_for(recording_id, &file);
+        let files = self.track_files();
+
+        {
+            let files = files.clone();
+            let from = files.directory().join(&file);
+            let to = to.clone();
+            blocking::spawn("own-file", move || {
+                crate::tracks::import::copy_in(&files, &from, &to)
+            })
+            .await??;
+        }
+
+        let switched = {
+            let mut recordings = self.inner.recordings.lock();
+
+            match recordings.get_mut(&recording_id) {
+                Some(recording) if recording.file == file => {
+                    recording.file = to.clone();
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        if !switched {
+            _ = files.storage().remove(&files.directory().join(&to));
+            anyhow::bail!("{recording_id:?} moved off {file} while it was copied");
+        }
+
+        tracing::info!(
+            ?recording_id,
+            from = file,
+            to,
+            "Gave a recording a file of its own"
+        );
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        Ok(to)
     }
 
     /// Bring back every recording in Trash that names `file`.

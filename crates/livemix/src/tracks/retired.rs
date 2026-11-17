@@ -246,6 +246,7 @@ pub(crate) fn list(
 
         takes.push(api::RetiredTake {
             file: name.to_owned(),
+            recording_id: None,
             path: path.display().to_string(),
             pass,
             at,
@@ -259,11 +260,26 @@ pub(crate) fn list(
     Ok(takes)
 }
 
-/// Recordings taken out of the Library, by file name, with when each was
-/// taken out in Unix seconds and whether a recording outside Trash still
-/// plays the same file: read from the desk by [`removed_rows`] and handed to
-/// what runs on a blocking thread.
-pub(crate) type Removed = Vec<(String, u64, bool)>;
+/// One recording taken out of the Library: read from the desk by
+/// [`removed_rows`] and handed to what runs on a blocking thread.
+pub(crate) struct RemovedRow {
+    pub(crate) recording_id: api::RecordingId,
+    pub(crate) file: String,
+    /// When it was taken out, in Unix seconds.
+    pub(crate) at: u64,
+    /// Whether a recording outside Trash still plays the same file.
+    pub(crate) in_use: bool,
+}
+
+pub(crate) type Removed = Vec<RemovedRow>;
+
+impl RemovedRow {
+    /// Whether this row names the Trash file `name`, which for a take an
+    /// earlier desk moved aside is its bare file name.
+    fn names(&self, name: &str) -> bool {
+        self.file == name || (!name.contains('/') && super::tree::file_name_of(&self.file) == name)
+    }
+}
 
 /// **Every recording marked removed**, and when it last was.
 pub(crate) fn removed_rows(shared: &SharedState<'_>) -> Removed {
@@ -289,7 +305,12 @@ pub(crate) fn removed_rows(shared: &SharedState<'_>) -> Removed {
                 .max()
                 .unwrap_or(0);
 
-            (r.file.clone(), at, in_use.contains(r.file.as_str()))
+            RemovedRow {
+                recording_id: r.id,
+                file: r.file.clone(),
+                at,
+                in_use: in_use.contains(r.file.as_str()),
+            }
         })
         .collect()
 }
@@ -303,12 +324,13 @@ fn without_audio(
     storage: &dyn Storage,
     tracks: &Path,
     known: &Known,
-    removed: &[(String, u64, bool)],
+    removed: &[RemovedRow],
 ) -> Vec<api::RetiredTake> {
     removed
         .iter()
-        .filter(|(_, _, in_use)| !in_use)
-        .filter_map(|(name, at, _)| {
+        .filter(|row| !row.in_use)
+        .filter_map(|row| {
+            let name = &row.file;
             let here = super::tree::resolve(tracks, name)?;
 
             let kept = storage.exists(&here)
@@ -317,9 +339,10 @@ fn without_audio(
 
             (!kept).then(|| api::RetiredTake {
                 file: name.clone(),
+                recording_id: Some(row.recording_id),
                 path: here.display().to_string(),
                 pass: api::RetiredPass::LibraryRemoved,
-                at: *at,
+                at: row.at,
                 bytes: 0,
                 missing: true,
             })
@@ -327,21 +350,43 @@ fn without_audio(
         .collect()
 }
 
-/// **Everything in Trash**, newest first: every take [`list`] finds, every
-/// removed recording whose audio was already gone, and every removed
-/// recording whose file another recording still plays, which is never set
-/// aside.
+/// **Everything in Trash**, newest first, one entry per removed recording:
+/// every take [`list`] finds (an entry for each removed recording naming it,
+/// or one with no recording), every removed recording whose audio was
+/// already gone, and every removed recording whose file another recording
+/// still plays, which is never set aside.
 pub(crate) fn trash(
     storage: &dyn Storage,
     tracks: &Path,
     known: &Known,
-    removed: &[(String, u64, bool)],
+    removed: &[RemovedRow],
 ) -> Result<Vec<api::RetiredTake>> {
-    let mut takes = list(storage, tracks, known)?;
-    let listed = takes
+    let found = list(storage, tracks, known)?;
+    let listed = found
         .iter()
         .map(|take| take.file.clone())
         .collect::<HashSet<_>>();
+
+    let mut takes = Vec::new();
+
+    for take in found {
+        let mut naming = removed
+            .iter()
+            .filter(|row| row.names(&take.file))
+            .peekable();
+
+        if naming.peek().is_none() {
+            takes.push(take);
+            continue;
+        }
+
+        for row in naming {
+            takes.push(api::RetiredTake {
+                recording_id: Some(row.recording_id),
+                ..take.clone()
+            });
+        }
+    }
 
     takes.extend(
         without_audio(storage, tracks, known, removed)
@@ -349,28 +394,31 @@ pub(crate) fn trash(
             .filter(|take| !listed.contains(&take.file)),
     );
 
-    let mut shared = HashSet::new();
-
-    for (name, at, in_use) in removed {
-        if !in_use || listed.contains(name) || !shared.insert(name.as_str()) {
+    for row in removed {
+        if !row.in_use || listed.contains(&row.file) {
             continue;
         }
 
-        let Some(path) = super::tree::resolve(tracks, name) else {
+        let Some(path) = super::tree::resolve(tracks, &row.file) else {
             continue;
         };
 
         takes.push(api::RetiredTake {
-            file: name.clone(),
+            file: row.file.clone(),
+            recording_id: Some(row.recording_id),
             path: path.display().to_string(),
             pass: api::RetiredPass::LibraryRemoved,
-            at: *at,
+            at: row.at,
             bytes: size(storage, &path).unwrap_or(0),
             missing: !storage.exists(&path),
         });
     }
 
-    takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
+    takes.sort_by(|a, b| {
+        b.at.cmp(&a.at)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.recording_id.cmp(&b.recording_id))
+    });
     Ok(takes)
 }
 
@@ -621,8 +669,8 @@ pub(crate) async fn remove_for_good_locked(
         .collect::<Vec<_>>();
     let in_use = removed
         .iter()
-        .filter(|(_, _, in_use)| *in_use)
-        .map(|(file, _, _)| file.clone())
+        .filter(|row| row.in_use)
+        .map(|row| row.file.clone())
         .collect::<HashSet<_>>();
 
     let tracks = files.directory().to_owned();
@@ -634,10 +682,14 @@ pub(crate) async fn remove_for_good_locked(
             let storage = files.storage();
             let names = match file {
                 Some(file) => vec![file],
-                None => trash(storage, directory, &known, &removed)?
-                    .into_iter()
-                    .map(|take| take.file)
-                    .collect(),
+                None => {
+                    let mut seen = HashSet::new();
+                    trash(storage, directory, &known, &removed)?
+                        .into_iter()
+                        .map(|take| take.file)
+                        .filter(|file| seen.insert(file.clone()))
+                        .collect()
+                }
             };
             let without_audio = without_audio(storage, directory, &known, &removed)
                 .into_iter()

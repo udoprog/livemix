@@ -163,6 +163,15 @@ pub(crate) fn is_take_name(name: &str) -> bool {
         .any(|ending| name.ends_with(&format!(".{ending}")))
 }
 
+/// Where `recording_id` keeps a file of the same kind as `like`, which is
+/// what a recording gets when it stops sharing `like` with another.
+pub(crate) fn own_file(recording_id: RecordingId, like: &str) -> String {
+    let ending = tree::file_name_of(like)
+        .rsplit_once('.')
+        .map_or(file::WAV, |(_, ending)| ending);
+    sharded(recording_id, ending)
+}
+
 fn sharded(recording_id: RecordingId, ending: &str) -> String {
     let [first, ..] = recording_id.get().to_be_bytes();
     format!("{first:02x}/{recording_id}.{ending}")
