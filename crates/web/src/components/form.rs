@@ -49,6 +49,40 @@ pub(crate) fn setting_with_mark(
     control: Html,
     reset: Option<Callback<()>>,
 ) -> Html {
+    field(l10n, label, mark, control, reset, None)
+}
+
+/// [`setting`] for an on/off switch, which a narrow form keeps beside its label.
+pub(crate) fn switched(
+    l10n: &Phrases,
+    label: &str,
+    hint: &str,
+    control: Html,
+    reset: Option<Callback<()>>,
+) -> Html {
+    let mark = html! { <Help text={l10n.text(hint)} /> };
+    switched_with_mark(l10n, label, Some(mark), control, reset)
+}
+
+/// [`setting_with_mark`] for an on/off switch.
+pub(crate) fn switched_with_mark(
+    l10n: &Phrases,
+    label: &str,
+    mark: Option<Html>,
+    control: Html,
+    reset: Option<Callback<()>>,
+) -> Html {
+    field(l10n, label, mark, control, reset, Some("switch"))
+}
+
+fn field(
+    l10n: &Phrases,
+    label: &str,
+    mark: Option<Html>,
+    control: Html,
+    reset: Option<Callback<()>>,
+    kind: Option<&'static str>,
+) -> Html {
     let (title, ondblclick) = match reset {
         Some(reset) => (
             Some(l10n.text("settings-reset-hint")),
@@ -58,7 +92,7 @@ pub(crate) fn setting_with_mark(
     };
 
     html! {
-        <div class="form-field" data-test={format!("setting-{label}")} {title} {ondblclick}>
+        <div class={classes!("form-field", kind)} data-test={format!("setting-{label}")} {title} {ondblclick}>
             <label class="form-label">
                 {l10n.text(label)}
                 {mark}
@@ -123,7 +157,7 @@ pub(crate) fn reading(l10n: &Phrases, label: &str, value: Html) -> Html {
 /// one fixed key.
 pub(crate) fn named_reading(label: AttrValue, value: Html) -> Html {
     html! {
-        <div class="form-field">
+        <div class="form-field reading">
             <span class="form-label">{label}</span>
             {value}
         </div>

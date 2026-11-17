@@ -842,7 +842,7 @@ impl Plugins {
 
         html! {
             <div
-                class="form-field"
+                class="form-field switch"
                 data-test="plugin-enabled-row"
                 data-control={address.to_string()}
             >

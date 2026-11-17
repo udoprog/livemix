@@ -79,7 +79,7 @@
         margin-top: $padding + $padding-xs;
     }
 
-    .form-field:has(> toggle.form-switch) {
+    .form-field.switch {
         display: flex;
         grid-column: 1 / -1;
         align-items: center;
@@ -97,11 +97,7 @@
         }
     }
 
-    .form-field:has(> span.form-label + .form-value):has(+ .form-rule, + .form-heading) {
-        box-shadow: none;
-    }
-
-    .form-field:has(> span.form-label + .form-value) {
+    .form-field.reading {
         display: flex;
         grid-column: 1 / -1;
         align-items: baseline;

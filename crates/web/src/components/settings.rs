@@ -1467,7 +1467,7 @@ impl Settings {
                     detail={self.l10n.text("virtual-instrument-hint-detail")}
                 />
 
-                {self.setting(
+                {self.switched(
                     "virtual-instrument-enabled",
                     "virtual-instrument-enabled-hint",
                     self.switch(
@@ -1649,7 +1649,7 @@ impl Settings {
                 {self.rate_setting(ctx, config.rate)}
                 {self.rate_refused(config.rate, clock, shared_graph)}
 
-                {self.setting(
+                {self.switched(
                     "clock-enforce",
                     "clock-enforce-hint",
                     html! {
@@ -1701,7 +1701,7 @@ impl Settings {
                     detail={self.l10n.text("latency-hint-detail")}
                 />
 
-                {self.setting(
+                {self.switched(
                     "clock-latency-compensation",
                     "clock-latency-compensation-hint",
                     self.switch(
@@ -1748,7 +1748,7 @@ impl Settings {
             <>
                 <div class="form-rule" />
 
-                {self.setting(
+                {self.switched(
                     "clock-async-outputs",
                     "clock-async-outputs-hint",
                     self.switch(
@@ -1778,7 +1778,7 @@ impl Settings {
             <>
                 <div class="form-rule" />
 
-                {self.setting(
+                {self.switched(
                     "clock-realtime",
                     "clock-realtime-hint",
                     self.switch(
@@ -1828,7 +1828,7 @@ impl Settings {
                     detail={self.l10n.text("startup-hint-detail")}
                 />
 
-                {self.field(
+                {self.switched(
                     "startup-enabled",
                     "startup-enabled-hint",
                     self.switch(
@@ -1836,6 +1836,7 @@ impl Settings {
                         autostart.enabled,
                         link.callback(Msg::SetAutostart),
                     ),
+                    None,
                 )}
             </div>
         }
@@ -1881,12 +1882,13 @@ impl Settings {
 
         let unbound = udp_on && self.global.server().borrow().datagrams.is_none();
 
-        let datagrams = self.field(
+        let datagrams = self.switched(
             "peers-udp",
             "peers-udp-hint",
             html! {
                 <Switch on={udp_on} test="peers-udp" onchange={link.callback(Msg::SetDatagrams)} />
             },
+            None,
         );
 
         let datagram_port = {
@@ -2334,19 +2336,20 @@ impl Settings {
         let satellite = {
             let on = ctx.props().server.satellite;
 
-            self.field(
+            self.switched(
                 "server-satellite",
                 "server-satellite-hint",
                 html! {
                     <Switch {on} test="server-satellite" onchange={link.callback(Msg::SetSatellite)} />
                 },
+                None,
             )
         };
 
         let http_api = {
             let on = ctx.props().server.http_api;
 
-            form::setting_with_mark(
+            form::switched_with_mark(
                 &self.l10n,
                 "server-http-api",
                 Some(html! {
@@ -2598,7 +2601,7 @@ impl Settings {
                         onchange={link.callback(Msg::SetSolo)} />
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
-                {self.setting(
+                {self.switched(
                     "solo-exclusive",
                     "solo-exclusive-hint",
                     self.switch(
@@ -2611,7 +2614,7 @@ impl Settings {
 
                 {form::heading(&self.l10n, "solo-delivery", None)}
 
-                {self.setting(
+                {self.switched(
                     "solo-sum",
                     "solo-sum-hint",
                     self.switch("solo-sum", solo.sum, link.callback(Msg::SetSoloSum)),
@@ -2766,7 +2769,7 @@ impl Settings {
                         Msg::SetZoomFocus(api::TracksConfig::default().zoom_focus)
                     }))}
 
-                {self.setting(
+                {self.switched(
                     "tracks-return",
                     "tracks-return-hint",
                     self.switch(
@@ -2997,7 +3000,7 @@ impl Settings {
         let link = ctx.link();
         let shown = ctx.props().toolbar.shows(item);
 
-        self.setting(
+        self.switched(
             item.label(),
             item.hint(),
             self.switch(
@@ -3023,6 +3026,18 @@ impl Settings {
     /// One named setting, restored to `reset` by a double-click anywhere in it.
     fn setting(&self, label: &str, hint: &str, control: Html, reset: Option<Callback<()>>) -> Html {
         form::setting(&self.l10n, label, hint, control, reset)
+    }
+
+    /// [`Self::setting`] for an on/off [`Switch`], which sits beside its label
+    /// where a form is narrow.
+    fn switched(
+        &self,
+        label: &str,
+        hint: &str,
+        control: Html,
+        reset: Option<Callback<()>>,
+    ) -> Html {
+        form::switched(&self.l10n, label, hint, control, reset)
     }
 
     /// One reported value, named. A field of the page's own form rather than a

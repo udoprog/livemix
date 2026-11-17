@@ -89,7 +89,7 @@ pub(crate) enum BarHost {
 /// One square, drawn the same whether the row stands it in a band of its own
 /// or portals it into the window's. Visible labels supply accessible names so
 /// voice commands match the text; bare or empty labels use the tooltip.
-fn related_button(item: &RelatedItem) -> Html {
+fn related_button(item: &RelatedItem, windowed: bool) -> Html {
     let live = !item.disabled;
     let onpress = item.onpress.clone();
 
@@ -107,6 +107,7 @@ fn related_button(item: &RelatedItem) -> Html {
                 "related-button",
                 item.class.clone(),
                 item.label.is_some().then_some("related-labelled"),
+                windowed.then_some("windowed"),
                 item.danger.then_some("btn-danger"),
                 item.disabled.then_some("disabled"),
             )}
@@ -145,13 +146,18 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
         return Html::default();
     }
 
-    let buttons = props.items.iter().map(related_button).collect::<Html>();
+    let windowed = props.windowed || matches!(props.host, BarHost::Band(_));
+    let buttons = props
+        .items
+        .iter()
+        .map(|item| related_button(item, windowed))
+        .collect::<Html>();
 
     match &props.host {
         BarHost::Band(host) => create_portal(buttons, host.clone()),
         BarHost::Nowhere => Html::default(),
         BarHost::Own => html! {
-            <div class="related-toolbar" role="toolbar" aria-label={props.label.clone()}>
+            <div class={classes!("related-toolbar", props.windowed.then_some("windowed"))} role="toolbar" aria-label={props.label.clone()}>
                 {props.slot.clone()}
                 {buttons}
             </div>
@@ -161,6 +167,10 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct RelatedToolbarProps {
+    /// Whether this is the band of a window's chrome, which is thinner than a
+    /// page's own and draws nothing while its menus are empty.
+    #[prop_or_default]
+    pub(crate) windowed: bool,
     /// The squares, in the order they stand.
     pub(crate) items: Vec<RelatedItem>,
     /// What the row as a whole says, for a reader wading past it.

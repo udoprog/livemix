@@ -29,12 +29,6 @@ help-overlay {
     border-radius: $border-radius-lg;
 
     @include raised($lifted: true);
-
-    > header {
-        display: flex;
-        align-items: center;
-        gap: $padding-lg;
-    }
 }
 
 .help-title {
@@ -50,12 +44,6 @@ help-overlay {
 
     margin: 0;
     font-size: $font-size-detail;
-}
-
-.help-answers {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-
 }
 
 .help-search {

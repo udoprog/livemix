@@ -142,6 +142,7 @@ impl MenuRow {
 
         html! {
             <MenuItem
+                class={classes!((pressed.is_some() || chosen.is_some()).then_some("switched"))}
                 node_ref={anchor.unwrap_or_default()}
                 {active}
                 {danger}

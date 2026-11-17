@@ -86,14 +86,14 @@ pub(crate) fn Dialog(props: &Props) -> Html {
     portal.draw(html! {
         <dialog-overlay ref={overlay} data-test={props.test.clone()} onclick={onscrim}>
             <column ref={props.panel.clone()} class={classes!("dialog-panel", props.class.clone())} role="dialog" aria-modal="true" aria-label={props.title.clone()} tabindex="-1" {onkeydown}>
-                <header>
+                <row class="center dialog-head">
                     <icon name={props.icon.clone()} class="dialog-glyph" aria-hidden="true" />
-                    <h2 class="fill">{props.title.clone()}</h2>
+                    <h2 class="fill dialog-title">{props.title.clone()}</h2>
                     {props.actions.clone()}
                     <button type="button" class="btn" data-test={format!("{}-close", props.test)} title={l10n.text("dismiss")} aria-label={l10n.text("dismiss")} onclick={onclose}>
                         <icon name="x-mark" />
                     </button>
-                </header>
+                </row>
                 {props.children.clone()}
             </column>
         </dialog-overlay>

@@ -392,61 +392,63 @@ impl MidiMappingConfig {
         let gone = address.read(&self.global, &self.l10n).is_none();
 
         html! {
-            <>
-            {form::unmarked(
-                &self.l10n,
-                "midi-config-control",
-                html! {
-                    <AddressField
-                        value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
-                        class="fill"
-                        test="midi-config-address"
-                        onchange={link.callback(Msg::TypeAddress)}
-                    >
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="midi-config-copy"
-                            title={self.l10n.text("control-copy-address")}
-                            onclick={link.callback(|_: MouseEvent| Msg::Copy)}
-                        >
-                            <icon name="clipboard-document" />
-                        </button>
+                   <>
+                   {form::unmarked(
+                       &self.l10n,
+                       "midi-config-control",
+                       html! {
+                           <AddressField
+                               value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
+                               class="fill"
+                               test="midi-config-address"
+                               onchange={link.callback(Msg::TypeAddress)}
+                           >
+                               <button
+                                   type="button"
+                                   class="btn"
+                                   data-test="midi-config-copy"
+                                   title={self.l10n.text("control-copy-address")}
+                                   onclick={link.callback(|_: MouseEvent| Msg::Copy)}
+                               >
+                                   <icon name="clipboard-document" />
+                               </button>
 
-                        if window_of(address).is_some() {
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="midi-config-show"
-                                title={self.l10n.text("midi-config-show-hint")}
-                                onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
-                            >
-                                <icon name="arrow-top-right-on-square" />
-                            </button>
-                        }
-                    </AddressField>
-                },
-            )}
+                               if window_of(address).is_some() {
+                                   <button
+                                       type="button"
+                                       class="btn"
+                                       data-test="midi-config-show"
+                                       title={self.l10n.text("midi-config-show-hint")}
+                                       onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
+                                   >
+                                       <icon name="arrow-top-right-on-square" />
+                                   </button>
+                               }
+                           </AddressField>
+                       },
+                   )}
 
-            if gone {
-                <span class="form-mistake" data-test="midi-config-missing">
-                    {self.l10n.text("midi-config-missing")}
-                </span>
-            }
+                   if gone {
+                       <span class="form-mistake" data-test="midi-config-missing">
+                           {self.l10n.text("midi-config-missing")}
+                       </span>
+                   }
 
-            {form::unmarked(
-                &self.l10n,
-                "midi-config-enabled",
-                html! {
-                    <Switch
-                        on={mapping.enabled}
-                        test="midi-config-enabled"
-                        title={self.l10n.text("midi-enabled-hint")}
-                        onchange={link.callback(Msg::SetEnabled)} />
-                },
-            )}
-            </>
-        }
+                   {form::switched_with_mark(
+                       &self.l10n,
+                       "midi-config-enabled",
+        None,
+                       html! {
+                           <Switch
+                               on={mapping.enabled}
+                               test="midi-config-enabled"
+                               title={self.l10n.text("midi-enabled-hint")}
+                               onchange={link.callback(Msg::SetEnabled)} />
+                       },
+                       None,
+                   )}
+                   </>
+               }
     }
 
     /// **Which controller, and which message of it.**

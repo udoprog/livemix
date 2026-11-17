@@ -8,7 +8,7 @@ use api::TutorialConfig;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
-use crate::components::{Choice, PageMenu, col_with, row_with};
+use crate::components::{ActionRow, Choice, PageMenu, col_with, row_with};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::Phrases;
@@ -372,7 +372,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                 ref={panel.clone()}
                 class={classes!("help-panel", props.asked.then_some("help-manual"))}
             >
-                <header>
+                <row class="center gap-lg">
                     <icon
                         name={page.kind.icon()} class="help-header-glyph"
                         aria-hidden="true"
@@ -392,7 +392,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     >
                         <icon name="x-mark" />
                     </button>
-                </header>
+                </row>
 
                 <row class={classes!("help-content", (!standing).then_some("folded"))}>
                     if search.is_some() || rail.is_some() {
@@ -407,7 +407,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </row>
 
-                <row class="center help-answers">
+                <row class={ActionRow::new().classes()}>
                     {pager}
 
                     <span class="fill" />

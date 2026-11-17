@@ -992,7 +992,7 @@ impl Component for Config {
             });
 
             let auto_delay_field = output.map(|port| {
-                self.setting("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint").into(),
+                self.switched("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint").into(),
                     html! { <Switch on={port.auto_output_delay} test="config-auto-output-delay"
                         onchange={ctx.link().callback(Msg::SetAutoOutputDelay)} /> },
                     ctx.link().callback(|()| Msg::SetAutoOutputDelay(false)))
@@ -1133,7 +1133,7 @@ impl Component for Config {
 
             let feedback = held.feedback;
 
-            let feedback_field = self.setting(
+            let feedback_field = self.switched(
                 "config-feedback",
                 self.l10n.text("config-feedback-hint").into(),
                 html! {
@@ -1148,7 +1148,7 @@ impl Component for Config {
 
             let advertise = held.advertise;
 
-            let advertise_field = self.setting(
+            let advertise_field = self.switched(
                 "config-advertise",
                 self.l10n.text("config-advertise-hint").into(),
                 html! {
@@ -2507,6 +2507,17 @@ impl Config {
     /// it.
     fn setting(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
         form::setting_with_mark(
+            &self.l10n,
+            label,
+            Some(html! { <Help text={hint} /> }),
+            control,
+            Some(reset),
+        )
+    }
+
+    /// [`Self::setting`] for an on/off [`Switch`].
+    fn switched(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
+        form::switched_with_mark(
             &self.l10n,
             label,
             Some(html! { <Help text={hint} /> }),

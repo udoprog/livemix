@@ -28,25 +28,22 @@ dialog-overlay {
     outline: none;
 
     @include raised($lifted: true);
+}
 
-    > header {
-        display: flex;
-        align-items: center;
-        gap: $padding;
-        padding: $padding-lg $padding-xl;
-        border-bottom: 1px solid $border-color;
+.dialog-head {
+    padding: $padding-lg $padding-xl;
+    border-bottom: 1px solid $border-color;
+}
 
-        h2 {
-            margin: 0;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            color: $heading-color;
-            font-size: $font-size-menu;
-            font-weight: 500;
-        }
-    }
+.dialog-title {
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: $heading-color;
+    font-size: $font-size-menu;
+    font-weight: 500;
 }
 
 .dialog-glyph {

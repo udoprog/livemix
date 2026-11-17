@@ -439,10 +439,10 @@ impl LibraryActivity {
         PortalHost::body().draw(html! {
             <dialog-overlay ref={self.report_overlay.clone()} data-test="library-failure-report" onclick={onscrim}>
                 <column class="dialog-panel projects-panel" role="dialog" aria-modal="true" aria-label={title.clone()} {onkeydown}>
-                    <header>
-                        <h2 class="fill">{title}</h2>
+                    <row class="center dialog-head">
+                        <h2 class="fill dialog-title">{title}</h2>
                         <button ref={self.report_close.clone()} type="button" class="btn" data-test="library-failure-close" aria-label={self.l10n.text("dismiss")} onclick={ctx.link().callback(|_: MouseEvent| Msg::CloseReport)}><icon name="x-mark" /></button>
-                    </header>
+                    </row>
                     <div ref={self.report_list.clone()} class="library-failure-list" data-test="library-failure-list" tabindex="0">{content}</div>
                 </column>
             </dialog-overlay>

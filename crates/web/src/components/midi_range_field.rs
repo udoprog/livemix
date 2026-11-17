@@ -129,9 +129,10 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
             },
         )}
 
-        {form::unmarked(
+        {form::switched_with_mark(
             &l10n,
             "midi-config-invert",
+            None,
             html! {
                 <Switch
                     on={inverted}
@@ -139,6 +140,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
                     title={l10n.text("midi-config-invert-hint")}
                     onchange={on_invert} />
             },
+            None,
         )}
 
         if narrowed {

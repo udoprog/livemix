@@ -136,6 +136,7 @@ impl WindowManager {
         html! {
             <RelatedToolbar
                 label={self.l10n.text("window-bar-label")}
+                windowed=true
                 slot={Html::VRef(self.bar_host(id).into())}
                 items={Vec::new()}
             />

@@ -1419,7 +1419,15 @@ impl WindowManager {
                     .expect("a document")
                     .create_element("div")
                     .expect("a div element");
-                element.set_class_name("window-body");
+                let flush = matches!(
+                    self.windows.get(&id).map(|window| window.kind),
+                    Some(WindowKind::Surface(_) | WindowKind::Tracks)
+                );
+                element.set_class_name(if flush {
+                    "window-body flush"
+                } else {
+                    "window-body"
+                });
                 element
             })
             .clone()
