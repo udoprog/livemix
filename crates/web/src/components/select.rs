@@ -173,7 +173,7 @@ where
         .find(|choice| choice.value == props.current);
     let current_label = face_label(current, props.current_label.as_ref());
 
-    let rows = choices(&props.current, &props.options, on_choose.clone());
+    let rows = choices(&props.current, &props.options, on_choose.clone(), false);
 
     let button = match &props.button {
         Some(draw) => draw.emit(Face {
@@ -270,7 +270,12 @@ pub(crate) fn include_current<T>(
 /// `group` gets exactly the single flat `<menu-group>` this always drew. No
 /// answers at all draws [`NoChoices`] instead, so a picker that comes up empty
 /// says so rather than opening onto its header alone.
-pub(crate) fn choices<T>(current: &T, options: &[Choice<T>], on_change: Callback<T>) -> Html
+pub(crate) fn choices<T>(
+    current: &T,
+    options: &[Choice<T>],
+    on_change: Callback<T>,
+    page: bool,
+) -> Html
 where
     T: PartialEq + Clone + 'static,
 {
@@ -287,6 +292,7 @@ where
             <MenuItem
                 class={classes!(
                     choice.glyph.is_some().then_some("menu-choice"),
+                    (choice.glyph.is_some() && page).then_some("page"),
                     choice.live.then_some("live"),
                 )}
                 {active}

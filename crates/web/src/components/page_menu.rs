@@ -63,7 +63,7 @@ where
             data-choice={at}
             aria-label={props.prompt.clone()}
         >
-            {choices(&props.current, &props.options, props.onchange.clone())}
+            {choices(&props.current, &props.options, props.onchange.clone(), true)}
         </menu>
     }
 }

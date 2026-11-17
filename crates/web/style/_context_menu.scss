@@ -55,24 +55,6 @@ menu.page-menu {
     > :last-child {
         margin-bottom: $padding-xs;
     }
-
-    menu-item.menu-choice {
-        min-height: $soft-control-height;
-        padding-inline: $window-inset;
-        border-radius: $border-radius-lg;
-        font-size: $font-size-menu;
-        color: $hint-color;
-
-        &:hover {
-            color: $text-color;
-        }
-
-        &.active {
-            @include soft-lit;
-
-            font-weight: 500;
-        }
-    }
 }
 
 menu-header {
@@ -292,6 +274,24 @@ menu-item.menu-choice {
     --menu-glyph: #{$bar-control - 2 * $bar-gap};
 }
 
+menu-item.menu-choice.page {
+    min-height: $soft-control-height;
+    padding-inline: $window-inset;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
+    color: $hint-color;
+
+    &:hover {
+        color: $text-color;
+    }
+
+    &.active {
+        @include soft-lit;
+
+        font-weight: 500;
+    }
+}
+
 menu-item.live {
     outline: 2px solid $meter-midi-color;
     outline-offset: -2px;
@@ -372,10 +372,6 @@ menu-item.menu-form {
 
     &:active:not(:disabled):not(.disabled):not([aria-disabled='true']) {
         background-image: none;
-    }
-
-    .input-text {
-        text-align: center;
     }
 }
 
