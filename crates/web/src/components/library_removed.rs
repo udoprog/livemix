@@ -15,7 +15,7 @@ use crate::Global;
 use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::{when, when_short};
 use crate::components::settings::size;
-use crate::components::{Confirm, Sort, SortHeader, SortLead, SortTrail};
+use crate::components::{ActionRow, Confirm, Sort, SortHeader, SortLead, SortTrail};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
@@ -421,7 +421,7 @@ impl Component for LibraryRemoved {
                     } else {
                         <span class="sort-cell sort-cell-size" data-test="library-removed-size">{size(take.bytes)}</span>
                     }
-                    <span class="library-removed-actions">
+                    <span class={ActionRow::new().overlay().classes()}>
                         <TakeLocation
                             path={AttrValue::from(take.path.clone())}
                             folder={TakeFolder::Retired}
@@ -449,7 +449,7 @@ impl Component for LibraryRemoved {
                     <strong class="library-removed-title">{self.l10n.text("library-removed")}</strong>
                     <span class="folder-count">{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" tabindex="0" ref={self.anchor.clone()} class="btn quiet row-press btn-danger" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                        <button type="button" tabindex="0" ref={self.anchor.clone()} class="btn quiet btn-danger bar-action" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
                             <icon name="x-circle" />
                             <span>{self.l10n.text("library-removed-empty")}</span>
                         </button>

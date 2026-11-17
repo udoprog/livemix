@@ -105,15 +105,53 @@ impl SectionHead {
 
 /// The presses that act on what stands above them, wrapping when crowded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ActionRow;
+pub(crate) struct ActionRow {
+    overlay: bool,
+}
 
 impl ActionRow {
     pub(crate) const fn new() -> Self {
-        Self
+        Self { overlay: false }
+    }
+
+    /// Lying over the end of its row, shown while the row is hovered or has
+    /// focus.
+    pub(crate) const fn overlay(self) -> Self {
+        Self { overlay: true }
     }
 
     pub(crate) fn classes(self) -> Classes {
-        classes!("action-row")
+        classes!("action-row", self.overlay.then_some("overlay"))
+    }
+}
+
+/// The band under a list that acts on its picked rows: the count, then the
+/// presses (`.btn.bar-action`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SelectionBar {
+    pub(crate) test: AttrValue,
+    pub(crate) count_test: AttrValue,
+    pub(crate) count: AttrValue,
+    pub(crate) inset: bool,
+    pub(crate) actions: Html,
+}
+
+impl SelectionBar {
+    pub(crate) fn classes(&self) -> Classes {
+        classes!("selection-bar", self.inset.then_some("inset"))
+    }
+
+    pub(crate) fn render(self, onkeydown: Callback<KeyboardEvent>) -> Html {
+        let classes = self.classes();
+
+        html! {
+            <div class={classes} data-test={self.test} {onkeydown}>
+                <row class="center">
+                    <span class="fill selection-count" data-test={self.count_test} role="status">{self.count}</span>
+                    {self.actions}
+                </row>
+            </div>
+        }
     }
 }
 
@@ -179,6 +217,21 @@ mod tests {
     #[test]
     fn action_row_classes() {
         assert_eq!(ActionRow::new().classes().to_string(), "action-row");
+        assert_eq!(
+            ActionRow::new().overlay().classes().to_string(),
+            "action-row overlay"
+        );
+    }
+
+    #[test]
+    fn selection_bar_modifiers() {
+        let bar = SelectionBar::default();
+        assert_eq!(bar.classes().to_string(), "selection-bar");
+        let bar = SelectionBar {
+            inset: true,
+            ..SelectionBar::default()
+        };
+        assert_eq!(bar.classes().to_string(), "selection-bar inset");
     }
 
     #[test]

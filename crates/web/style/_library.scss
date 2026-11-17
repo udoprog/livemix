@@ -258,22 +258,6 @@
     gap: $padding + $padding-xs;
     min-height: $browse-row-height;
     padding: 0 $padding-sm 0 $window-inset;
-
-    > .btn.btn-danger {
-        width: auto;
-        gap: $padding;
-        padding: 0 $padding-lg;
-        color: $text-color;
-        font-size: $font-size-menu;
-        font-weight: 500;
-
-        &:hover {
-            background: theme.alpha($danger-color, 18%);
-            color: $danger-color;
-
-            --icon-color: #{$danger-color};
-        }
-    }
 }
 .library-removed-glyph { --icon-color: #{$hint-color}; width: 15px; height: 15px; flex-shrink: 0; }
 .library-removed-title { flex: 1; min-width: 0; font-weight: 600; }
@@ -301,20 +285,6 @@
     &.selected {
         --removed-actions-tint: #{$row-selected-color};
     }
-}
-.library-removed-actions {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    display: flex;
-    align-items: center;
-    gap: $padding-sm;
-    padding: 0 $padding-sm 0 $padding;
-    border-radius: 0 $border-radius-xl $border-radius-xl 0;
-    background:
-        linear-gradient(var(--removed-actions-tint, transparent), var(--removed-actions-tint, transparent)),
-        $input-background-color;
-    opacity: var(--removed-actions-opacity, 0);
 }
 .library-removed-name {
     display: flex;

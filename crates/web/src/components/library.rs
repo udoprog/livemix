@@ -5,7 +5,7 @@
 //! Loaded on open or refresh. File history is requested when needed;
 //! playback and operation failures share the desk's live feedback.
 
-use crate::components::ActionRow;
+use crate::components::{ActionRow, SelectionBar};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -3737,17 +3737,22 @@ impl Component for Library {
                 </div>
                 {self.details_dialog(ctx)}
                 if !self.showing_removed && !self.selection.is_empty() {
-                    <div class="selection-bar" data-test="library-selection" onkeydown={onlistkey}>
-                        <row>
-                            <span class="fill selection-count" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
-                            <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
-                            </button>
-                            <button ref={self.selection_delete.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
-                                <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
-                            </button>
-                        </row>
-                    </div>
+                    {SelectionBar {
+                        test: AttrValue::from("library-selection"),
+                        count_test: AttrValue::from("library-selection-count"),
+                        count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))),
+                        inset: false,
+                        actions: html! {
+                            <>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", "bar-action", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
+                                </button>
+                                <button ref={self.selection_delete.clone()} type="button" class={classes!("btn", "btn-danger", "bar-action", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                                    <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
+                                </button>
+                            </>
+                        },
+                    }.render(onlistkey)}
                 }
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}

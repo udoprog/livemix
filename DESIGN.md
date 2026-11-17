@@ -53,9 +53,11 @@ writing an area's own `*-bar`, `*-head` or `*-actions` class:
 | --- | --- | --- |
 | `ToolBand` (`.tool-band`) | A wrapping run of controls across a window or section: a toolbar band | `chrome`: the window chrome tint with a rule under it (the Tracks bars) |
 | `SectionHead` (`.section-head`) | A section's title line: `section-head-title`, an optional `section-head-detail` at the end, then the section's actions | the title takes `fill` when there is no detail (`Expander`) |
-| `ActionRow` (`.action-row`) | Presses acting on what stands above them, wrapping when crowded | none yet |
+| `ActionRow` (`.action-row`) | Presses acting on what stands above them, wrapping when crowded | `overlay`: lies over the end of a hovered row (Library removed) |
+| `SelectionBar` (`.selection-bar`) | The band under a list with the picked count and `.btn.bar-action` presses | `inset`: margin in a padded panel (Projects) |
 | `Well` (`.well`) | A sunken ground holding a list or a reading | `scroll`: fills its column and scrolls (Logs) |
 | `.btn.bar-size` | A press at the bar control height, for bands and path bars | |
+| `.btn.btn-danger.bar-action` | A quiet text press whose hover turns danger, in a selection bar or section head | |
 
 A new modifier is added with the markup that first needs it, and with a unit
 test of the classes it writes.

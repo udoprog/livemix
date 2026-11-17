@@ -1,5 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
+@use 'theme';
 
 .tool-band {
     display: flex;
@@ -70,6 +71,20 @@ block-row.segmented.tool-band-part {
     min-width: 0;
 }
 
+.action-row.overlay {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    flex-wrap: nowrap;
+    gap: $padding-sm;
+    padding: 0 $padding-sm 0 $padding;
+    border-radius: 0 $border-radius-xl $border-radius-xl 0;
+    background:
+        linear-gradient(var(--removed-actions-tint, transparent), var(--removed-actions-tint, transparent)),
+        $input-background-color;
+    opacity: var(--removed-actions-opacity, 0);
+}
+
 .well {
     @include well;
 
@@ -84,4 +99,27 @@ block-row.segmented.tool-band-part {
     height: $bar-control;
     min-height: $bar-control;
     padding: 0 $padding;
+}
+
+.btn.btn-danger.bar-action {
+    width: auto;
+    height: $menu-row-height;
+    min-height: $menu-row-height;
+    gap: $padding;
+    padding: 0 $padding-lg;
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+    color: $text-color;
+    font-size: $font-size-menu;
+    font-weight: 500;
+
+    --icon-color: #{$hint-color};
+
+    &:not(.disabled):hover {
+        background: theme.alpha($danger-color, 18%);
+        color: $danger-color;
+
+        --icon-color: #{$danger-color};
+    }
 }
