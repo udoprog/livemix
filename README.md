@@ -12,18 +12,18 @@ Open **Help** in the toolbar's windows menu for the
 The server and the web frontend run as two processes. In separate terminals:
 
 ```
-# Backend: use the fixed address expected by Trunk's proxy.
+# Backend: use the fixed address expected by trug's proxies.
 LIVEMIX_DEV_ORIGIN=http://localhost:8080 cargo run -p livemix -- --bind localhost:8140
 
-# The frontend: serves the UI and proxies `/ws` to the backend (see Trunk.toml).
-trunk serve
+# The frontend: serves the UI and proxies `/ws` to the backend (see Trug.toml).
+trug serve
 ```
 
 Then open `http://localhost:8080`. Set `LIVEMIX_DEV_ORIGIN` to the exact frontend
 origin if you change its hostname or port. This optional development exception
 only accepts loopback origins over loopback connections; forwarded headers are
 not trusted. The dev build does not embed the frontend, so no
-`trunk build` is needed first; edit and reload.
+`trug build` is needed first; edit and reload.
 
 Only one livemix runs per desktop session. A second launch opens the existing
 instance. For a secondary development desk on Linux, use `--no-single-instance`,
@@ -48,15 +48,15 @@ cargo run -p livemix -- --bind localhost:8141 --no-single-instance \
     --db "$scratch_desk/desk.db"
 ```
 
-In another terminal at the repository root, copy the Trunk config and adjust its
-existing WebSocket proxy:
+In another terminal at the repository root, copy the trug config and point its
+`/ws` and `/tracks` proxies at the secondary backend:
 
 ```sh
-sed 's|ws://localhost:8140/ws|ws://localhost:8141/ws|' Trunk.toml > Trunk.secondary.toml
-trunk serve --config Trunk.secondary.toml --port 8081 --no-autoreload
+sed 's|localhost:8140|localhost:8141|' Trug.toml > Trug.secondary.toml
+trug serve --config Trug.secondary.toml --port 8081 --no-watch
 ```
 
-Stop both processes when finished and remove `Trunk.secondary.toml`. Keep the
+Stop both processes when finished and remove `Trug.secondary.toml`. Keep the
 scratch directory if you want to retain that desk's database and recordings.
 
 ## Shipping a single binary
@@ -66,7 +66,7 @@ server so it ships as one self-contained executable. Build the frontend first,
 then the binary with the feature:
 
 ```
-trunk build --release
+trug build --release
 cargo build -p livemix --release --features bundle
 ```
 

@@ -14,7 +14,7 @@
 #
 # So the tree is mirrored onto the guest's own disk first, which robocopy does in
 # about ten seconds cold and a fraction of that afterwards. It also keeps every
-# generated file a Windows build writes — trunk's `dist`, the `.scss` name lists
+# generated file a Windows build writes — trug's `dist`, the `.scss` name lists
 # — on the guest instead of in the Linux checkout.
 #
 # The target directory is on E: rather than C: because C: has about two gigabytes
@@ -50,7 +50,7 @@ Cargo output streams back here and the exit status is cargo's.
   -t, --test       cargo test instead of building (e2e excluded: it wants a browser)
   -w, --wasm       cargo check the frontend for wasm32 instead of building
   -r, --release    release profile
-  -b, --bundle     trunk build first, and build livemix with --features bundle
+  -b, --bundle     trug build first, and build livemix with --features bundle
   -S, --no-sync    build what is already on the guest, without mirroring first
       --clean      delete the guest's target directory before building
   -n, --dry-run    print the PowerShell that would run, and stop
@@ -97,7 +97,7 @@ if [[ -t 1 ]]; then
 fi
 
 # The frontend is embedded from `crates/web/dist` by a path fixed in an
-# attribute, so a bundled build has to have trunk write it there first.
+# attribute, so a bundled build has to have trug write it there first.
 features=()
 if [[ $bundle == true ]]; then
     features=(--features bundle)
@@ -141,7 +141,7 @@ step() {
 
 case $action in
     build) cargo=(cargo build "${color[@]}" "${profile[@]}" -p livemix "${features[@]}") ;;
-    # `web` is compiled for wasm32 by trunk and `e2e` drives a real Firefox;
+    # `web` is compiled for wasm32 by trug and `e2e` drives a real Firefox;
     # neither is what a native check is asking about.
     check) cargo=(cargo check "${color[@]}" "${profile[@]}" --workspace --all-targets --exclude web --exclude e2e) ;;
     test) cargo=(cargo test "${color[@]}" "${profile[@]}" --workspace --exclude e2e) ;;
@@ -158,7 +158,7 @@ if [[ $sync == true ]]; then
 
     # `/XD target .git .jj` — the Linux `target/` is sixteen gigabytes of the
     # wrong platform's objects and the histories are not something a compiler
-    # reads. `dist` is excluded so a `trunk build` done on the guest survives the
+    # reads. `dist` is excluded so a `trug build` done on the guest survives the
     # next mirror rather than being deleted by `/MIR` for not existing here.
     #
     # robocopy answers a bitfield, not a status: under 8 is some flavour of
@@ -182,7 +182,7 @@ if [[ $clean == true ]]; then
 fi
 
 if [[ $bundle == true && $action != wasm ]]; then
-    step trunk build "${profile[@]}"
+    step trug build "${profile[@]}"
 fi
 
 step "${cargo[@]}" "${passthrough[@]}"

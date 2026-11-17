@@ -23,3 +23,7 @@ command_arguments = ["run", "-p", "tools", "--", "scss"]
 rewrite = "/ws"
 backend = "ws://localhost:8140/ws"
 ws = true
+
+[[proxy]]
+rewrite = "/tracks"
+backend = "http://localhost:8140/tracks"
