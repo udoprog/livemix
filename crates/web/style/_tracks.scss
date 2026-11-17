@@ -14,15 +14,6 @@
 
 .tracks-zoom {
     margin-left: auto;
-
-    .tracks-span {
-        background: transparent;
-        box-shadow: none;
-        color: $hint-color;
-        font-family: $font-stack;
-        font-size: $font-size-form;
-        font-weight: 500;
-    }
 }
 
 .tracks-said {
@@ -37,6 +28,12 @@
     @include control-height;
 
     min-width: 5ch;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
+    font-family: $font-stack;
+    font-size: $font-size-form;
+    font-weight: 500;
 }
 
 .tracks-split {
@@ -357,22 +354,20 @@
     gap: $padding-xxs;
 }
 
-.tracks-lane.aimed {
-    .tracks-head {
-        background: $hover-background-color;
-        box-shadow: inset 2px 0 0 0 $primary-color;
-    }
+.tracks-head.aimed {
+    background: $hover-background-color;
+    box-shadow: inset 2px 0 0 0 $primary-color;
 
-    .tracks-head.coloured {
+    &.coloured {
         background: port-wash($port-tint-keen);
-    }
-
-    .tracks-timeline {
-        background: theme.alpha($primary-color, 5%);
     }
 }
 
-.tracks-lane.muted .tracks-take {
+.tracks-timeline.aimed {
+    background: theme.alpha($primary-color, 5%);
+}
+
+.tracks-take.silenced {
     opacity: 0.4;
 }
 
@@ -536,9 +531,13 @@ $take-band: $padding-lg;
     display: block;
     height: 72px;
     background: $sunken-color;
-    border-radius: $border-radius;
+    border-radius: $border-radius-lg;
     overflow: hidden;
     cursor: ew-resize;
+
+    &:focus-visible {
+        outline: 2px solid $primary-color;
+    }
 }
 
 .tracks-take-player-scroll {
@@ -555,10 +554,10 @@ $take-band: $padding-lg;
     height: 100%;
     min-width: 100%;
     touch-action: none;
-}
 
-.tracks-take-player-waveform.zoomed .tracks-take-player-track {
-    touch-action: pan-x;
+    &.zoomed {
+        touch-action: pan-x;
+    }
 }
 
 .tracks-take-player-head {

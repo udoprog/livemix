@@ -67,6 +67,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
         detail: (!props.open).then(|| props.summary.clone()),
         actions: html! { <>{props.actions.clone()}{toggle}</> },
         test: props.test.clone(),
+        inset: false,
     };
 
     html! {

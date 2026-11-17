@@ -72,6 +72,8 @@ pub(crate) struct SectionHead {
     pub(crate) detail: Option<Html>,
     pub(crate) actions: Html,
     pub(crate) test: Option<AttrValue>,
+    /// Standing on the icon column, as a form row does.
+    pub(crate) inset: bool,
 }
 
 impl SectionHead {
@@ -94,7 +96,7 @@ impl SectionHead {
         });
 
         html! {
-            <div class="section-head" data-test={self.test}>
+            <div class={classes!("section-head", self.inset.then_some("inset"))} data-test={self.test}>
                 <span class={title}>{self.title}</span>
                 {detail}
                 {self.actions}

@@ -11,7 +11,6 @@
     overflow: auto;
 }
 
-.player-identity { display: flex; align-items: center; gap: $padding-sm; @include inset; }
 .player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; font-size: $font-size-subject; }
 .player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
 .player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
@@ -34,16 +33,11 @@
 .player-deaf-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; --icon-color: #{$warning-color}; }
 
 .player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
-.player-playlist-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: $padding-lg; margin-bottom: $padding; @include inset; }
-.player-playlist-heading label { display: inline-flex; align-items: center; gap: $padding; color: $hint-color; font-size: $font-size-detail; }
 .player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-clock > span { color: $hint-color; font-size: $font-size-detail; }
-.player-zoom { display: flex; gap: $padding-sm; }
-.player-page .player-transport .btn.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
+.btn.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
 .action-spinner { animation: workspace-spin 1s linear infinite; }
 .player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
-.player-page .tracks-take-player-waveform { border-radius: $border-radius-lg; }
-.player-page .tracks-take-player-waveform:focus-visible { outline: 2px solid $primary-color; }
 @media (prefers-reduced-motion: reduce) {
     .action-spinner { animation-duration: 2.5s; }
 }
@@ -63,17 +57,6 @@
     font-size: $font-size-detail;
 
     @include truncate;
-}
-
-.player-transport {
-    display: flex;
-    align-items: center;
-    gap: $padding-lg;
-    flex-wrap: wrap;
-
-    > .transport-clock {
-        white-space: nowrap;
-    }
 }
 
 .take-playlist {
@@ -175,12 +158,6 @@
     grid-column: 2 / 4;
     color: $hint-color;
     font-style: italic;
-}
-
-.take-playlist-summary {
-    color: $hint-color;
-    font-size: $font-size-detail;
-    font-variant-numeric: tabular-nums;
 }
 
 .take-playlist-empty {

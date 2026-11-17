@@ -745,7 +745,7 @@ impl WindowManager {
                 >
                     <span
                         ref={waveform.track.clone()}
-                        class="tracks-take-player-track"
+                        class={classes!("tracks-take-player-track", (zoom > 1.0).then_some("zoomed"))}
                         data-test="take-player-track"
                         style={format!("width: {:.4}%", zoom * 100.0)}
                         {onpointerdown}
@@ -817,7 +817,7 @@ impl WindowManager {
         let follow = self.l10n.text("player-follow");
 
         html! {
-            <div class="player-zoom" role="group" aria-label={self.l10n.text("player-zoom")}>
+            <row class="gap-sm" role="group" aria-label={self.l10n.text("player-zoom")}>
                 {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
                 {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
@@ -833,7 +833,7 @@ impl WindowManager {
                 >
                     <icon name="viewfinder-circle" />
                 </button>
-            </div>
+            </row>
         }
     }
 

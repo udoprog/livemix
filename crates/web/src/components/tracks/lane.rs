@@ -340,11 +340,8 @@ impl Tracks {
 
         let head_anchor = self.lane_anchor(track_id);
 
-        let lane_class = classes!(
-            "tracks-lane",
-            (self.track == Some(track_id)).then_some("aimed"),
-            self.silenced(tracks, track).then_some("muted"),
-        );
+        let aimed = self.track == Some(track_id);
+        let silenced = self.silenced(tracks, track);
 
         let carry = self.lane_drag;
 
@@ -359,13 +356,14 @@ impl Tracks {
                 .is_some_and(|drag| drag.landing == Some(track_id))
                 .then_some("drop-target"),
             (track.style.color != api::Color::EMPTY).then_some("coloured"),
+            aimed.then_some("aimed"),
         );
 
         let (placed, stacked) = self.arranged(tracks, track, lane);
 
         let takes = placed
             .into_iter()
-            .map(|(take, row)| self.take(ctx, track, take, row, stacked))
+            .map(|(take, row)| self.take(ctx, track, take, row, stacked, silenced))
             .collect::<Html>();
         let library_ghost = self
             .library_drag
@@ -374,7 +372,7 @@ impl Tracks {
 
         html! {
             <section
-                class={lane_class}
+                class="tracks-lane"
                 {style}
                 data-test="lane"
                 key={track_id}
@@ -429,7 +427,7 @@ impl Tracks {
                         onpointercancel={presses.cancel_head.clone()}
                     />
                 </column>
-                <section class="tracks-timeline" onwheel={presses.wheel.clone()}>
+                <section class={classes!("tracks-timeline", aimed.then_some("aimed"))} onwheel={presses.wheel.clone()}>
                     {self.grid_marks()}
                     {library_ghost}
                     {takes}

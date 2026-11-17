@@ -28,7 +28,9 @@ use super::{
     RelatedToolbar, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
     player_target, timecode,
 };
-use crate::components::{RoutePicker, Swatch, insertion_choices, synced_recording_name};
+use crate::components::{
+    RoutePicker, SectionHead, Swatch, ToolBand, insertion_choices, synced_recording_name,
+};
 use crate::error::{Error, Message};
 use crate::l10n::Value;
 use crate::state::recording_player_target;
@@ -1021,7 +1023,7 @@ impl WindowManager {
         html! {
             <div class="player-page" tabindex="-1" {onkeydown}>
                 {toolbar}
-                <div class="player-identity">
+                <row class="center gap-sm inset">
                     <data class="player-title" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
                             <strong class="player-track" data-test="take-player-name">
@@ -1033,9 +1035,9 @@ impl WindowManager {
                             <span class="player-file primary">{shown}</span>
                         }
                     </data>
-                </div>
+                </row>
                 {self.player_waveform_view(ctx)}
-                <div class="player-transport">
+                <div class={ToolBand::new().classes()}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
                     <button type="button" class={classes!("btn", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}
@@ -1423,20 +1425,21 @@ impl WindowManager {
 
         html! {
             <section class="player-playlist">
-                <div class="player-playlist-heading">
-                    <strong class="section-label">{self.l10n.text("take-playlist")}</strong>
-                    if !playlist.is_empty() {
-                        <span class="take-playlist-summary" data-test="take-playlist-summary">
-                            {self.l10n.msg(
-                                "take-playlist-summary",
-                                &args([
-                                    ("count", Value::from(playlist.len())),
-                                    ("length", Value::from(timecode(total))),
-                                ]),
-                            )}
-                        </span>
-                    }
-                </div>
+                {SectionHead {
+                    title: html! { {self.l10n.text("take-playlist")} },
+                    detail: (!playlist.is_empty()).then(|| html! {
+                        {self.l10n.msg(
+                            "take-playlist-summary",
+                            &args([
+                                ("count", Value::from(playlist.len())),
+                                ("length", Value::from(timecode(total))),
+                            ]),
+                        )}
+                    }),
+                    actions: Html::default(),
+                    test: None,
+                    inset: true,
+                }.render()}
                 if playlist.is_empty() {
                     <p class="take-playlist-empty" data-test="take-playlist-empty">
                         {self.l10n.text("take-playlist-empty")}

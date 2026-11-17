@@ -7,7 +7,9 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{Block, ControlAddress, GridMenu, PressReadout, block_row};
+use crate::components::{
+    Block, ControlAddress, GridMenu, PressReadout, ToolBandPart, block_row_of,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{GlobalSamples, Listener};
@@ -387,7 +389,7 @@ impl Component for TransportBar {
 
         html! {
             <row class={classes!("center", "transport", ctx.props().class.clone())}>
-                {block_row([rewind, play, stop, record, returns])}
+                {block_row_of([rewind, play, stop, record, returns], classes!("transport-keys"))}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}
                 {self.panic()}
@@ -413,19 +415,22 @@ impl TransportBar {
             return Html::default();
         }
 
-        block_row([Block::new(
-            "panic",
-            "midi-panic",
-            self.l10n.text("transport-panic-hint"),
+        block_row_of(
+            [Block::new(
+                "panic",
+                "midi-panic",
+                self.l10n.text("transport-panic-hint"),
+            )
+            .icon("exclamation-circle")
+            .address(
+                ControlAddress::Global {
+                    control: api::GlobalControl::MidiPanic,
+                },
+                &self.global,
+            )
+            .onclick(self.presses.panic.clone())],
+            ToolBandPart::new().classes(),
         )
-        .icon("exclamation-circle")
-        .address(
-            ControlAddress::Global {
-                control: api::GlobalControl::MidiPanic,
-            },
-            &self.global,
-        )
-        .onclick(self.presses.panic.clone())])
     }
 
     fn bars(&self, seconds: f64) -> Html {

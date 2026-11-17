@@ -7,7 +7,7 @@
 
 .transport-clock {
     @include reading;
-    @include control-height;
+    @include soft-clock;
 
     min-width: 11ch;
 }
@@ -20,9 +20,6 @@
 }
 
 input.transport-clock {
-    color: $text-color;
-    font-size: inherit;
-
     &:focus {
         outline: none;
 
@@ -40,25 +37,11 @@ input.transport-clock {
 
     padding-inline-start: $padding-xl;
     box-shadow: inset $ring-width 0 0 0 $border-color;
+}
 
-    > block-row {
-        width: 11rem;
-        min-width: 0;
-    }
+block-row.transport-keys {
+    width: 11rem;
+    min-width: 0;
 
-    > block-row.segmented {
-        @include bare-blocks;
-    }
-
-    > .transport-clock {
-        @include soft-clock;
-    }
-
-    > block-row:has(> block.panic) {
-        width: auto;
-
-        > block {
-            @include control-min-width;
-        }
-    }
+    @include bare-blocks;
 }

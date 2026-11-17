@@ -109,6 +109,7 @@ impl Tracks {
         take: Placed<'_>,
         row: usize,
         stacked: usize,
+        silenced: bool,
     ) -> Html {
         let Placed { snippet, at, .. } = take;
         let snippet_id = snippet.id;
@@ -143,6 +144,7 @@ impl Tracks {
             (!fits).then_some("mismatched"),
             problem.is_some().then_some("no-audio"),
             snippet.muted.then_some("muted"),
+            silenced.then_some("silenced"),
         );
 
         let recording = snippet.recording;
