@@ -16,6 +16,9 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     /// row is tight and the pictures carry it, the titles saying the rest.
     #[prop_or(true)]
     pub(crate) named: bool,
+    /// Whether the row grows with its parent instead of keeping its own size.
+    #[prop_or_default]
+    pub(crate) stretch: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
     #[prop_or_default]
@@ -67,7 +70,7 @@ where
 
     html! {
         <block-row
-            class={classes!("segmented", "fixed", props.class.clone())}
+            class={classes!("segmented", (!props.stretch).then_some("fixed"), props.class.clone())}
             role="group"
             aria-label={props.prompt.clone()}
             data-test={props.test.clone()}

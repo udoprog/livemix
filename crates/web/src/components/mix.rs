@@ -1190,6 +1190,7 @@ impl Mix {
                         current={config.page_size}
                         options={sizes}
                         prompt={self.l10n.text("mix-page-size")}
+                        stretch=true
                         class="choice-track mix-page-sizes"
                         onchange={on_size}
                         test="mix-page-size"
