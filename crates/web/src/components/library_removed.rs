@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
+use plinth::{Align, Gap, Justify, cluster, stack};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -420,7 +421,7 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <row key={format!("{file}#{:?}", take.recording_id)} class={classes!("center", "library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class="library-recording-name">{self.shown(&key)}</span>
                     </button>
@@ -449,12 +450,12 @@ impl Component for LibraryRemoved {
                             <icon name="x-circle" />
                         </button>
                     </span>
-                </row>
+                </div>
             }
         });
 
         html! {
-            <column class="gap-sm library-removed" data-test="library-removed">
+            <div class={classes!(stack(Gap::Snug), "library-removed")} data-test="library-removed">
                 <div class="browse-head trailing">
                     <button type="button" class="btn quiet row-press" data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
                         <icon name="arrow-left" />
@@ -485,9 +486,9 @@ impl Component for LibraryRemoved {
                         size={self.l10n.text("retired-column-size")}
                         onsort={link.callback(Msg::Sort)}
                     />
-                    <column class="gap-none">{for rows}</column>
+                    <div class={stack(Gap::None)}>{for rows}</div>
                 }
-            </column>
+            </div>
         }
     }
 }

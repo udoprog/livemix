@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
-use plinth::PanelGround;
+use plinth::{Align, Gap, Justify, PanelGround, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -835,7 +835,7 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <row class={classes!("joined-cell", "coloured", "center", narrowed.then_some("active"))}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", narrowed.then_some("active"))}>
                     <span class="controller-dot" aria-hidden="true" />
                     <ControllerName
                         controller={id}
@@ -851,7 +851,7 @@ impl Controllers {
                         {self.l10n.text(protocol_key(held.protocol))}
                     </span>
                     <ControllerMeters controller={id} line=true class="controller-hit" />
-                </row>
+                </div>
                 if let Some(control) = side(&self.global, id, Direction::Input) {
                     {self.device_problem_badge(
                         control,
@@ -956,18 +956,18 @@ impl Controllers {
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <row class="joined-cell center">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell")}>
                     <icon name="globe-alt" aria-hidden="true" />
                     <span class="fill">{name}</span>
-                    <row class="joined-facts center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
                         <span class="joined-fact" data-test="controller-from">
                             {self.l10n.msg(
                                 "controllers-from",
                                 &args([("machine", machine.to_string())]),
                             )}
                         </span>
-                    </row>
-                </row>
+                    </div>
+                </div>
                 <Toggle
                     class={classes!("btn", "joined-press", local.is_some().then_some("active"))}
                     test="controller-listen"

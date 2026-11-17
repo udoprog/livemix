@@ -167,8 +167,7 @@
     }
 }
 
-.window-title,
-.window-title.center {
+.window-title {
     align-items: stretch;
     gap: $bar-gap;
     min-height: $heading-row-height;

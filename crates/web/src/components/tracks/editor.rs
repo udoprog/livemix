@@ -23,6 +23,7 @@
 
 use super::*;
 use crate::components::band_part;
+use plinth::{Align, Gap, Justify, cluster, stack};
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
@@ -376,7 +377,7 @@ impl Tracks {
         editing: Editing,
     ) -> Html {
         html! {
-            <column class="tracks-editor-head gap-sm">
+            <div class={classes!(stack(Gap::Snug), "tracks-editor-head")}>
                 <span class="tracks-name tracks-editor-name" data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
@@ -384,7 +385,7 @@ impl Tracks {
                 <span class="tracks-keys" data-test="note-keys">
                     {self.editor_keys(ctx, pitch)}
                 </span>
-            </column>
+            </div>
         }
     }
 
@@ -463,9 +464,9 @@ impl Tracks {
         };
 
         html! {
-            <column class="tracks-editor-take-facts gap-sm" data-test="note-editor-take">
+            <div class={classes!(stack(Gap::Snug), "tracks-editor-take-facts")} data-test="note-editor-take">
                 if let Some(recording) = recording {
-                    <row class="center gap-sm">
+                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                         <data
                             class="tracks-editor-file fill"
                             data-test="note-editor-file"
@@ -480,7 +481,7 @@ impl Tracks {
                             copy_test="note-editor-copy-path"
                             reveal_test="note-editor-reveal"
                         />
-                    </row>
+                    </div>
                 }
                 <div class="segmented-column format" data-test="note-editor-take-info">
                     {field(
@@ -502,7 +503,7 @@ impl Tracks {
                         Some(AttrValue::from(hint)),
                     )}
                 </div>
-            </column>
+            </div>
         }
     }
 

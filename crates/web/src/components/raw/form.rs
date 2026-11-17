@@ -8,6 +8,7 @@ use api::Value;
 use api::schema::{Field, Schema, Type, Union, Variant};
 use musli::alloc::Global;
 use musli::value::Any;
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::components::{Choice, Number, NumberField, Select, Switch, TextInput};
@@ -599,9 +600,9 @@ impl Form<'_> {
     /// The whole form for a value of the structured type `ty`.
     pub(super) fn view(&self, ty: &Type, tree: &Tree) -> Html {
         html! {
-            <column class="raw-form gap-sm" data-test="raw-form">
+            <div class={classes!(stack(Gap::Snug), "raw-form")} data-test="raw-form">
                 {self.body(ty, tree, &[])}
-            </column>
+            </div>
         }
     }
 
@@ -638,12 +639,12 @@ impl Form<'_> {
 
                 html! {
                     <>
-                        <row class="raw-form-line center gap-sm wrap" data-test="raw-form-field" data-path={spelled(&at)}>
+                        <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled(&at)}>
                             <span class="raw-form-label">{union.tag.clone()}</span>
-                            <row class="raw-form-control center gap-sm">
+                            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
                                 {self.variant(union, variant, path)}
-                            </row>
-                        </row>
+                            </div>
+                        </div>
 
                         if let Some(variant) = variant {
                             {self.members(&variant.fields, tree, path)}
@@ -760,10 +761,10 @@ impl Form<'_> {
 
         let Some(typed) = Typed::of(self.schema, ty) else {
             return html! {
-                <row class="raw-form-line center gap-sm wrap" data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled}>
                     {label}
                     {presses}
-                </row>
+                </div>
             };
         };
 
@@ -778,22 +779,22 @@ impl Form<'_> {
             });
 
             return html! {
-                <row class="raw-form-line center gap-sm wrap" data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled}>
                     {label}
-                    <row class="raw-form-control center gap-sm">
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
                         {scalar(self.l10n, typed, present.and_then(Tree::leaf), onset)}
                         {clear}
                         {presses}
-                    </row>
-                </row>
+                    </div>
+                </div>
             };
         };
 
         let Some(tree) = present else {
             return html! {
-                <row class="raw-form-line center gap-sm wrap" data-test="raw-form-field" data-path={spelled.clone()}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled.clone()}>
                     {label}
-                    <row class="raw-form-control center gap-sm">
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
                         <button
                             type="button"
                             class="raw-form-add raw-form-fill"
@@ -804,24 +805,24 @@ impl Form<'_> {
                             <span>{self.l10n.msg("raw-form-fill", &args([("field", spelled)]))}</span>
                         </button>
                         {presses}
-                    </row>
-                </row>
+                    </div>
+                </div>
             };
         };
 
         html! {
-            <column class="raw-form-group gap-sm" data-test="raw-form-field" data-path={spelled}>
-                <row class="raw-form-line center gap-sm">
+            <div class={classes!(stack(Gap::Snug), "raw-form-group")} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-line")}>
                     {label}
-                    <row class="raw-form-control raw-form-end center gap-sm">
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control", "raw-form-end")}>
                         {clear}
                         {presses}
-                    </row>
-                </row>
-                <column class="raw-form-body gap-sm">
+                    </div>
+                </div>
+                <div class={classes!(stack(Gap::Snug), "raw-form-body")}>
                     {self.body(inner, tree, path)}
-                </column>
-            </column>
+                </div>
+            </div>
         }
     }
 

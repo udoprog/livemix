@@ -45,9 +45,6 @@ pub(crate) use self::midi_monitor::MidiMonitor;
 mod block;
 pub(crate) use self::block::{Block, block_row, block_row_of, menu_row, menu_row_middle};
 
-mod layout;
-pub(crate) use self::layout::{col, col_with, row_with};
-
 mod primitives;
 pub(crate) use self::primitives::{SectionHead, SelectionBar, Well, band_part};
 

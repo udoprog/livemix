@@ -9,7 +9,7 @@ use api::{
 };
 use musli_web::web03::prelude::*;
 
-use plinth::PanelGround;
+use plinth::{Align, Gap, Justify, PanelGround, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -1896,7 +1896,7 @@ impl Component for Routing {
         };
 
         html! {
-            <column>
+            <div class={stack(Gap::Tight)}>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
                     host={props.menus.clone()}
@@ -1927,7 +1927,7 @@ impl Component for Routing {
                 {self.line_menu(ctx)}
                 {self.cell_menu(ctx)}
                 {self.add_menu(ctx)}
-            </column>
+            </div>
         }
     }
 }
@@ -3673,8 +3673,8 @@ impl Routing {
         };
 
         html! {
-            <row
-                class="wrap center gap-sm"
+            <div
+                class={cluster(Gap::Snug, Justify::Start, Align::Center, true, false)}
                 data-test="routing-filters"
                 data-axis={axis.test()}
             >
@@ -3703,7 +3703,7 @@ impl Routing {
                 {narrowed_effect}
                 {narrowed_chain}
                 {clear}
-            </row>
+            </div>
         }
     }
 

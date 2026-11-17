@@ -11,6 +11,7 @@ use super::{
     SessionId, Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind,
     WindowManager, args, classes, controllers, html, menu_key, nodes,
 };
+use plinth::{Align, Gap, Justify, cluster, stack};
 
 impl WindowManager {
     /// The window's own menu, put up by a right-click on its titlebar or on a
@@ -415,10 +416,10 @@ impl WindowManager {
 
         let title = tabs.is_none().then(|| {
             html! {
-                <row class="window-title-lone center">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "window-title-lone")}>
                     {self.window_icon(kind)}
                     <span class="window-title-text lone">{self.window_title(kind)}</span>
-                </row>
+                </div>
             }
         });
 
@@ -431,7 +432,7 @@ impl WindowManager {
             (
                 classes!(
                     "window",
-                    "gap-none",
+                    stack(Gap::None),
                     "window-maximized",
                     dragging.then_some("window-dragging"),
                 ),
@@ -441,7 +442,7 @@ impl WindowManager {
             (
                 classes!(
                     "window",
-                    "gap-none",
+                    stack(Gap::None),
                     "window-floating",
                     dragging.then_some("window-dragging"),
                 ),
@@ -456,7 +457,11 @@ impl WindowManager {
             )
         } else {
             (
-                classes!("window", "gap-none", dragging.then_some("window-dragging")),
+                classes!(
+                    "window",
+                    stack(Gap::None),
+                    dragging.then_some("window-dragging")
+                ),
                 share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
         };
@@ -497,20 +502,19 @@ impl WindowManager {
         });
 
         html! {
-            <column
+            <div
                 key={id.get()}
                 data-window={self.window_key(kind)}
                 {class}
                 style={style}
                 ref={self.window_ref(id)}
             >
-                <column class="window-panel gap-none" onmousedown={on_focus}>
-                    <row
+                <div class={classes!(stack(Gap::None), "window-panel")} onmousedown={on_focus}>
+                    <div
                         class={classes!(
+                            cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
                             "window-title",
-                            "center",
-                            joining.then_some("window-joining"),
-                        )}
+                            joining.then_some("window-joining"))}
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
                         onauxclick={on_aux_close}
@@ -558,12 +562,12 @@ impl WindowManager {
                             }
                             {close}
                         </span>
-                    </row>
+                    </div>
                     {self.window_bar(id)}
                     {Html::VRef(self.body_host(id).into())}
                     {resize_handles}
-                </column>
-            </column>
+                </div>
+            </div>
         }
     }
 
@@ -943,10 +947,10 @@ impl WindowManager {
             .and_then(|drag| self.kind(drag.id))
             .map(|kind| {
                 html! {
-                    <row key="tab-ghost" class="tab tab-ghost center" aria-hidden="true">
+                    <div key="tab-ghost" class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "tab", "tab-ghost")} aria-hidden="true">
                         {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
-                    </row>
+                    </div>
                 }
             });
 
@@ -1021,17 +1025,16 @@ impl WindowManager {
             };
 
             tabs.push(html! {
-                <row
+                <div
                     key={id.get() as u128}
                     role="tab"
                     tabindex="0"
                     ref={self.tab_ref(id)}
                     class={classes!(
+                        cluster(Gap::Normal, Justify::Start, Align::Center, false, false),
                         "tab",
-                        "center",
                         (front == Some(id)).then_some("active"),
-                        (carried == Some(id)).then_some("tab-dragging"),
-                    )}
+                        (carried == Some(id)).then_some("tab-dragging"))}
                     aria-selected={(front == Some(id)).to_string()}
                     data-tab={self.window_key(kind)}
                     title={self.window_title(kind)}
@@ -1047,7 +1050,7 @@ impl WindowManager {
                     {self.window_icon(kind)}
                     <span class="tab-text">{self.window_title(kind)}</span>
                     {close}
-                </row>
+                </div>
             });
         }
 
@@ -1063,20 +1066,19 @@ impl WindowManager {
         let strip = self.strip_ref(front);
 
         Some(html! {
-            <row
+            <div
                 ref={strip.clone()}
                 class={classes!(
+                    cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
                     "window-tabs",
-                    "center",
                     fit.and_then(|fit| fit.class()),
-                    hidden.classes(),
-                )}
+                    hidden.classes())}
                 role="tablist"
                 onwheel={super::tab_fit::onwheel(strip)}
                 onscroll={ctx.link().callback(move |_: web_sys::Event| Msg::TabsScrolled(front))}
             >
                 { for tabs }
-            </row>
+            </div>
         })
     }
 }

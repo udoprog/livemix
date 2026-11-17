@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use api::{BusId, ConfigKey, PortId, SessionId, TutorialConfig};
 use musli_web::web03::prelude::*;
+use plinth::{Gap, stack};
 use yew::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
@@ -2213,7 +2214,7 @@ impl Component for App {
                                 toolbar={self.toolbar.clone()}
                             />
 
-                            <column key="app-notices" class="center app-notices">
+                            <div key="app-notices" class={classes!(stack(Gap::Tight), "app-notices")}>
                                 <PersistNotice />
 
                                 if self.mismatch {
@@ -2234,7 +2235,7 @@ impl Component for App {
                                         </button>
                                     </Banner>
                                 }
-                            </column>
+                            </div>
 
                             if ready || self.ever_ready {
                                 <WindowManager

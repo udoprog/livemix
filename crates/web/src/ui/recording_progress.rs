@@ -1,3 +1,4 @@
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -51,7 +52,7 @@ pub(crate) fn recording_progress(props: &Props) -> Html {
         .map(|p| (100.0 * p.frames.min(p.total_frames) as f64 / p.total_frames as f64).to_string());
 
     html! {
-        <row class="center wrap gap-lg recording-progress" data-test="recording-progress" data-recording-id={props.recording_id.to_string()} aria-busy="true">
+        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, true, false), "recording-progress")} data-test="recording-progress" data-recording-id={props.recording_id.to_string()} aria-busy="true">
             if !props.compact { <span>{label.clone()}</span> }
             if operation.progress.is_some() {
                 <progress class="recording-progress-bar" max="100" value={value} aria-label={label} />
@@ -61,6 +62,6 @@ pub(crate) fn recording_progress(props: &Props) -> Html {
             if let Some(value) = measured.filter(|_| !saving) {
                 <span>{format!("{}%", (u128::from(value.frames.min(value.total_frames)) * 100) / u128::from(value.total_frames))}</span>
             }
-        </row>
+        </div>
     }
 }

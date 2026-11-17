@@ -1,6 +1,7 @@
 //! The mixer's configuration strip: settings worth reaching from the mixer
 //! itself, standing in one row above the strips.
 
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -108,13 +109,13 @@ impl Component for ConfigStrip {
         });
 
         html! {
-            <row class="config-strip wrap center gap-sm" data-test="config-strip">
+            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "config-strip")} data-test="config-strip">
                 <span class="config-strip-label">
                     <icon name="clock" class="config-strip-glyph" aria-hidden="true" />
                     <span>{self.l10n.text("config-strip-latency")}</span>
                 </span>
                 {for switches}
-            </row>
+            </div>
         }
     }
 }

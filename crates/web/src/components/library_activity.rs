@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -311,7 +312,7 @@ impl Component for LibraryActivity {
                         } else {
                             <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
                         }
-                        <column class="gap-sm fill" data-test="library-activity-text">
+                        <div class={classes!(stack(Gap::Snug), "fill")} data-test="library-activity-text">
                             <span class="library-activity-file">{entry.label}</span>
                             if let Some(subject) = entry.subject {
                                 <span class="library-activity-subject">{subject}</span>
@@ -322,7 +323,7 @@ impl Component for LibraryActivity {
                             if !failed {
                                 <progress max="100" value={entry.progress.map(|progress| format!("{progress:.0}"))} aria-label={self.l10n.text("library-activity-progress")} />
                             }
-                        </column>
+                        </div>
                     </MenuItem>
                 }
             });
@@ -389,7 +390,7 @@ impl LibraryActivity {
             Report::Imports(_) => (
                 self.l10n.text("library-import-failures-title"),
                 html! { <ul class="library-failures">{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
-                    <li class="library-failure" data-test="library-import-failed-file"><column class="gap-sm"><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></column></li>
+                    <li class="library-failure" data-test="library-import-failed-file"><div class={stack(Gap::Snug)}><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></div></li>
                 }))}</ul> },
             ),
         };
@@ -438,13 +439,13 @@ impl LibraryActivity {
         });
         PortalHost::body().draw(html! {
             <dialog-overlay ref={self.report_overlay.clone()} data-test="library-failure-report" onclick={onscrim}>
-                <column class="dialog-panel projects-panel" role="dialog" aria-modal="true" aria-label={title.clone()} {onkeydown}>
-                    <row class="center dialog-head">
+                <div class={classes!(stack(Gap::Tight), "dialog-panel", "projects-panel")} role="dialog" aria-modal="true" aria-label={title.clone()} {onkeydown}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dialog-head")}>
                         <h2 class="fill dialog-title">{title}</h2>
                         <button ref={self.report_close.clone()} type="button" class="btn" data-test="library-failure-close" aria-label={self.l10n.text("dismiss")} onclick={ctx.link().callback(|_: MouseEvent| Msg::CloseReport)}><icon name="x-mark" /></button>
-                    </row>
+                    </div>
                     <div ref={self.report_list.clone()} class="library-failure-list" data-test="library-failure-list" tabindex="0">{content}</div>
-                </column>
+                </div>
             </dialog-overlay>
         })
     }

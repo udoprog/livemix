@@ -1,5 +1,6 @@
 //! The transport: rewind, play, stop, record, and where the playhead is.
 
+use plinth::{Align, Gap, Justify, cluster};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use yew::prelude::*;
@@ -386,7 +387,7 @@ impl Component for TransportBar {
         let seconds = self.seconds();
 
         html! {
-            <row class={classes!("center", "transport", ctx.props().class.clone())}>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "transport", ctx.props().class.clone())}>
                 {block_row_of([rewind, play, stop, record, returns], classes!("transport-keys"))}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}
@@ -395,7 +396,7 @@ impl Component for TransportBar {
                 if let Some(at) = self.grid_at {
                     <GridMenu {at} onclose={self.on_grid_close.clone()} />
                 }
-            </row>
+            </div>
         }
     }
 }

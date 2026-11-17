@@ -1,6 +1,7 @@
 //! DCAs: which fader this strip is connected to, and which strips a fader connects to.
 
 use api::{DcaId, DcaTarget};
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::components::EntityTable;
@@ -155,9 +156,9 @@ impl Dcas {
 
         html! {
             <div class="entity-row joined-row" data-test="dca-assigned" key={dca_id.to_string()}>
-                <row class="joined-cell coloured dca-cell center" style={dca.style.port_style()}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "dca-cell")} style={dca.style.port_style()}>
                     <span class="dca-cell-name">{name.clone()}</span>
-                </row>
+                </div>
 
                 <button
                     type="button"
@@ -247,19 +248,19 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
             >
-                <row class="center wrap fill gap-sm">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "fill")}>
                     <span class={classes!("member-token", class)}>{name}</span>
-                </row>
+                </div>
                 <icon class="menu-glyph" name="x-mark" />
             </MenuItem>
         }
     });
 
     html! {
-        <column data-test="dca-connect">
-            <column class="assign-rows gap-sm">
+        <div class={stack(Gap::Tight)} data-test="dca-connect">
+            <div class={classes!(stack(Gap::Snug), "assign-rows")}>
                 { for rows }
-            </column>
-        </column>
+            </div>
+        </div>
     }
 }

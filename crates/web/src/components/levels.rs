@@ -3,6 +3,7 @@
 
 use api::{BusId, ChainHost, Direction, PortId, SampleTarget};
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -93,15 +94,15 @@ impl Levels {
 
     fn row(&self, row: &Row) -> Html {
         html! {
-            <row class="levels-row center gap-sm inset" key={format!("{:?}", row.host)} data-test="levels-row">
-                <row class="levels-label center gap-sm">
+            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "levels-row", "inset")} key={format!("{:?}", row.host)} data-test="levels-row">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "levels-label")}>
                     <span class={classes!("levels-name", row.muted.then_some("muted"))}>{row.name.clone()}</span>
                     if row.muted {
                         <span class="levels-muted" data-test="levels-muted">{self.l10n.text("levels-muted")}</span>
                     }
-                </row>
+                </div>
                 <LineMeter class="levels-meter" target={Some(SampleTarget::Arriving { host: row.host })} />
-            </row>
+            </div>
         }
     }
 }
@@ -163,14 +164,14 @@ impl Component for Levels {
         let headings = ["levels-inputs", "levels-buses", "levels-outputs"];
 
         html! {
-            <column class="levels" data-test="levels">
+            <div class={classes!(stack(Gap::Tight), "levels")} data-test="levels">
                 {for self.sections.iter().zip(headings).filter(|(rows, _)| !rows.is_empty()).map(|(rows, heading)| html! {
-                    <column class="levels-section">
+                    <div class={classes!(stack(Gap::Tight), "levels-section")}>
                         <span class="levels-heading inset">{self.l10n.text(heading)}</span>
                         {for rows.iter().map(|row| self.row(row))}
-                    </column>
+                    </div>
                 })}
-            </column>
+            </div>
         }
     }
 

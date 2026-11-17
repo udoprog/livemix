@@ -7,6 +7,7 @@ use std::rc::Rc;
 use api::{Direction, GraphConfig, Insertion, SoloConfig};
 use musli::{Decode, Encode};
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -1135,7 +1136,7 @@ impl Component for Settings {
                     data-test="desk-import-file"
                     onchange={link.callback(|_: Event| Msg::DeskPicked)}
                 />
-                <column class="settings-tabs gap-sm">
+                <div class={classes!(stack(Gap::Snug), "settings-tabs")}>
                     <PageMenu<SettingsTab>
                         {current}
                         options={pages}
@@ -1145,7 +1146,7 @@ impl Component for Settings {
                         prompt={self.l10n.text("window-settings")}
                         onchange={link.callback(Msg::Pick)}
                     />
-                </column>
+                </div>
                 <div class="settings-page">{page}</div>
             </div>
         }
@@ -1878,7 +1879,7 @@ impl Settings {
             "peers-own-key",
             "peers-own-key-hint",
             html! {
-                <row class="form-reading-row wrap center gap-sm">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "form-reading-row")}>
                     <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
                     <button
                         type="button"
@@ -1890,7 +1891,7 @@ impl Settings {
                         <icon name="clipboard-document" aria-hidden="true" />
                         <span>{self.l10n.text("peers-copy-key")}</span>
                     </button>
-                </row>
+                </div>
             },
         );
 
@@ -2050,10 +2051,10 @@ impl Settings {
 
             html! {
                 <div class="entity-row joined-row" data-test="peer" key={id.to_string()}>
-                    <row class="joined-cell peer-cell center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "peer-cell")}>
                         <span class="joined-name" data-test="peer-name" title={name.clone()}>{name}</span>
 
-                        <row class="joined-facts center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
                             <span
                                 class={classes!("joined-fact", "peer-state", state.short())}
                                 data-test="peer-state"
@@ -2094,8 +2095,8 @@ impl Settings {
                                     {address}
                                 </span>
                             }
-                        </row>
-                    </row>
+                        </div>
+                    </div>
 
                     <button
                         ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
@@ -2416,7 +2417,7 @@ impl Settings {
                 "server-logs",
                 "server-logs-hint",
                 html! {
-                    <row class="form-reading-row wrap center gap-sm">
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "form-reading-row")}>
                         <button
                             type="button"
                             class="btn"
@@ -2436,7 +2437,7 @@ impl Settings {
                             <icon name="folder-open" aria-hidden="true" />
                             <span>{self.l10n.text("server-logs-open")}</span>
                         </button>
-                    </row>
+                    </div>
                 },
             )
         });
@@ -2587,13 +2588,13 @@ impl Settings {
             }
         } else {
             html! {
-                <column>
-                    <row class="center wrap gap-sm" data-test="solo-monitors">{for monitors}</row>
+                <div class={stack(Gap::Tight)}>
+                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, true, false)} data-test="solo-monitors">{for monitors}</div>
                     <Note
                         test="solo-monitor-listening"
                         text={self.l10n.text("solo-monitor-listening")}
                     />
-                </column>
+                </div>
             }
         };
 
@@ -3724,7 +3725,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
     let fill = f64::from(value - min) / f64::from((max - min).max(1)) * 100.0;
 
     html! {
-        <row class="center gap-lg">
+        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
                 class="form-range-input banded"
                 type="range"
@@ -3735,7 +3736,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
                 value={value.to_string()}
                 {oninput} />
             <span class="form-range-value">{label}</span>
-        </row>
+        </div>
     }
 }
 

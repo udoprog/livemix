@@ -1,6 +1,7 @@
 //! Building a strip out of rows and columns, by pressing them, and putting the
 //! rows in order by dragging them.
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::components::strip_layout::{MAX_COLUMNS, MAX_ROWS, StripLayout, StripWidget};
@@ -250,7 +251,7 @@ impl Component for LayoutEditor {
 
             let class = classes!(
                 "layout-row",
-                "gap-sm",
+                cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false),
                 self.row_drag
                     .is_some_and(|drag| drag.source == index)
                     .then_some("dragging"),
@@ -284,7 +285,7 @@ impl Component for LayoutEditor {
             });
 
             html! {
-                <row
+                <div
                     {class}
                     data-test="layout-row"
                     key={index}
@@ -319,7 +320,7 @@ impl Component for LayoutEditor {
                             <icon name="plus" />
                         </button>
                     }
-                </row>
+                </div>
             }
         });
 
@@ -371,7 +372,7 @@ impl Component for LayoutEditor {
 
         html! {
             <>
-            <column class="layout-editor gap-sm" data-test={ctx.props().test.clone()}>
+            <div class={classes!(stack(Gap::Snug), "layout-editor")} data-test={ctx.props().test.clone()}>
                 if layout.rows().is_empty() {
                     <span class="empty-note">{self.l10n.text("strip-layout-empty")}</span>
                 }
@@ -390,7 +391,7 @@ impl Component for LayoutEditor {
                         <span>{self.l10n.text("strip-layout-add-row")}</span>
                     </button>
                 }
-            </column>
+            </div>
 
             {row_menu}
             </>

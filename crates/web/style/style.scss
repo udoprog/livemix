@@ -8,7 +8,6 @@
 
 @layer elements {
     @include meta.load-css('document');
-    @include meta.load-css('layout');
     @include meta.load-css('icons');
     @include meta.load-css('taps');
     @include meta.load-css('flags');

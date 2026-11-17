@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use api::{ProjectId, RecordingId};
+use plinth::{Gap, stack};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -177,7 +178,7 @@ impl Component for LibraryImport {
                 ordered.sort_by_cached_key(|r| recording_name(&self.l10n, r).to_lowercase());
 
                 html! {
-                    <column class="gap-none" data-test="library-import-recordings">
+                    <div class={stack(Gap::None)} data-test="library-import-recordings">
                         {for ordered.into_iter().map(|recording| {
                             let id = recording.recording_id;
                             let name = recording_name(&self.l10n, recording);
@@ -190,7 +191,7 @@ impl Component for LibraryImport {
                                 </button>
                             }
                         })}
-                    </column>
+                    </div>
                 }
             }
             (Some(_), None, _) | (None, _, None) => html! {
@@ -209,7 +210,7 @@ impl Component for LibraryImport {
                 };
 
                 html! {
-                    <column class="gap-none" data-test="library-import-projects">
+                    <div class={stack(Gap::None)} data-test="library-import-projects">
                         <button type="button" class="pick-row" data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
                             <icon name="archive-box" class="row-glyph" aria-hidden="true" />
                             <span class="pick-row-name">{self.l10n.text("library-import-from-unowned")}</span>
@@ -224,13 +225,13 @@ impl Component for LibraryImport {
                                 </button>
                             }
                         })}
-                    </column>
+                    </div>
                 }
             }
         };
 
         html! {
-            <column class="gap-sm" data-test="library-import-from-view">
+            <div class={stack(Gap::Snug)} data-test="library-import-from-view">
                 <div class="browse-head">
                     <button type="button" class="btn quiet row-press" data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
@@ -246,7 +247,7 @@ impl Component for LibraryImport {
                     </div>
                 }
                 {body}
-            </column>
+            </div>
         }
     }
 }

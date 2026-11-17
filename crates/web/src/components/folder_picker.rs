@@ -1,3 +1,4 @@
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::components::folders::{
@@ -185,7 +186,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             }}
             on_close={props.on_close.clone()}
         >
-            <row class="gap-lg folder-picker-body">
+            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), "folder-picker-body")}>
             if !place_choices.is_empty() {
                 <PageMenu<Option<String>>
                     class="folder-picker-places"
@@ -197,7 +198,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                     onchange={onplace}
                 />
             }
-            <column class="gap-none folder-picker-browse">
+            <div class={classes!(stack(Gap::None), "folder-picker-browse")}>
             <ExplorerNav
                 test={test.clone()}
                 folder={folder.clone()}
@@ -214,9 +215,9 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                 }
                 {for rows}
             </div>
-            </column>
-            </row>
-            <row class="end dialog-foot">
+            </div>
+            </div>
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")}>
             <button
                 type="button"
                 class={classes!("btn", "folder-picker-choose", path.is_none().then_some("disabled"))}
@@ -228,7 +229,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                 <icon name="check" />
                 <span class="folder-picker-choose-name">{l10n.msg("folder-picker-choose", &args([("name", if folder.is_empty() { "/" } else { folder_leaf(&folder) })]))}</span>
             </button>
-            </row>
+            </div>
         </Dialog>
     }
 }

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{Clamped, JsCast, UnwrapThrowExt};
 use web_sys::{
@@ -17,7 +18,7 @@ use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
 use crate::components::{
-    AnalyzerMenu, BarHost, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle, col_with,
+    AnalyzerMenu, BarHost, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -1330,14 +1331,14 @@ impl Component for Rta {
 
             let key = waterfall.then(|| {
                 html! {
-                    <row class="rta-key gap-sm center">
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rta-key")}>
                         <span class="rta-key-label">{fmt_level(-floor as f32)}</span>
                         <span
                             class="rta-key-ramp"
                             style={ramp_gradient(&self.analyzer.scheme.field(headroom, floor), floor)}
                         />
                         <span class="rta-key-label">{"0 dB"}</span>
-                    </row>
+                    </div>
                 }
             });
 
@@ -1368,19 +1369,19 @@ impl Component for Rta {
                     let rows = series.iter().map(|s| {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
-                        <row class="gap-sm center">
+                        <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                             <span class="rta-swatch" style={format!("background: {}", s.color)} />
                             <span class="rta-readout-name">{s.name.clone()}</span>
                             <span class="rta-readout-db">{fmt_level(db)}</span>
-                        </row>
+                        </div>
                     }
                 });
 
                     html! {
-                        <column class="rta-readout">
+                        <div class={classes!(stack(Gap::Tight), "rta-readout")}>
                             <div class="rta-readout-freq">{format!("{} - {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
                             { for rows }
-                        </column>
+                        </div>
                     }
                 }
                 None => html! {
@@ -1518,8 +1519,8 @@ impl Component for Rta {
                     let title = if hidden { "rta-show" } else { "rta-hide" };
 
                     html! {
-                        <row
-                            class={classes!("gap-sm", "center")}
+                        <div
+                            class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false))}
                             data-test="rta-source"
                         >
                             <Toggle
@@ -1542,33 +1543,33 @@ impl Component for Rta {
                             >
                                 <icon name="x-mark" />
                             </button>
-                        </row>
+                        </div>
                     }
                 })
                 .collect::<Vec<_>>();
 
             if rows.is_empty() {
                 return html! {
-                    <column class="rta-sources empty-note">
+                    <div class={classes!(stack(Gap::Tight), "rta-sources", "empty-note")}>
                         {self.l10n.text("rta-empty")}
-                    </column>
+                    </div>
                 };
             }
 
-            col_with("rta-sources", rows)
+            html! { <div class={classes!(stack(Gap::Tight), "rta-sources")}>{for rows}</div> }
         });
 
         html! {
-            <column class={classes!(
+            <div class={classes!(
+                stack(Gap::Tight),
                 "rta",
                 ctx.props().target.is_some().then_some("rta-embedded"),
-                ctx.props().floating.then_some("floating"),
-            )}>
+                ctx.props().floating.then_some("floating"))}>
                 {tools}
                 {plot}
                 {sources}
                 {self.view_menu(ctx)}
-            </column>
+            </div>
         }
     }
 }

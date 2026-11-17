@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use plinth::{Gap, stack};
 use wasm_bindgen::JsCast;
 use yew::prelude::*;
 
@@ -3459,7 +3460,7 @@ impl Component for Tracks {
             // it stands here; the picker it opens is drawn by the timeline
             // bar, which the empty state already keeps.
             return html! {
-                <column class="tracks gap-none" data-test="tracks">
+                <div class={classes!(stack(Gap::None), "tracks")} data-test="tracks">
                     {self.command_bar(ctx)}
                     {self.timeline_bar(ctx)}
                     <section
@@ -3480,7 +3481,7 @@ impl Component for Tracks {
                             <span>{self.l10n.text("tracks-add")}</span>
                         </button>
                     </section>
-                </column>
+                </div>
             };
         }
 
@@ -3550,7 +3551,7 @@ impl Component for Tracks {
         let onkeydown = self.surface_keys(ctx);
 
         html! {
-            <column class="tracks gap-none" data-test="tracks">
+            <div class={classes!(stack(Gap::None), "tracks")} data-test="tracks">
                 {self.prompts(ctx)}
                 {self.command_bar(ctx)}
                 {self.timeline_bar(ctx)}
@@ -3595,7 +3596,7 @@ impl Component for Tracks {
                 </section>
                 {self.editor(ctx)}
                 </section>
-            </column>
+            </div>
         }
     }
 }

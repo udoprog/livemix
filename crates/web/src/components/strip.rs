@@ -6,6 +6,7 @@ use api::{
     BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
     Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -14,7 +15,7 @@ use crate::components::{
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, Place, Places, PluginPicker, Readout,
     Rotary, SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig,
     StripTemplates, StripWidget, TapSelect, TemplateView, ValueField, block_row, block_row_of,
-    channel_name, col_with, menu_row, menu_row_middle,
+    channel_name, menu_row, menu_row_middle,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -2565,20 +2566,19 @@ impl Component for Strip {
             // leaves room for a three-letter tag.
             html! {
                 <>
-                    {col_with(
-                        classes!(
-                            "chain",
-                            "gap-none",
-                            self.carry.is_carrying().then_some("dragging"),
-                            adding.then_some("adding"),
-                        ),
-                        rail,
-                    )}
+                    <div class={classes!(
+                        stack(Gap::None),
+                        "chain",
+                        self.carry.is_carrying().then_some("dragging"),
+                        adding.then_some("adding"),
+                    )}>
+                        {for rail}
+                    </div>
                     {picker}
                 </>
             }
         } else {
-            html! { <column class="chain empty gap-none" /> }
+            html! { <div class={classes!(stack(Gap::None), "chain", "empty")} /> }
         };
 
         let classes = classes!(
@@ -2871,11 +2871,11 @@ impl Component for Strip {
 
         let readouts = if notes_only && signal {
             Some(html! {
-                <column class="gap-none" data-test="readouts">
+                <div class={stack(Gap::None)} data-test="readouts">
                     <MidiReadout
                         sample_source={target.sample()}
                         class={classes!("strip-reading", (!signal).then_some("unavailable"))} />
-                </column>
+                </div>
             })
         } else if look.fader.is_some() {
             // The level is a setting and greys with the fader it belongs to;
@@ -2888,7 +2888,7 @@ impl Component for Strip {
             );
 
             Some(html! {
-                <column class="gap-none" data-test="readouts">
+                <div class={stack(Gap::None)} data-test="readouts">
                     <ValueField<u32>
                         test="position"
                         class={unset}
@@ -2910,7 +2910,7 @@ impl Component for Strip {
                         sample_source={target.sample()}
                         class={unread}
                         title={self.l10n.text("strip-peak")} />
-                </column>
+                </div>
             })
         } else {
             None
@@ -3020,7 +3020,7 @@ impl Component for Strip {
                     // The chain hangs from its FX row with no gap between them.
                     let joined = (widget == StripWidget::Chain).then_some("gap-none");
                     cells.push(
-                        html! { <column class={classes!("strip-cell", joined)}>{drawn}</column> },
+                        html! { <div class={classes!(stack(Gap::Tight), "strip-cell", joined)}>{drawn}</div> },
                     );
                 }
 
@@ -3029,7 +3029,7 @@ impl Component for Strip {
                 }
 
                 html! {
-                    <row class={classes!("strip-row", adding.then_some("adding"))} data-grow={grow}>{for cells}</row>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strip-row", adding.then_some("adding"))} data-grow={grow}>{for cells}</div>
                 }
             })
             .collect::<Vec<_>>();

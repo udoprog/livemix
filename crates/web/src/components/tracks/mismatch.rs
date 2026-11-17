@@ -1,4 +1,5 @@
 use super::*;
+use plinth::{Gap, stack};
 
 use crate::components::Block;
 
@@ -103,13 +104,13 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
 
         return html! {
             <div class="form-field" data-test="track-mismatch-policy" data-boundary={boundary}>
-                <column class="gap-sm">
+                <div class={stack(Gap::Snug)}>
                     <span class="form-hint">{message}</span>
                     <block-row class="segmented fixed choice-track">
                         {refuse.render()}
                         {natural.render()}
                     </block-row>
-                </column>
+                </div>
             </div>
         };
     }

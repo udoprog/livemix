@@ -210,8 +210,7 @@ toggle.toolbar-item {
     gap: $text-gap;
 }
 
-.window-tabs,
-.window-tabs.center {
+.window-tabs {
     flex: 1 1 0;
     align-items: stretch;
     min-width: 0;
@@ -340,6 +339,7 @@ toggle.toolbar-item {
 
 .app-notices {
     position: fixed;
+    align-items: center;
     inset-inline: $padding-lg;
     bottom: $padding-lg;
     z-index: $layer-overlay;

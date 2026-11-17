@@ -6,11 +6,12 @@ use std::ops::Range;
 
 use musli::{Decode, Encode};
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Expander, Note, Select, clock, form, row_with};
+use crate::components::{Choice, Expander, Note, Select, clock, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
@@ -802,10 +803,10 @@ impl Component for Dsp {
                 l10n,
                 label,
                 html! {
-                    <row class="center">
+                    <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                         {share}
                         <span class="form-value">{timing(value)}</span>
-                    </row>
+                    </div>
                 },
             )
         };
@@ -1005,12 +1006,12 @@ impl Dsp {
                 s.name,
                 &format!("{}-hint", s.name),
                 html! {
-                    <row class="dsp-health-row center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dsp-health-row")}>
                         {lane(s, worst, columns)}
                         <span class={classes!("form-value", value_color)}>
                             {s.total.to_string()}
                         </span>
-                    </row>
+                    </div>
                 },
                 None,
             )
@@ -1033,12 +1034,12 @@ impl Dsp {
 
         html! {
             <>
-                <column class="form-wide gap-sm">
+                <div class={classes!(stack(Gap::Snug), "form-wide")}>
                     {stacked(&series, columns)}
                     if !legend.is_empty() {
-                        {row_with("dsp-legend center wrap", legend)}
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, true, false), "dsp-legend")}>{for legend}</div>
                     }
-                </column>
+                </div>
 
                 {self.section(
                     ctx,
@@ -1112,12 +1113,12 @@ impl Dsp {
                     s.name,
                     &format!("{}-hint", s.name),
                     html! {
-                        <row class="dsp-health-row center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dsp-health-row")}>
                             {lane(s, worst, columns)}
                             <span class={classes!("form-value", value_color)}>
                                 {s.total.to_string()}
                             </span>
-                        </row>
+                        </div>
                     },
                     None,
                 )
@@ -1488,10 +1489,10 @@ impl Dsp {
                     </span>
                 </div>
 
-                <row class="form-wide wrap gap-sm">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), "form-wide")}>
                     {span_select}
                     {follow}
-                </row>
+                </div>
 
                 <Note
                     text={self.l10n.text("dsp-chart-hint")}

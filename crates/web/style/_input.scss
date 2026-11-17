@@ -362,7 +362,7 @@ block-row.choice-track {
 }
 
 .form-field > toggle:not(.form-switch),
-.form-field > row.joined-toggles > toggle {
+.form-field > .joined-toggles > toggle {
     @include soft-field;
 
     gap: $padding;
@@ -387,7 +387,7 @@ block-row.segmented.strip-press-row {
     @include press-row;
 }
 
-.form-field > row.choice-track {
+.form-field > div.choice-track {
     flex-wrap: nowrap;
 
     @include choice-track(toggle);

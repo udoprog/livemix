@@ -8,6 +8,7 @@ use api::{
 use dsp::{
     ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, position, synth, voice,
 };
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -17,7 +18,7 @@ use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Sect
 use crate::components::{
     BarHost, Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch,
     RelatedItem, RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput,
-    Toggle, ValueField, channel_side, form, plugin_curve, plugin_plot, row_with,
+    Toggle, ValueField, channel_side, form, plugin_curve, plugin_plot,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -811,7 +812,7 @@ impl Plugins {
         let plot = plot.map(|plot| html! { <div class="form-wide">{plot}</div> });
 
         html! {
-            <column class="plugin-editor" data-test="plugin-editor">
+            <div class={classes!(stack(Gap::Tight), "plugin-editor")} data-test="plugin-editor">
                 <div class={form::measured()}>
                     {self.enabled_row(ctx, plugin)}
                     {self.name_row(ctx, plugin)}
@@ -820,7 +821,7 @@ impl Plugins {
                     {body}
                     {self.routing_panel(ctx, plugin)}
                 </div>
-            </column>
+            </div>
         }
     }
 
@@ -1088,9 +1089,9 @@ impl Plugins {
         };
 
         html! {
-            <column class="plugin-port form-wide" key={format!("{}:{port}", side.port_name())}>
-                <row
-                    class="plugin-port-row center"
+            <div class={classes!(stack(Gap::Tight), "plugin-port", "form-wide")} key={format!("{}:{port}", side.port_name())}>
+                <div
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "plugin-port-row")}
                     data-test="plugin-port-row"
                     data-side={side.port_name()}
                     data-port={port.to_string()}
@@ -1113,11 +1114,11 @@ impl Plugins {
                     >
                         <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
                     </InlineToggle>
-                    {row_with("wrap gap-sm", chips)}
-                </row>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), plinth::class::GROW)}>{for chips}</div>
+                </div>
                 {silent}
                 {self.chain_map(ctx, plugin, side, port)}
-            </column>
+            </div>
         }
     }
 
@@ -1536,12 +1537,12 @@ impl Plugins {
                 />
                 </div>
 
-                <row class="gap-sm form-wide">
-                    <row class="wrap eq-sections">{ for sections }</row>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false), "form-wide")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, true, false), "eq-sections")}>{ for sections }</div>
                     {add}
-                </row>
+                </div>
 
-                <row class="center gap-sm form-wide">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "form-wide")}>
                     <button
                         class="plugin-power"
                         onclick={ontoggle}
@@ -1551,7 +1552,7 @@ impl Plugins {
                     </button>
                     <h6 class="eq-section-title fill">{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
-                </row>
+                </div>
                 { for controls }
                 { self.control(ctx, plugin, output, label_of(output.key)) }
             </>
@@ -1717,7 +1718,7 @@ impl Plugins {
             }
         };
 
-        let beside = row_with("center", extra.beside);
+        let beside = html! { <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>{for extra.beside}</div> };
 
         let (body, value) = match param.unit {
             Unit::Bool | Unit::Choice(..) => (

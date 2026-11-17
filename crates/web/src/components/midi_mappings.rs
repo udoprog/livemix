@@ -1,6 +1,6 @@
 //! Every MIDI mapping there is, as a table.
 
-use plinth::PanelGround;
+use plinth::{Align, Gap, Justify, PanelGround, cluster};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -359,8 +359,8 @@ impl Component for MidiMappings {
                 .map(|held| held.style().port_style().to_string());
 
             let heading = html! {
-                <row
-                    class="entity-heading midi-group center"
+                <div
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "entity-heading", "midi-group")}
                     data-test="midi-group"
                     data-controller={controller.to_string()}
                     {style}
@@ -396,7 +396,7 @@ impl Component for MidiMappings {
                     if !controller.is_empty() {
                         <controllers::ControllerMeters {controller} line=true class="stacked" />
                     }
-                </row>
+                </div>
             };
 
             std::iter::once(heading).chain(run.into_iter().map(|(id, mapping)| {
@@ -435,8 +435,8 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <row class="joined-cell midi-cell center">
-                        <row class="midi-subject gap-lg">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "midi-cell")}>
+                        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), "midi-subject")}>
                             <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">
                                 if let Some(target) = control_strip(address) {
                                     <StripName {target} class="strip-ref-text" name={control.clone()} />
@@ -444,7 +444,7 @@ impl Component for MidiMappings {
                                     {control}
                                 }
                             </span>
-                            <row class="joined-facts center">
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
                                 <span
                                     class="joined-fact joined-fact-long"
                                     data-test="midi-address"
@@ -489,21 +489,21 @@ impl Component for MidiMappings {
                                         </span>
                                     }
                                 </span>
-                            </row>
-                        </row>
+                            </div>
+                        </div>
 
                         <span class="midi-hit" data-test="midi-hit">
                             <LineMeter level={touched.unwrap_or(0.0)} midi=true />
                         </span>
-                    </row>
+                    </div>
 
-                    <row class="joined-cell midi-switch center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "midi-switch")}>
                         <Switch
                             on={enabled}
                             test="midi-enabled"
                             title={self.l10n.text("midi-enabled-hint")}
                             onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
-                    </row>
+                    </div>
 
                     <button
                         type="button"
@@ -549,12 +549,12 @@ impl Component for MidiMappings {
 
                 html! {
                     <div class="entity-row joined-row" key={dead.to_string()} data-test="midi-orphans">
-                        <row class="joined-cell center">{
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell")}>{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([("count", Value::from(count))]),
                             )
-                        }</row>
+                        }</div>
                         <Select<api::ControllerId>
                             current={dead}
                             options={options}

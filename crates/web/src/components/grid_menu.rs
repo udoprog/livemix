@@ -2,6 +2,7 @@
 //! beats.
 
 use api::TracksConfig;
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -201,7 +202,7 @@ impl Component for GridMenu {
                     <div class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
 
-                        <row class="center gap-sm">
+                        <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                             <NumberField<u32>
                                 soft=false
                                 class="input-narrow"
@@ -215,7 +216,7 @@ impl Component for GridMenu {
                                 number={unit}
                                 on_commit={set_count(|t, v| t.unit = v)}
                             />
-                        </row>
+                        </div>
                     </div>
                 </menu-item>
             </ContextMenu>

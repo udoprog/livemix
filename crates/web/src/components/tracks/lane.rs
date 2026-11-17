@@ -1,4 +1,5 @@
 use super::*;
+use plinth::{Align, Gap, Justify, cluster};
 
 /// Pack a lane's takes into rows, so two that overlap are both visible.
 pub(crate) fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, usize) {
@@ -347,7 +348,6 @@ impl Tracks {
 
         let head_class = classes!(
             "tracks-head",
-            "gap-sm",
             (!room.stacked).then_some("inline"),
             carry
                 .is_some_and(|drag| drag.source == track_id)
@@ -380,9 +380,9 @@ impl Tracks {
                 ondragleave={presses.library_off.clone()}
                 ondrop={presses.library_drop.clone()}
             >
-                <column
+                <div
                     ref={head_anchor}
-                    class={head_class}
+                    class={classes!(plinth::stack(Gap::Snug), head_class)}
                     style={track.style.port_style().to_string()}
                     data-test="lane-head"
                     role="button"
@@ -400,12 +400,12 @@ impl Tracks {
                     onpointerup={presses.release_head.clone()}
                     onkeydown={presses.keys.clone()}
                 >
-                    <row class="tracks-title center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "tracks-title")}>
                         <span class="tracks-name" data-test="lane-name">
                             {self.lane_name(track)}
                         </span>
                         {self.silent_mark(ctx, track)}
-                    </row>
+                    </div>
                     {self.track_controls(ctx, track)}
                     {self.lane_menu(ctx, track)}
                     <span
@@ -426,7 +426,7 @@ impl Tracks {
                         onpointerup={presses.drop_head.clone()}
                         onpointercancel={presses.cancel_head.clone()}
                     />
-                </column>
+                </div>
                 <section class={classes!("tracks-timeline", aimed.then_some("aimed"))} onwheel={presses.wheel.clone()}>
                     {self.grid_marks()}
                     {library_ghost}
@@ -486,7 +486,7 @@ impl Tracks {
             .onclick(presses.arm.clone());
 
         html! {
-            <column class="tracks-buttons">{block_row([mute, solo, arm])}</column>
+            <div class={classes!(plinth::stack(Gap::Tight), "tracks-buttons")}>{block_row([mute, solo, arm])}</div>
         }
     }
 
@@ -664,7 +664,7 @@ impl Tracks {
                     <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
                 }
 
-                <column class="lane-field gap-sm">
+                <div class={classes!(plinth::stack(Gap::Snug), "lane-field")}>
                     <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
                     <Rotary
                         name={self.l10n.text("tracks-gain")}
@@ -678,7 +678,7 @@ impl Tracks {
                         address={at(api::TrackControl::Gain)}
                         compact=true
                         onchange={ongain} />
-                </column>
+                </div>
 
                 <menu-label>{self.l10n.text("tracks-height")}</menu-label>
                 <menu-group>

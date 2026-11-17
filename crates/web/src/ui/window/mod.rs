@@ -9,6 +9,7 @@ use api::{
     BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId, SnippetId,
 };
 use musli_web::web03::prelude::*;
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
@@ -3678,9 +3679,9 @@ impl Component for WindowManager {
 
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    <column key={format!("dock-{side}")} class={classes!("window-dock", side.class())} style={style}>
+                    <div key={format!("dock-{side}")} class={classes!(stack(Gap::Tight), "window-dock", side.class())} style={style}>
                         { for nodes }
-                    </column>
+                    </div>
                 }
             })
         });
@@ -3726,25 +3727,25 @@ impl Component for WindowManager {
             .and_then(|drag| Some((drag, self.kind(drag.id)?)))
             .map(|(drag, kind)| {
                 html! {
-                    <row
+                    <div
                         key="ghost"
-                        class="window-ghost center"
+                        class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "window-ghost")}
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >
                         {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
-                    </row>
+                    </div>
                 }
             });
 
         html! {
-            <row class="workspace-row" ref={self.row_ref.clone()}>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "workspace-row")} ref={self.row_ref.clone()}>
                 { left }
-                <row key="center" class="workspace-center gap-none">
+                <div key="center" class={classes!(cluster(Gap::None, Justify::Start, Align::Stretch, false, false), "workspace-center")}>
                     { left_seam }
                     { center }
                     { right_seam }
-                </row>
+                </div>
                 { right }
                 { for floating }
                 { for maximized }
@@ -3752,7 +3753,7 @@ impl Component for WindowManager {
                 { catcher }
                 { self.window_menu(ctx) }
                 { self.window_portals(ctx) }
-            </row>
+            </div>
         }
     }
 }

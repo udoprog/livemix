@@ -2,6 +2,7 @@
 //! own that asks which parts of the desk to take.
 
 use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSection, MixId};
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::components::{Dialog, MixView, Swatch, Switch, form};
@@ -94,10 +95,10 @@ fn mixer_switches(
             html! {
                 <div class="form-field" data-test="desk-export-mixer" data-mixer={id.to_string()}>
                     <label class="form-label contain">
-                        <row class="center indent">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "indent")}>
                         <Swatch color={mix_view.color_of(id)} />
                         <span class="truncate" data-test="desk-export-mixer-name">{name}</span>
-                        </row>
+                        </div>
                     </label>
                     <Switch {on} {onchange} test="desk-export-mixer-switch" />
                 </div>
@@ -247,7 +248,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                     }
                     {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
-                <row class="end dialog-foot" data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
                     <button
                         type="button"
                         class={classes!("btn", "desk-file-go", disabled.then_some("disabled"))}
@@ -259,7 +260,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                         <icon name="arrow-down-tray" aria-hidden="true" />
                         <span>{l10n.text("desk-export-save")}</span>
                     </button>
-                </row>
+                </div>
             </>
         }
     };
@@ -352,7 +353,7 @@ fn undo_body(
                     {l10n.text("desk-import-done")}
                 </span>
             </div>
-            <row class="end dialog-foot" data-test="desk-file-footer">
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
                 <button
                     type="button"
                     class={classes!("btn", "desk-file-undo", disabled.then_some("disabled"))}
@@ -373,7 +374,7 @@ fn undo_body(
                     <icon name="check" aria-hidden="true" />
                     <span>{l10n.text("desk-import-finish")}</span>
                 </button>
-            </row>
+            </div>
         </>
     }
 }
@@ -557,10 +558,10 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     <span class="form-hint">{l10n.text("desk-import-lead")}</span>
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
-                <row class="end dialog-foot" data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
                     {first}
                     {last}
-                </row>
+                </div>
             </>
         }
     };

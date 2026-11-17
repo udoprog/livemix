@@ -5,6 +5,7 @@ use api::{Direction, PortId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -323,18 +324,18 @@ impl LatencyList {
             html! {
                 <div class="entity-row joined-row" data-test="latency-external-device"
                     data-device={device.name.clone()} key={device.name.clone()}>
-                    <row class="joined-cell latency-cell center">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-cell")}>
                         <span class={classes!("joined-name", "latency-name", (!counts).then_some("off"))}
                             title={device.description.clone()}>{device.description.clone()}</span>
-                        <row class="joined-facts latency-facts center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")}>
                             <span class="joined-fact" data-test="latency-external-reading">{reading}</span>
-                        </row>
-                    </row>
-                    <row class="joined-cell latency-device-switch center">
+                        </div>
+                    </div>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-device-switch")}>
                         <Switch on={device.active} test="latency-device-include" disabled={!enabled}
                             title={self.l10n.msg("latency-device-use", &named)}
                             onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
-                    </row>
+                    </div>
                     <InlineToggle class={classes!("btn", "joined-press", enabled.then_some("active"))}
                         pressed={enabled} test="latency-device-enabled"
                         title={self.l10n.msg("latency-device-enabled", &named)}
@@ -415,14 +416,14 @@ impl LatencyList {
                 style={port.style.port_style()}
                 key={id.to_string()}
             >
-                <row class="joined-cell coloured latency-cell center">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "latency-cell")}>
                     <span class="joined-name latency-name" data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
                             class="strip-ref-text"
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <row class="joined-facts latency-facts center" title={facts_title}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")} title={facts_title}>
                         <span class="joined-fact latency-device" data-test="latency-device">
                             {device}
                         </span>
@@ -437,9 +438,9 @@ impl LatencyList {
                             <span class="latency-reading-short">{compact_told}</span>
                         </span>
                         {Self::effects_fact(effects)}
-                    </row>
-                </row>
-                <row class="joined-cell latency-delay center" title={self.l10n.text("config-output-delay")}>
+                    </div>
+                </div>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-delay")} title={self.l10n.text("config-output-delay")}>
                     <NumberField<u32>
                         number={
                             Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
@@ -449,7 +450,7 @@ impl LatencyList {
                         }
                         on_commit={link.callback(move |ms| Msg::SetDelay(id, ms))}
                     />
-                </row>
+                </div>
 
                 <InlineToggle class={classes!("btn", "joined-press", auto.then_some("active"))}
                     pressed={auto} title={format!("{}: {}. {}", self.l10n.text("config-auto-output-delay"), added, auto_hint)}
@@ -493,20 +494,20 @@ impl LatencyList {
                 style={port.style.port_style()}
                 key={port.id.to_string()}
             >
-                <row class="joined-cell coloured latency-cell center">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "latency-cell")}>
                     <span class="joined-name latency-name" data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
                             class="strip-ref-text"
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <row class="joined-facts latency-facts center" title={facts_title}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")} title={facts_title}>
                         <span class="joined-fact joined-fact-long" data-test="latency-told">
                             {told}
                         </span>
                         {Self::effects_fact(effects)}
-                    </row>
-                </row>
+                    </div>
+                </div>
                 {self.settings_press(port.id)}
             </div>
         }

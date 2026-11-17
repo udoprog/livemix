@@ -45,6 +45,7 @@ use api::{
     ChainHost, Channel as ChannelLabel, Direction, GlobalId, Insertion, Kind, MeterLevels,
     PluginId, PluginKind, Polarity, PortId, SampleTarget, Signal, Style,
 };
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
@@ -605,9 +606,9 @@ fn InspectorDemo() -> Html {
 fn SoloDemo() -> Html {
     html! {
         <Bench>
-            <row class="center end demo-toolbar">
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Center, false, false), "demo-toolbar")}>
                 <ClearSolo ready={true} />
-            </row>
+            </div>
             <div class="demo-strips">
                 {
                     for [1u64, 2, 3].into_iter().map(|id| html! {
@@ -647,7 +648,7 @@ fn MidiDemo() -> Html {
 fn MidiBandsDemo() -> Html {
     html! {
         <Bench desk={Desk::Midi}>
-            <column>
+            <div class={stack(Gap::Tight)}>
                 {
                     for MIDI_STRIPS.iter().enumerate().map(|(n, (name, signal))| {
                         let id = PortId::new(n as u64 + 1);
@@ -663,7 +664,7 @@ fn MidiBandsDemo() -> Html {
                         }
                     })
                 }
-            </column>
+            </div>
         </Bench>
     }
 }
@@ -741,14 +742,14 @@ fn RelatedToolbarDemo() -> Html {
 
     html! {
         <Bench>
-            <column>
+            <div class={stack(Gap::Tight)}>
                 <RelatedToolbar label={l10n.text("config-related-label")} {items} />
                 <p class="demo-related-answer">
                     {for (*pressed).clone().map(|what| html! {
                         <span data-test="demo-related-pressed">{what}</span>
                     })}
                 </p>
-            </column>
+            </div>
         </Bench>
     }
 }

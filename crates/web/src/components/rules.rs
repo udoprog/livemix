@@ -10,6 +10,7 @@ use api::{
     PortId, Rule, Span, Style, crossing, crossing::Standing,
 };
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -362,7 +363,7 @@ impl Component for Rules {
         };
 
         html! {
-            <column class="rules-page">
+            <div class={classes!(stack(Gap::Tight), "rules-page")}>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
                     host={ctx.props().menus.clone()}
@@ -374,7 +375,7 @@ impl Component for Rules {
                 } else {
                     {for sections}
                 }
-            </column>
+            </div>
         }
     }
 }
@@ -489,8 +490,8 @@ impl Rules {
         });
 
         html! {
-            <column class="rules-section" data-test="rules-devices">
-                <row class="rules-heading center">
+            <div class={classes!(stack(Gap::Tight), "rules-section")} data-test="rules-devices">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "rules-heading")}>
                     <Channel
                         class="rules-port"
                         style={p.style}
@@ -503,7 +504,7 @@ impl Rules {
                         <span>{p.name.clone()}</span>
                     </Channel>
                     <span class="rules-heading-kind">{self.l10n.text("rules-devices-heading")}</span>
-                </row>
+                </div>
                 {for rows}
                 if only.is_none() && p.kind.channels() > 0 {
                     <button
@@ -517,7 +518,7 @@ impl Rules {
                         <span>{self.l10n.text("rules-add-device")}</span>
                     </button>
                 }
-            </column>
+            </div>
         }
     }
 
@@ -729,7 +730,7 @@ impl Rules {
                     .callback(move |_: MouseEvent| Msg::Remap(link, node_id));
 
                 html! {
-                    <row class="rules-wire center gap-sm" data-test="rule-wires" key={node.id.to_string()}>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rules-wire")} data-test="rule-wires" key={node.id.to_string()}>
                         <span class="rules-wire-device">{name}</span>
                         <span class="rules-wire-text fill" data-test="rule-wire-text">{text}</span>
                         if !wired.is_empty() {
@@ -743,13 +744,13 @@ impl Rules {
                                 {self.l10n.text("rules-remap")}
                             </button>
                         }
-                    </row>
+                    </div>
                 }
             })
             .collect::<Vec<_>>();
 
         html! {
-            <column class="rules-matches" data-test="rule-matches">
+            <div class={classes!(stack(Gap::Tight), "rules-matches")} data-test="rule-matches">
                 <span class="rules-matches-heading">
                     {self.l10n.msg("rules-device-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-device-matches-hint")} />
@@ -761,7 +762,7 @@ impl Rules {
                 } else {
                     {for rows}
                 }
-            </column>
+            </div>
         }
     }
 
@@ -1002,8 +1003,8 @@ impl Rules {
         });
 
         html! {
-            <column class="rules-section">
-                <row class="rules-heading center">
+            <div class={classes!(stack(Gap::Tight), "rules-section")}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "rules-heading")}>
                     <Channel
                         class={classes!("rules-port", (!present).then_some("rules-port-absent"))}
                         {style}
@@ -1023,10 +1024,10 @@ impl Rules {
                             {self.l10n.text("rules-channel-absent")}
                         </span>
                     }
-                </row>
+                </div>
                 {for rows}
                 if only.is_none() && present {
-                    <row class="gap-sm">
+                    <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false)}>
                         <button
                             type="button"
                             class="rules-ghost fill"
@@ -1045,9 +1046,9 @@ impl Rules {
                                 test="rule-hardware"
                             />
                         }
-                    </row>
+                    </div>
                 }
-            </column>
+            </div>
         }
     }
 
@@ -1211,8 +1212,8 @@ impl Rules {
         };
 
         html! {
-            <column class={classes!("rules-rule", (!enabled).then_some("off"))} key={link.to_string()}>
-                <row class="rules-rule-line center gap-sm">
+            <div class={classes!(stack(Gap::Tight), "rules-rule", (!enabled).then_some("off"))} key={link.to_string()}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rules-rule-line")}>
                     <input
                         class={classes!(
                             "input-text",
@@ -1238,7 +1239,7 @@ impl Rules {
                     {exclusive}
                     {reapply}
                     {remove}
-                </row>
+                </div>
                 {self.problem(&text, parsed.as_ref().err())}
 
                 if let Some(device) = device.filter(|_| enabled) {
@@ -1272,7 +1273,7 @@ impl Rules {
                         {self.matches(ctx, id, found)}
                     }
                 }
-            </column>
+            </div>
         }
     }
 
@@ -1397,7 +1398,7 @@ impl Rules {
         });
 
         html! {
-            <column class="rules-matches" data-test="rule-matches">
+            <div class={classes!(stack(Gap::Tight), "rules-matches")} data-test="rule-matches">
                 <span class="rules-matches-heading">
                     {self.l10n.msg("rules-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-matches-hint")} />
@@ -1409,7 +1410,7 @@ impl Rules {
                 } else {
                     {inspector}
                 }
-            </column>
+            </div>
         }
     }
 }

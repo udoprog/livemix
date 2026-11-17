@@ -21,6 +21,7 @@
 use std::collections::BTreeSet;
 
 use api::ValueExt;
+use plinth::{Gap, stack};
 use web_sys::{KeyboardEvent, PointerEvent};
 use yew::prelude::*;
 
@@ -523,14 +524,14 @@ impl Component for Keyboard {
 
         if !self.global.virtual_instrument_device() {
             return html! {
-                <column class="keyboard-page">
+                <div class={classes!(stack(Gap::Tight), "keyboard-page")}>
                     <Note
                         class="inset"
                         test="keyboard-off"
                         text={self.l10n.text("keyboard-off")}
                         detail={self.l10n.text("keyboard-off-detail")}
                     />
-                </column>
+                </div>
             };
         }
 
@@ -557,7 +558,7 @@ impl Component for Keyboard {
         let octave = self.octave;
 
         html! {
-            <column class="keyboard-page">
+            <div class={classes!(stack(Gap::Tight), "keyboard-page")}>
                 {self.bar(ctx)}
 
                 <div
@@ -593,7 +594,7 @@ impl Component for Keyboard {
                     {white}
                     {black}
                 </div>
-            </column>
+            </div>
         }
     }
 }

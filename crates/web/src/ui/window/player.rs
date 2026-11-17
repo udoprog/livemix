@@ -18,6 +18,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use api::RecordingId;
+use plinth::{Align, Gap, Justify, cluster};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent};
 
@@ -1023,7 +1024,7 @@ impl WindowManager {
         html! {
             <div class="player-page" tabindex="-1" {onkeydown}>
                 {toolbar}
-                <row class="center gap-sm inset">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "inset")}>
                     <data class="player-title" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
                             <strong class="player-track" data-test="take-player-name">
@@ -1035,7 +1036,7 @@ impl WindowManager {
                             <span class="player-file primary">{shown}</span>
                         }
                     </data>
-                </row>
+                </div>
                 {self.player_waveform_view(ctx)}
                 <div class={plinth::tool_band(false, false)}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
@@ -1243,11 +1244,11 @@ impl WindowManager {
                                 class="fill" />
                         </menu-item>
                         if deaf {
-                            <row class="player-deaf" data-test="take-player-feed-deaf">
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "player-deaf")} data-test="take-player-feed-deaf">
                                 <icon name="exclamation-triangle" class="player-deaf-icon" aria-hidden="true" />
                                 <span>{self.l10n.text("tracks-take-player-feed-deaf")}</span>
                                 <Help text={self.l10n.text("tracks-take-player-feed-deaf-detail")} />
-                            </row>
+                            </div>
                         }
                     </ContextMenu>
                 }
@@ -1646,7 +1647,7 @@ impl WindowManager {
             >
                 <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                     {marker}
-                    <row class="center gap-sm">
+                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                         if entry.color != api::Color::EMPTY {
                             <Swatch color={entry.color} />
                         }
@@ -1656,7 +1657,7 @@ impl WindowManager {
                                 {self.l10n.msg("take-playlist-at", &args([("at", timecode(at))]))}
                             </span>
                         }
-                    </row>
+                    </div>
                     <span class="take-playlist-length" data-test="take-playlist-span" title={span_title}>
                         {timecode(entry.length)}
                     </span>

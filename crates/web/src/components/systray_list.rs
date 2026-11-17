@@ -1,5 +1,6 @@
 //! The controls pinned to the system tray, as Settings > Systray lists them.
 
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -59,17 +60,17 @@ pub(crate) fn SystrayList() -> Html {
 
         html! {
             <div class="entity-row joined-row" data-test="systray-pinned" data-address={text.clone()} key={text.clone()}>
-                <row class="joined-cell center" title={text.clone()}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell")} title={text.clone()}>
                     <span class={classes!("joined-name", "systray-name", missing.then_some("off"))} data-test="systray-name">{name.clone()}</span>
 
                     if missing {
-                        <row class="joined-facts center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
                             <span class="joined-fact" data-test="systray-missing">
                                 {l10n.text("systray-missing")}
                             </span>
-                        </row>
+                        </div>
                     }
-                </row>
+                </div>
 
                 <button
                     type="button"

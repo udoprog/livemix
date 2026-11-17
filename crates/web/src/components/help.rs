@@ -5,11 +5,11 @@
 use std::cell::Cell;
 
 use api::TutorialConfig;
-use plinth::use_width;
+use plinth::{Align, Gap, Justify, cluster, stack, use_width};
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
-use crate::components::{Choice, PageMenu, col_with, row_with};
+use crate::components::{Choice, PageMenu};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::Phrases;
@@ -261,7 +261,7 @@ pub(crate) fn Help(props: &Props) -> Html {
         };
 
         html! {
-            <column class="help-search gap-sm">
+            <div class={classes!(stack(Gap::Snug), "help-search")}>
                 <span class="joined">
                     <input
                         type="search"
@@ -287,9 +287,9 @@ pub(crate) fn Help(props: &Props) -> Html {
                 </span>
 
                 if !empty {
-                    {row_with(classes!("center"), [walk])}
+                    <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>{walk}</div>
                 }
-            </column>
+            </div>
         }
     });
 
@@ -369,20 +369,20 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     portal.draw(html! {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
-            <column
+            <div
                 ref={panel.clone()}
-                class={classes!("help-panel", props.asked.then_some("help-manual"))}
+                class={classes!(stack(Gap::Tight), "help-panel", props.asked.then_some("help-manual"))}
             >
-                <row class="center gap-lg">
+                <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
                     <icon
                         name={page.kind.icon()} class="help-header-glyph"
                         aria-hidden="true"
                     />
 
-                    {col_with(classes!("fill"), [
-                        html! { <h2 class="help-title" data-test="help-title">{page.title.clone()}</h2> },
-                        html! { <p class="help-kind">{l10n.text(page.kind.key())}</p> },
-                    ])}
+                    <div class={classes!(stack(Gap::Tight), "fill")}>
+                        <h2 class="help-title" data-test="help-title">{page.title.clone()}</h2>
+                        <p class="help-kind">{l10n.text(page.kind.key())}</p>
+                    </div>
 
                     <button
                         type="button"
@@ -393,22 +393,22 @@ pub(crate) fn Help(props: &Props) -> Html {
                     >
                         <icon name="x-mark" />
                     </button>
-                </row>
+                </div>
 
-                <row class={classes!("help-content", (!standing).then_some("folded"))}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "help-content", (!standing).then_some("folded"))}>
                     if search.is_some() || rail.is_some() {
-                        <column class="help-nav">
+                        <div class={classes!(stack(Gap::Tight), "help-nav")}>
                             {search}
                             {rail}
-                        </column>
+                        </div>
                     }
 
                     <help-body data-test="help-body">
                         {markdown::render(&page.body, &links, highlight.as_ref())}
                     </help-body>
-                </row>
+                </div>
 
-                <row class={plinth::action_row(false, false)}>
+                <div class={plinth::action_row(false, false)}>
                     {pager}
 
                     <span class="fill" />
@@ -423,8 +423,8 @@ pub(crate) fn Help(props: &Props) -> Html {
                     >
                         <span>{l10n.text("help-later")}</span>
                     </button>
-                </row>
-            </column>
+                </div>
+            </div>
         </help-overlay>
     })
 }

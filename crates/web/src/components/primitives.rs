@@ -1,6 +1,7 @@
 //! The shared structures above `<row>`/`<column>`: a section head, a
 //! selection bar and a well, each with its modifiers.
 
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 /// A group of a band's controls that holds blocks: they stand bare in the
@@ -71,10 +72,10 @@ impl SelectionBar {
 
         html! {
             <div class={classes} data-test={self.test} {onkeydown}>
-                <row class="center">
+                <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                     <span class="fill selection-count" data-test={self.count_test} role="status">{self.count}</span>
                     {self.actions}
-                </row>
+                </div>
             </div>
         }
     }

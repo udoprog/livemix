@@ -1,6 +1,7 @@
 //! The menu that answers "which effect", and the gap that asks it.
 
 use api::{ChainHost, ChainPorts, Insertion, PluginKind, TapTarget, TrackTarget};
+use plinth::{Gap, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
@@ -363,7 +364,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <column class="plugin-find gap-sm">
+            <div class={classes!(stack(Gap::Snug), "plugin-find")}>
                 <input
                     ref={field}
                     class="input-text plugin-search"
@@ -385,7 +386,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
                         onchange={onfamily}
                     />
                 }
-            </column>
+            </div>
             if listed.is_empty() {
                 <p class="empty-note plugin-none" data-test="plugin-none">
                     {l10n.text("fx-search-none")}

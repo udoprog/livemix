@@ -4,6 +4,7 @@
 use crate::components::Well;
 use std::collections::VecDeque;
 
+use plinth::{Gap, stack};
 use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
@@ -343,7 +344,7 @@ impl Component for Logs {
         });
 
         html! {
-            <column class="logs-page">
+            <div class={classes!(stack(Gap::Tight), "logs-page")}>
                 {self.command_bar(ctx, level)}
 
                 <div class={plinth::tool_band(false, true)}>
@@ -371,7 +372,7 @@ impl Component for Logs {
                 >
                     {body}
                 </div>
-            </column>
+            </div>
         }
     }
 }

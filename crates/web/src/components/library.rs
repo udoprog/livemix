@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
@@ -1692,7 +1693,7 @@ impl Library {
                 }}
                 on_close={link.callback(|()| Msg::Details(false))}
             >
-                <column class="library-details" data-recording-id={id.to_string()}>
+                <div class={classes!(stack(Gap::Tight), "library-details")} data-recording-id={id.to_string()}>
                     if self.renaming == Some(id) {
                         {self.rename_editor(ctx, recording)}
                     }
@@ -1704,19 +1705,19 @@ impl Library {
                         {self.relink_form(ctx, relink)}
                     }
                     if recording.too_loud {
-                        <row class="center wrap gap-lg" data-test="library-too-loud" role="status">
+                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-too-loud" role="status">
                             <span class="status-label warning">{self.l10n.text("library-too-loud-label")}</span>
                             <span class="library-check-summary">{self.l10n.text("library-too-loud")}</span>
-                        </row>
+                        </div>
                     }
                     if recording.clipped {
-                        <row class="center wrap gap-lg" data-test="library-clipped" role="status">
+                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-clipped" role="status">
                             <span class="status-label warning">{self.l10n.text("library-clipped-label")}</span>
                             <span class="library-check-summary">{self.l10n.text("library-clipped")}</span>
-                        </row>
+                        </div>
                     }
                     if let Some(check) = check {
-                        <row class="center wrap gap-lg" data-test="library-check-result" role="status">
+                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-check-result" role="status">
                             <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
                                 {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
                             </span>
@@ -1750,7 +1751,7 @@ impl Library {
                                     </button>
                                 </div>
                             }
-                        </row>
+                        </div>
                     }
                     <section class="library-history" data-test="library-history">
                         <strong class="section-label">{self.l10n.text("library-history")}</strong>
@@ -1763,7 +1764,7 @@ impl Library {
                                 }
                                 {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
                                 if history_pages > 1 {
-                                    <row class="center library-history-pagination" data-test="library-history-pagination">
+                                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-history-pagination")} data-test="library-history-pagination">
                                         <button type="button" class="btn library-history-prev" data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
                                             <icon name="chevron-left" aria-hidden="true" />
                                         </button>
@@ -1771,7 +1772,7 @@ impl Library {
                                         <button type="button" class="btn library-history-next" data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
                                             <icon name="chevron-right" aria-hidden="true" />
                                         </button>
-                                    </row>
+                                    </div>
                                 }
                             } else if !history_loading {
                                 <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
@@ -1782,7 +1783,7 @@ impl Library {
                             {operation_icon("trash", true)}
                         </button>
                     }
-                </column>
+                </div>
             </Dialog>
         }
     }
@@ -1966,10 +1967,10 @@ impl Library {
         };
 
         html! {
-            <row class="center inset" data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "inset")} data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
                 <icon name={if self.project.is_some() { "folder-open" } else { "archive-box" }} aria-hidden="true" />
                 <strong class="fill" data-test="library-scope-title">{text}</strong>
-            </row>
+            </div>
         }
     }
 
@@ -4011,7 +4012,7 @@ impl Component for Library {
         // it up, and above the list it would move the row out from under a
         // double-click's second press.
         html! {
-            <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
+            <div class={classes!(stack(Gap::Tight), "library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
@@ -4031,15 +4032,15 @@ impl Component for Library {
                         (!on_item).then_some(Msg::ClearPicks)
                     })}>
                     if let Some(problem) = &self.import_problem {
-                        <row class="center library-import-alert">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-import-alert")}>
                             <ProblemMark message={problem.clone()} test="library-import-problem" />
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
-                        </row>
+                        </div>
                     }
                     if let Some(problem) = &self.move_problem {
-                        <row class="center library-import-alert" role="alert" data-test="library-move-problem">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-import-alert")} role="alert" data-test="library-move-problem">
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
-                        </row>
+                        </div>
                     }
                     if !self.showing_removed && !self.showing_import_from && !self.recordings.is_empty() {
                         <SortHeader
@@ -4065,10 +4066,10 @@ impl Component for Library {
                         } else if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
-                            <row class="center library-empty" role="status" data-test="library-loading">
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-empty")} role="status" data-test="library-loading">
                                 <icon name="arrow-path" class="hint library-spinner" aria-hidden="true" />
                                 {self.l10n.text("library-loading")}
-                            </row>
+                            </div>
                         } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() && !self.creating_folder {
                             <div class="library-empty-state" data-test="library-none">
                                 <icon name="musical-note" />
@@ -4102,7 +4103,7 @@ impl Component for Library {
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}
                 {self.selection_confirm(ctx)}
-            </column>
+            </div>
         }
     }
 }

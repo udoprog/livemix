@@ -14,6 +14,7 @@ use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
 
+use plinth::{Align, Gap, Justify, cluster};
 use web_sys::{PointerEvent, WheelEvent};
 
 use super::player::PlayerOpen;
@@ -817,7 +818,7 @@ impl WindowManager {
         let follow = self.l10n.text("player-follow");
 
         html! {
-            <row class="gap-sm" role="group" aria-label={self.l10n.text("player-zoom")}>
+            <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false)} role="group" aria-label={self.l10n.text("player-zoom")}>
                 {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
                 {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
@@ -833,7 +834,7 @@ impl WindowManager {
                 >
                     <icon name="viewfinder-circle" />
                 </button>
-            </row>
+            </div>
         }
     }
 
@@ -858,7 +859,7 @@ impl WindowManager {
         let guidance = self.l10n.text(WindowManager::take_player_guidance(*error));
 
         html! {
-            <row class="error-card center gap-lg" data-test="take-player-error" role="alert">
+            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, false, false), "error-card")} data-test="take-player-error" role="alert">
                 <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
                 <span class="error-card-text" title={guidance.clone()}>{guidance}</span>
                 <button
@@ -872,7 +873,7 @@ impl WindowManager {
                     <icon name="arrow-path" class={classes!("error-card-action-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
                     <span>{self.l10n.text("player-retry")}</span>
                 </button>
-            </row>
+            </div>
         }
     }
 

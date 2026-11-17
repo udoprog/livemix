@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
@@ -579,7 +580,7 @@ impl Component for MidiMonitor {
         };
 
         html! {
-            <column class="midi-monitor-page">
+            <div class={classes!(stack(Gap::Tight), "midi-monitor-page")}>
                 {self.command_bar(ctx, !speaking.is_empty())}
 
                 if let Some(only) = self.only {
@@ -624,7 +625,7 @@ impl Component for MidiMonitor {
                         {at}
                         on_close={link.callback(|()| Msg::ControllerMenu(None))} />
                 }
-            </column>
+            </div>
         }
     }
 }
@@ -870,8 +871,8 @@ impl MidiMonitor {
         let style = self.style(device);
 
         html! {
-            <column
-                class="midi-source"
+            <div
+                class={classes!(stack(Gap::Tight), "midi-source")}
                 data-test="midi-source"
                 oncontextmenu={device.controller().map(|id| {
                     ctx.link().callback(move |e: MouseEvent| {
@@ -887,7 +888,7 @@ impl MidiMonitor {
                 data-subject={subject_key(device)}
                 key={subject_key(device)}
             >
-                <row class="center">
+                <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                     <Toggle
                         class={classes!("midi-source-head", "fill", only.then_some("active"))}
                         test="midi-source-only"
@@ -896,7 +897,7 @@ impl MidiMonitor {
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        <row class="fill center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "fill")}>
                             if let Some(id) = device.controller() {
                                 <controllers::ControllerName
                                     controller={id}
@@ -911,7 +912,7 @@ impl MidiMonitor {
                                     &args([("count", source.count.to_string())]),
                                 )}
                             </span>
-                        </row>
+                        </div>
                     </Toggle>
 
                     if let api::MidiSubject::Controller { id } = device {
@@ -929,10 +930,10 @@ impl MidiMonitor {
                     >
                         <icon name="trash" />
                     </button>
-                </row>
+                </div>
 
-                <column class="midi-controls">{controls}</column>
-            </column>
+                <div class={classes!(stack(Gap::Tight), "midi-controls")}>{controls}</div>
+            </div>
         }
     }
 
@@ -1054,10 +1055,10 @@ impl MidiMonitor {
                         key={id.to_string()}
                     >
                         {label}
-                        <row class="form-value center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "form-value")}>
                             <span class="form-hint fill">{self.l10n.text(hint)}</span>
                             {detach}
-                        </row>
+                        </div>
                     </div>
                 }
             })
@@ -1092,7 +1093,7 @@ impl MidiMonitor {
                         key={subject_key(subject)}
                     >
                         <span class="form-label">{name.clone()}</span>
-                        <row class="form-value center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "form-value")}>
                             <span class="form-hint fill">
                                 {self.l10n.text("midi-devices-listening")}
                             </span>
@@ -1108,7 +1109,7 @@ impl MidiMonitor {
                             >
                                 <icon name="x-mark" />
                             </button>
-                        </row>
+                        </div>
                     </div>
                 }
             })
@@ -1118,10 +1119,10 @@ impl MidiMonitor {
 
         html! {
         <div class="inset" data-test="midi-devices">
-            <row class="center">
+            <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                 <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 
-            </row>
+            </div>
 
             if empty {
                 <p class="empty-note" data-test="midi-devices-none">
@@ -1269,7 +1270,7 @@ impl MidiMonitor {
                     {ear.unwrap_or_default()}
                 </span>
                 <span class="midi-said">{said}</span>
-                <row class="center gap-sm" data-test="midi-answered">
+                <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)} data-test="midi-answered">
                     { for self.answered(event).into_iter().map(|(id, mapping)| {
                         let off = !mapping.enabled;
 
@@ -1294,7 +1295,7 @@ impl MidiMonitor {
                             </button>
                         }
                     }) }
-                </row>
+                </div>
                 <span class="midi-bytes">{bytes(event)}</span>
             </div>
         }

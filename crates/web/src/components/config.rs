@@ -3,6 +3,7 @@ use api::{
     Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackId, TrackTarget,
 };
 
+use plinth::{Align, Gap, Justify, cluster};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -738,7 +739,7 @@ impl Component for Config {
                 "config-polarity",
                 self.l10n.text("control-polarity-hint").into(),
                 html! {
-                    <row class="joined joined-toggles">{for rows}</row>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "joined", "joined-toggles")}>{for rows}</div>
                 },
                 ctx.link().callback(|()| Msg::ClearPolarity),
             )
@@ -772,11 +773,11 @@ impl Component for Config {
             let blocks = switch_buttons.into_iter().flatten().chain(record_button);
 
             html! {
-                <row class="form-wide" data-test="config-transport-buttons">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "form-wide")} data-test="config-transport-buttons">
                     <block-row class="segmented strip-press-row" data-test="config-transport-switches">
                         {for blocks.map(Block::render)}
                     </block-row>
-                </row>
+                </div>
             }
         });
 
@@ -931,9 +932,9 @@ impl Component for Config {
                         "config-channel",
                         "config-channel-hint",
                         html! {
-                            <row class="wrap gap-sm">
+                            <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false)}>
                                 <ChannelSelect class="btn" value={port.channel} onchange={onchannel} />
-                            </row>
+                            </div>
                         },
                         None,
                     )
@@ -1382,7 +1383,7 @@ impl Component for Config {
             self.setting(
                 "config-track-capture",
                 self.l10n.text("config-track-capture-hint").into(),
-                html! { <row class="choice-track">{for api::TrackCapture::ALL.map(toggle)}</row> },
+                html! { <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "choice-track")}>{for api::TrackCapture::ALL.map(toggle)}</div> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
             )
@@ -3034,7 +3035,7 @@ fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html 
     let travel = Travel::new(knob, gain::BALANCE_MIN, gain::BALANCE_MAX, 0);
 
     html! {
-        <row class="center gap-lg">
+        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
                 class="form-range-input banded bipolar"
                 type="range"
@@ -3052,7 +3053,7 @@ fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html 
             >
                 {gain::to_balance_label(knob).to_string()}
             </button>
-        </row>
+        </div>
     }
 }
 
@@ -3070,7 +3071,7 @@ fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callba
     let travel = Travel::new(knob, gain::TRIM_MIN, gain::TRIM_MAX, 0);
 
     html! {
-        <row class="center gap-lg">
+        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
                 class="form-range-input banded bipolar"
                 type="range"
@@ -3088,7 +3089,7 @@ fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callba
             >
                 {format!("{} dB", gain::to_trim_db(knob))}
             </button>
-        </row>
+        </div>
     }
 }
 

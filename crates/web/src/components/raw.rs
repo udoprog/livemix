@@ -9,6 +9,7 @@ use api::{
     PluginControl, Polarity, StripControl, TrackControl, ValueExt,
 };
 
+use plinth::{Align, Gap, Justify, cluster};
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
@@ -687,15 +688,15 @@ impl Raw {
 
         html! {
             <div class="raw-row" data-test="raw-row" key={key.to_string()}>
-                <row
-                    class="joined-cell raw-key center"
+                <div
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "raw-key")}
                     data-test="raw-key"
                     data-control={address.clone()}
                     title={address}
                 >
                     {key.to_string()}
-                </row>
-                <row class="raw-value center gap-sm" onkeydown={(!json).then_some(typed_keys)}>
+                </div>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-value")} onkeydown={(!json).then_some(typed_keys)}>
                     {field}
 
                     if misfit {
@@ -709,7 +710,7 @@ impl Raw {
                     if conflict {
                         <Conflict text={self.l10n.text("raw-conflict")} />
                     }
-                </row>
+                </div>
 
                 <div class="raw-presses">
                     {mode}

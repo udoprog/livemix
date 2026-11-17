@@ -5,6 +5,7 @@
 //! out in markup. Letting somebody change a binding later is then a change to
 //! [`Binding`] and to the one row that draws it, and not a rewrite of the page.
 
+use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::components::{EntityTable, Note, form};
@@ -739,10 +740,10 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .map(|row| {
                 html! {
                     <div class="entity-row joined-row" data-test="shortcuts-row">
-                        <row class="joined-cell shortcuts-cell center">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "shortcuts-cell")}>
                             <span class="shortcuts-does">{row.description}</span>
                             <span class="shortcuts-chord">{row.chords}</span>
-                        </row>
+                        </div>
                     </div>
                 }
             })

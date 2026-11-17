@@ -6,12 +6,13 @@ use std::rc::Rc;
 
 use api::{Color, Direction, GlobalId, GraphNode, GraphPort, PortId, Rule};
 
+use plinth::{Gap, stack};
 use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, col, form,
+    BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, form,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -287,7 +288,7 @@ impl Component for Inspector {
 
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
 
-        col([
+        html! { <div class={stack(Gap::Tight)}>{for [
             self.command_bar(ctx),
             html! {
                 <Note
@@ -315,7 +316,7 @@ impl Component for Inspector {
                 </div>
             },
             html! { <div class="data-table">{rows}</div> },
-        ])
+        ]}</div> }
     }
 }
 
@@ -759,7 +760,7 @@ impl Inspector {
             };
 
             html! {
-                <column class="data-nested">
+                <div class={classes!(stack(Gap::Tight), "data-nested")}>
                     <div class={self.table_class(ctx)}>
                         <span class="data-heading">{self.l10n.text("inspector-properties")}</span>
                         {self.properties(ctx, &node.props)}
@@ -769,7 +770,7 @@ impl Inspector {
                         <span class="data-heading">{self.l10n.text("inspector-ports")}</span>
                         {port_rows}
                     </div>
-                </column>
+                </div>
             }
         });
 
@@ -799,9 +800,9 @@ impl Inspector {
 
         let body = open.then(|| {
             html! {
-                <column class="data-nested">
+                <div class={classes!(stack(Gap::Tight), "data-nested")}>
                     <div class={self.table_class(ctx)}>{self.properties(ctx, &port.props)}</div>
-                </column>
+                </div>
             }
         });
 

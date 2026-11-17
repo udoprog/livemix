@@ -10,6 +10,7 @@
 //! which without moving the band, and the whole-travel press is the way back to
 //! a mapping nobody has narrowed.
 
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::components::{Number, NumberField, Switch, form};
@@ -86,8 +87,8 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         <>
         {form::heading(&l10n, "midi-config-range", None)}
 
-        <column
-            class="form-wide gap-sm"
+        <div
+            class={classes!(stack(Gap::Snug), "form-wide")}
             data-test="midi-range-field"
             data-inverted={inverted.to_string()}
         >
@@ -95,11 +96,11 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
                 <div class={classes!("range-field-band", inverted.then_some("inverted"))} style={style} data-test="midi-range-band" />
             </div>
 
-            <row class="range-field-ends">
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "range-field-ends")}>
                 <span class="range-field-end">{span.0}</span>
                 <span class="range-field-end">{span.1}</span>
-            </row>
-        </column>
+            </div>
+        </div>
 
         {form::unmarked(
             &l10n,

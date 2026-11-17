@@ -2,6 +2,7 @@
 //! lists them for the command line and the HTTP API too.
 
 use api::{ControlStrip, EntityKind};
+use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -604,7 +605,7 @@ impl Component for ControlList {
         };
 
         html! {
-            <column class="control-list-page">
+            <div class={classes!(stack(Gap::Tight), "control-list-page")}>
                 <div class={plinth::tool_band(false, true)}>
                     <TextInput
                         class="fill"
@@ -628,7 +629,7 @@ impl Component for ControlList {
                 <div class="control-list" data-test="control-list">
                     {body}
                 </div>
-            </column>
+            </div>
         }
     }
 }
@@ -656,15 +657,15 @@ impl ControlList {
 
     fn group(&self, group: &Group, ruled: bool) -> Html {
         html! {
-            <column
-                class={classes!("control-group", "gap-none", ruled.then_some("ruled"))}
+            <div
+                class={classes!(stack(Gap::None), "control-group", ruled.then_some("ruled"))}
                 data-test="control-group"
                 data-family={group.family.slug()}
                 key={group.family.slug()}
             >
                 <h3 class="control-group-label">{self.l10n.text(group.family.label())}</h3>
                 { for group.entities.iter().map(|entity| self.entity(entity)) }
-            </column>
+            </div>
         }
     }
 
@@ -675,10 +676,10 @@ impl ControlList {
                 data-name={entity.name.clone()}
             >
                 if let Some(name) = &entity.name {
-                    <row class="control-entity-name center" data-test="control-entity-name">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "control-entity-name")} data-test="control-entity-name">
                         <Swatch color={entity.color} />
                         <span class="control-entity-text">{name.clone()}</span>
-                    </row>
+                    </div>
                 }
                 { for entity.rows.iter().map(|r| row_html(r, false)) }
                 { for entity.children.iter().map(|child| html! {
@@ -686,10 +687,10 @@ impl ControlList {
                         data-test={child.kind.test()}
                         data-name={child.name.clone()}
                     >
-                        <row class="control-child-name center" data-test="control-child-name">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "control-child-name")} data-test="control-child-name">
                             <icon name={child.kind.icon()} class="menu-glyph" aria-hidden="true" />
                             <span class="control-entity-text">{child.name.clone()}</span>
-                        </row>
+                        </div>
                         { for child.rows.iter().map(|r| row_html(r, true)) }
                     </div>
                 }) }

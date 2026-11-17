@@ -5,6 +5,7 @@
 //! control is drawn is one surface's own, so the menu has to know which surface
 //! the press landed on before it can offer to change it.
 
+use plinth::{Gap, stack};
 use web_sys::HtmlElement;
 use yew::prelude::*;
 
@@ -426,8 +427,8 @@ impl Component for Surface {
         );
 
         html! {
-            <column
-                class={classes!("surface", editing.then_some("arranging"))}
+            <div
+                class={classes!(stack(Gap::Tight), "surface", editing.then_some("arranging"))}
                 data-test="surface"
                 data-surface={id.to_string()}
             >
@@ -449,7 +450,7 @@ impl Component for Surface {
                 }
 
                 {shield}
-            </column>
+            </div>
         }
     }
 }
