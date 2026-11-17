@@ -3018,9 +3018,9 @@ impl Component for Strip {
                         && (look.editing || look.plugins_open)
                         && hosts_chain;
                     // The chain hangs from its FX row with no gap between them.
-                    let joined = (widget == StripWidget::Chain).then_some("gap-none");
+                    let gap = if widget == StripWidget::Chain { Gap::None } else { Gap::Tight };
                     cells.push(
-                        html! { <div class={classes!(stack(Gap::Tight), "strip-cell", joined)}>{drawn}</div> },
+                        html! { <div class={classes!(stack(gap), "strip-cell")}>{drawn}</div> },
                     );
                 }
 
