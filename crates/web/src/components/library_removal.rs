@@ -16,6 +16,7 @@ const NAMED: usize = 5;
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Going {
     pub(crate) folders: usize,
+    /// The recordings' names, in alphabetical order.
     pub(crate) names: Vec<String>,
     /// The takes on the lanes still playing those recordings.
     pub(crate) takes: usize,
@@ -65,9 +66,15 @@ impl Going {
             .filter(|r| going.contains(&r.recording_id))
             .collect::<Vec<_>>();
 
+        let mut names = going
+            .iter()
+            .map(|r| recording_name(l10n, r))
+            .collect::<Vec<_>>();
+        names.sort_by_key(|name| name.to_lowercase());
+
         Self {
             folders,
-            names: going.iter().map(|r| recording_name(l10n, r)).collect(),
+            names,
             takes: going.iter().map(|r| r.uses.len()).sum(),
         }
     }

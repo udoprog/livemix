@@ -33,14 +33,15 @@ fn folders(names: &[&str]) -> Vec<String> {
 
 /// **A folder's warning says exactly what goes**: the folders inside it, the
 /// recordings filed anywhere under it by name, and the takes still playing
-/// them, and nothing from a folder beside it of a longer name.
+/// them, the names in alphabetical order, and nothing from a folder beside
+/// it of a longer name.
 #[test]
 fn a_folder_warning_names_every_folder_and_recording_inside_it() {
     let l10n = crate::l10n::phrases(Locale::EN_US);
     let all = folders(&["Gig", "Gig/Set", "Gig/Set/Late", "Gigs"]);
     let recordings = [
-        recording(1, "Kick", "Gig", 2),
         recording(2, "Snare", "Gig/Set/Late", 1),
+        recording(1, "Kick", "Gig", 2),
         recording(3, "Elsewhere", "Gigs", 4),
     ];
 
