@@ -1,13 +1,14 @@
 //! Every MIDI mapping there is, as a table.
 
+use plinth::PanelGround;
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
-    LineMeter, Note, Panel, Select, StripName, Switch, address_field, control_strip, controllers,
-    mcu, midi_mapping_config,
+    LineMeter, Note, Select, StripName, Switch, address_field, control_strip, controllers, mcu,
+    midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
@@ -571,7 +572,7 @@ impl Component for MidiMappings {
                 if let Some(only) = narrowed {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}
-                        panel={Panel::new().pill()} class="form-wide"
+                        ground={PanelGround::Tint} class="form-wide"
                         test="midi-filter"
                         clear_test="midi-filter-clear"
                         onclear={link.callback(|()| Msg::Narrow(None))}

@@ -49,7 +49,7 @@ mod layout;
 pub(crate) use self::layout::{col, col_with, row_with};
 
 mod primitives;
-pub(crate) use self::primitives::{Panel, SectionHead, SelectionBar, Well, band_part};
+pub(crate) use self::primitives::{SectionHead, SelectionBar, Well, band_part};
 
 mod fader;
 pub(crate) use self::fader::{Fader, Scale};

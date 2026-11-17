@@ -9,14 +9,15 @@ use api::{
 };
 use musli_web::web03::prelude::*;
 
+use plinth::PanelGround;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, Panel,
-    PluginOutsWatch, RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers,
-    nodes, plugin_icon,
+    BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
+    RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers, nodes,
+    plugin_icon,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -3713,7 +3714,7 @@ impl Routing {
     /// inset and is left-aligned with it.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class={Panel::new().bare().centered().menu().classes()} data-test="routing-filter-bar">
+            <section class={classes!(plinth::panel(PanelGround::Bare, false, true), plinth::class::SMALL)} data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

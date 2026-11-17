@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
+use plinth::PanelGround;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter, Panel,
-    SampleSource, Toggle, form, midi_mapping_config, midi_mappings,
+    ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter, SampleSource,
+    Toggle, form, midi_mapping_config, midi_mappings,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{Phrases, args};
@@ -638,7 +639,7 @@ impl Component for Controllers {
                 if let Some(only) = only {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}
-                        panel={Panel::new().pill()} class="form-wide"
+                        ground={PanelGround::Tint} class="form-wide"
                         test="controllers-filter"
                         clear_test="controllers-filter-clear"
                         onclear={link.callback(|()| Msg::Narrow(None))}

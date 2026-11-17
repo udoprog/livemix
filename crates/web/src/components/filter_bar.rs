@@ -2,9 +2,9 @@
 //! page it narrows.
 
 use api::Style;
+use plinth::{PanelGround, panel};
 use yew::prelude::*;
 
-use crate::components::Panel;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 
@@ -29,10 +29,10 @@ pub(crate) fn chip(name: impl Into<AttrValue>, style: Style, test: impl Into<Att
 pub(crate) struct Props {
     /// What the view is narrowed *by*, said ahead of the chips naming it.
     pub(crate) label: AttrValue,
-    /// The ground the bar stands on: `pill` in a form, plain where it wants its
+    /// The ground the bar stands on: a tint in a form, sunk where it wants its
     /// own ground rather than the page's.
     #[prop_or_default]
-    pub(crate) panel: Panel,
+    pub(crate) ground: PanelGround,
     /// Where the bar stands: `form-wide` in a form.
     #[prop_or_default]
     pub(crate) class: Classes,
@@ -64,7 +64,11 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
 
     html! {
         <div
-            class={classes!(props.panel.line().classes(), props.class.clone())}
+            class={classes!(
+                panel(props.ground, true, false),
+                (props.ground == PanelGround::Tint).then_some(plinth::class::SMALL),
+                props.class.clone()
+            )}
             data-test={props.test.clone()}
         >
             <span class="phrase">

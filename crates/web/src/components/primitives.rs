@@ -1,5 +1,5 @@
 //! The shared structures above `<row>`/`<column>`: a section head, a
-//! selection bar, a panel and a well, each with its modifiers.
+//! selection bar and a well, each with its modifiers.
 
 use yew::prelude::*;
 
@@ -80,67 +80,6 @@ impl SelectionBar {
     }
 }
 
-/// A ground standing over a list or a view, holding what it is narrowed to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Panel {
-    line: bool,
-    pill: bool,
-    bare: bool,
-    centered: bool,
-    menu: bool,
-}
-
-impl Panel {
-    pub(crate) const fn new() -> Self {
-        Self {
-            line: false,
-            pill: false,
-            bare: false,
-            centered: false,
-            menu: false,
-        }
-    }
-
-    /// Laid out as one line rather than a column.
-    pub(crate) const fn line(self) -> Self {
-        Self { line: true, ..self }
-    }
-
-    /// A rounded primary-tinted chip of a line, for a form.
-    pub(crate) const fn pill(self) -> Self {
-        Self { pill: true, ..self }
-    }
-
-    /// Without its own ground or ring: only the spacing.
-    pub(crate) const fn bare(self) -> Self {
-        Self { bare: true, ..self }
-    }
-
-    /// Centred in its column.
-    pub(crate) const fn centered(self) -> Self {
-        Self {
-            centered: true,
-            ..self
-        }
-    }
-
-    /// In menu type rather than form type.
-    pub(crate) const fn menu(self) -> Self {
-        Self { menu: true, ..self }
-    }
-
-    pub(crate) fn classes(self) -> Classes {
-        classes!(
-            "panel",
-            self.line.then_some("line"),
-            self.pill.then_some("pill"),
-            self.bare.then_some("bare"),
-            self.centered.then_some("centered"),
-            self.menu.then_some("menu")
-        )
-    }
-}
-
 /// A sunken ground that holds a list or a reading.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Well {
@@ -187,19 +126,6 @@ mod tests {
             ..SelectionBar::default()
         };
         assert_eq!(bar.classes().to_string(), "selection-bar inset");
-    }
-
-    #[test]
-    fn panel_modifiers() {
-        assert_eq!(Panel::new().classes().to_string(), "panel");
-        assert_eq!(
-            Panel::new().line().pill().classes().to_string(),
-            "panel line pill"
-        );
-        assert_eq!(
-            Panel::new().bare().centered().menu().classes().to_string(),
-            "panel bare centered menu"
-        );
     }
 
     #[test]

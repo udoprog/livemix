@@ -27,9 +27,17 @@
     $scrim: var(--scrim-color),
     $band-chrome-ground: color-mix(in srgb, var(--raised-color) 45%, var(--background-color)),
     $band-chrome-gap: var(--space-3),
-    $band-search-text: var(--text-md)
+    $band-search-text: var(--text-md),
+    $panel-ground: color-mix(in srgb, var(--toward-back) 10%, var(--background-color)),
+    $panel-border: color-mix(in srgb, transparent 40%, var(--border-color)),
+    $panel-tint-text: color-mix(in srgb, var(--toward-fore) 30%, var(--primary-color)),
+    $panel-text: var(--text-md),
+    $panel-space-after: var(--space-3),
+    $panel-tint-space-after: var(--space-2),
+    $panel-tint-radius: var(--radius-lg)
 );
 @use '../../../../plinth/style/layout' as plinth-layout;
 @use '../../../../plinth/style/icons' as plinth-icons;
+@use '../../../../plinth/style/panel' as plinth-panel;
 @use '../../../../plinth/style/rows' as plinth-rows;
 @use '../../../../plinth/style/utilities' as plinth-utilities;
