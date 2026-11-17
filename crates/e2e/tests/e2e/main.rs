@@ -155,6 +155,7 @@ e2e::harness! {
         hiding_a_strip_shows_on_the_mixer_that_asked,
         strip_visibility_is_saved_per_view_and_session_and_editing_can_restore_it,
         removing_a_strip_is_asked_about_from_its_menu,
+        escape_over_a_strips_remove_confirm_closes_it_first,
         a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
         a_midi_channel_is_connected_to_a_dca_like_any_other,
         dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback,

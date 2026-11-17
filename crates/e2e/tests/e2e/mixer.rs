@@ -1965,6 +1965,39 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
     Ok(())
 }
 
+/// **Escape over a strip's remove confirm closes the confirm, then the menu.**
+#[tracing::instrument(skip_all)]
+pub async fn escape_over_a_strips_remove_confirm_closes_it_first(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const COST: &str = "[data-test='confirm-cost']";
+    const REMOVE: &str = "[data-test='strip-remove']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.find_one_by(REMOVE).await?.click().await?;
+    driver.wait_count(COST, 1).await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(COST, 0).await?;
+    driver.wait_count(REMOVE, 1).await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(REMOVE, 0).await?;
+    driver.wait_count(".context-catcher", 0).await?;
+
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 2).await?;
+
+    Ok(())
+}
+
 /// A paged group says which strips are on each page and is turned by pressing
 /// one, beside the strips rather than in the heading above them. The buttons are
 /// a way *between* pages rather than part of the arrangement, so they stay once

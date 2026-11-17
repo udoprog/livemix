@@ -63,14 +63,23 @@ pub(crate) struct Props {
 thread_local! {
     /// The menus open now, in the order they opened. Only the last of them,
     /// the one standing in front, walks its rows by the arrows; a menu opened
-    /// from inside another would otherwise have both walk at once.
-    static OPEN: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// from inside another would otherwise have both walk at once, and only it
+    /// closes on Escape, so a confirm never outlives the menu row anchoring it.
+    static OPEN: std::cell::RefCell<Vec<(u64, Callback<()>)>> = const { std::cell::RefCell::new(Vec::new()) };
     static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `id` is the menu standing in front of every other open one.
 fn in_front(id: u64) -> bool {
-    OPEN.with(|open| open.borrow().last() == Some(&id))
+    OPEN.with(|open| open.borrow().last().map(|(front, _)| *front) == Some(id))
+}
+
+fn dismiss_front() {
+    let front = OPEN.with(|open| open.borrow().last().map(|(_, dismiss)| dismiss.clone()));
+
+    if let Some(dismiss) = front {
+        dismiss.emit(());
+    }
 }
 
 /// What a key press over an open menu means.
@@ -108,16 +117,17 @@ impl Component for ContextMenu {
             id
         });
 
-        OPEN.with(|open| open.borrow_mut().push(id));
+        let dismiss = ctx.link().callback(|()| Msg::Dismiss);
+        OPEN.with(|open| open.borrow_mut().push((id, dismiss)));
 
         let keydown = document().map(|document| {
             let link = ctx.link().clone();
 
             let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
                 let message = match e.key().as_str() {
+                    _ if !in_front(id) => return,
                     "Escape" => Msg::Dismiss,
                     _ if is_typing(e.target()) => return,
-                    _ if !in_front(id) => return,
                     "ArrowDown" => Msg::Walk(1),
                     "ArrowUp" => Msg::Walk(-1),
                     _ => return,
@@ -169,7 +179,7 @@ impl Component for ContextMenu {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        OPEN.with(|open| open.borrow_mut().retain(|id| *id != self.id));
+        OPEN.with(|open| open.borrow_mut().retain(|(id, _)| *id != self.id));
 
         let anchor_homes = self
             .home_anchor
@@ -278,13 +288,11 @@ impl Component for ContextMenu {
         });
 
         let swallow = Callback::from(|e: PointerEvent| e.stop_propagation());
-        let dismiss_key = ctx.link().batch_callback(|e: KeyboardEvent| {
+        let dismiss_key = Callback::from(|e: KeyboardEvent| {
             if e.key() == "Escape" {
                 e.prevent_default();
                 e.stop_propagation();
-                Some(Msg::Dismiss)
-            } else {
-                None
+                dismiss_front();
             }
         });
 
