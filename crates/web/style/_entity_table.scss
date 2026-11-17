@@ -92,10 +92,6 @@
 }
 
 .entity-heading.midi-group {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: $padding;
     padding-block: $padding-lg $padding-sm;
     padding-inline: $padding-xs;
 
@@ -170,10 +166,7 @@ toggle.controller-name-press.midi-group-name {
 }
 
 .joined-cell {
-    display: flex;
     flex: 1 1 auto;
-    align-items: center;
-    gap: $padding + $padding-xs;
     min-width: 0;
     min-height: $soft-control-height;
     padding: 0 $padding;
@@ -191,7 +184,7 @@ toggle.controller-name-press.midi-group-name {
     color: theme.lift(var(--port-color, currentColor), 35%);
 
     &:hover,
-    &:has(> .controller-cell-name.active) {
+    &.active {
         background: port-wash($port-tint-keen, $raised-color);
     }
 }
@@ -257,10 +250,7 @@ toggle.controller-name-press.controller-cell-name {
 }
 
 .joined-facts {
-    display: flex;
     flex: 0 1 auto;
-    align-items: center;
-    gap: $padding;
     min-width: 0;
     overflow: hidden;
     color: theme.sink($text-color, 15%);

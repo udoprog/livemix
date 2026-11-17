@@ -305,9 +305,6 @@ fader-thumb {
 }
 
 .error-card {
-    display: flex;
-    align-items: center;
-    gap: $padding-lg;
     min-width: 0;
     padding: $padding-lg ($padding-lg + $padding-xs);
     border-radius: $border-radius-lg;

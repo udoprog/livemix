@@ -86,20 +86,20 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         <>
         {form::heading(&l10n, "midi-config-range", None)}
 
-        <div
-            class="form-wide range-field"
+        <column
+            class="form-wide gap-sm"
             data-test="midi-range-field"
             data-inverted={inverted.to_string()}
         >
             <div class="range-field-track">
-                <div class="range-field-band" style={style} data-test="midi-range-band" />
+                <div class={classes!("range-field-band", inverted.then_some("inverted"))} style={style} data-test="midi-range-band" />
             </div>
 
-            <div class="range-field-ends">
+            <row class="range-field-ends">
                 <span class="range-field-end">{span.0}</span>
                 <span class="range-field-end">{span.1}</span>
-            </div>
-        </div>
+            </row>
+        </column>
 
         {form::unmarked(
             &l10n,

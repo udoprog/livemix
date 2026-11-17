@@ -739,10 +739,10 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .map(|row| {
                 html! {
                     <div class="entity-row joined-row" data-test="shortcuts-row">
-                        <span class="joined-cell shortcuts-cell">
+                        <row class="joined-cell shortcuts-cell center">
                             <span class="shortcuts-does">{row.description}</span>
                             <span class="shortcuts-chord">{row.chords}</span>
-                        </span>
+                        </row>
                     </div>
                 }
             })

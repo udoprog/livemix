@@ -38,22 +38,22 @@
     letter-spacing: 0.05em;
     white-space: nowrap;
     color: $hint-color;
-}
 
-.log-line[data-level='error'] > .log-level {
-    color: $danger-color;
+    &.error {
+        color: $danger-color;
+    }
+
+    &.warn {
+        color: $warning-color;
+    }
+
+    &.info {
+        color: $text-color;
+    }
 }
 
 .log-line-target {
     @include ring($primary-color);
-}
-
-.log-line[data-level='warn'] > .log-level {
-    color: $warning-color;
-}
-
-.log-line[data-level='info'] > .log-level {
-    color: $text-color;
 }
 
 .log-target,

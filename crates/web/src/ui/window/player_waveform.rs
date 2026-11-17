@@ -858,7 +858,7 @@ impl WindowManager {
         let guidance = self.l10n.text(WindowManager::take_player_guidance(*error));
 
         html! {
-            <div class="error-card" data-test="take-player-error" role="alert">
+            <row class="error-card center gap-lg" data-test="take-player-error" role="alert">
                 <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
                 <span class="error-card-text" title={guidance.clone()}>{guidance}</span>
                 <button
@@ -872,7 +872,7 @@ impl WindowManager {
                     <icon name="arrow-path" class={classes!("error-card-action-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
                     <span>{self.l10n.text("player-retry")}</span>
                 </button>
-            </div>
+            </row>
         }
     }
 

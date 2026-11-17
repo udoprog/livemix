@@ -869,7 +869,7 @@ impl Inspector {
                 {onclick}
             >
                 <icon name={icon} />
-                <span class="data-open-name">{name}</span>
+                <span class={classes!("data-open-name", revealed.then_some("revealed"))}>{name}</span>
                 <span class="data-open-aside">{aside}</span>
                 {whole}
             </button>

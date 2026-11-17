@@ -432,7 +432,7 @@ impl Logs {
                 key={line.seq.to_string()}
             >
                 <span class="log-at">{clock(line.at)}</span>
-                <span class="log-level">{self.l10n.text(level_key(line.level))}</span>
+                <span class={classes!("log-level", level_class(line.level))}>{self.l10n.text(level_key(line.level))}</span>
                 <span class="log-target">{line.target.clone()}</span>
                 <span class="log-message">{line.message.clone()}</span>
             </div>
@@ -573,6 +573,16 @@ fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str, target: Optio
 }
 
 /// What one level is called, as a message key.
+/// The colour modifier of a level's name, if it has one.
+fn level_class(level: api::LogLevel) -> Option<&'static str> {
+    match level {
+        api::LogLevel::Error => Some("error"),
+        api::LogLevel::Warn => Some("warn"),
+        api::LogLevel::Info => Some("info"),
+        api::LogLevel::Debug | api::LogLevel::Trace => None,
+    }
+}
+
 fn level_key(level: api::LogLevel) -> &'static str {
     match level {
         api::LogLevel::Error => "logs-level-error",

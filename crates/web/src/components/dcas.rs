@@ -155,9 +155,9 @@ impl Dcas {
 
         html! {
             <div class="entity-row joined-row" data-test="dca-assigned" key={dca_id.to_string()}>
-                <span class="joined-cell coloured dca-cell" style={dca.style.port_style()}>
+                <row class="joined-cell coloured dca-cell center" style={dca.style.port_style()}>
                     <span class="dca-cell-name">{name.clone()}</span>
-                </span>
+                </row>
 
                 <button
                     type="button"

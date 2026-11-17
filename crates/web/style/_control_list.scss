@@ -17,13 +17,11 @@
 }
 
 .control-group {
-    display: flex;
-    flex-direction: column;
     padding-block: $padding-sm;
-}
 
-.control-group + .control-group {
-    border-top: 1px solid $border-color;
+    &.ruled {
+        border-top: 1px solid $border-color;
+    }
 }
 
 .control-group-label {
@@ -35,9 +33,6 @@
 
 .control-entity-name,
 .control-child-name {
-    display: flex;
-    align-items: center;
-    gap: $text-gap;
     min-width: 0;
     min-height: $menu-row-height;
     padding-inline: $window-inset;

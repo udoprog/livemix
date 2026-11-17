@@ -524,14 +524,14 @@ impl Component for Keyboard {
 
         if !self.global.virtual_instrument_device() {
             return html! {
-                <div class="keyboard-page">
+                <column class="keyboard-page">
                     <Note
                         class="inset"
                         test="keyboard-off"
                         text={self.l10n.text("keyboard-off")}
                         detail={self.l10n.text("keyboard-off-detail")}
                     />
-                </div>
+                </column>
             };
         }
 
@@ -558,7 +558,7 @@ impl Component for Keyboard {
         let octave = self.octave;
 
         html! {
-            <div class="keyboard-page">
+            <column class="keyboard-page">
                 {self.bar(ctx)}
 
                 <div
@@ -594,7 +594,7 @@ impl Component for Keyboard {
                     {white}
                     {black}
                 </div>
-            </div>
+            </column>
         }
     }
 }

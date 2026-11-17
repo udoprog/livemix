@@ -598,7 +598,11 @@ impl Component for ControlList {
                     {self.l10n.text(if all.is_empty() { "controls-none" } else { "controls-none-found" })}
                 </p>
             },
-            (true, false) => shown.iter().map(|group| self.group(group)).collect(),
+            (true, false) => shown
+                .iter()
+                .enumerate()
+                .map(|(index, group)| self.group(group, index > 0))
+                .collect(),
         };
 
         html! {
@@ -652,17 +656,17 @@ impl ControlList {
         );
     }
 
-    fn group(&self, group: &Group) -> Html {
+    fn group(&self, group: &Group, ruled: bool) -> Html {
         html! {
-            <section
-                class="control-group"
+            <column
+                class={classes!("control-group", "gap-none", ruled.then_some("ruled"))}
                 data-test="control-group"
                 data-family={group.family.slug()}
                 key={group.family.slug()}
             >
                 <h3 class="control-group-label">{self.l10n.text(group.family.label())}</h3>
                 { for group.entities.iter().map(|entity| self.entity(entity)) }
-            </section>
+            </column>
         }
     }
 
@@ -673,10 +677,10 @@ impl ControlList {
                 data-name={entity.name.clone()}
             >
                 if let Some(name) = &entity.name {
-                    <div class="control-entity-name" data-test="control-entity-name">
+                    <row class="control-entity-name center" data-test="control-entity-name">
                         <Swatch color={entity.color} />
                         <span class="control-entity-text">{name.clone()}</span>
-                    </div>
+                    </row>
                 }
                 { for entity.rows.iter().map(|r| row_html(r, false)) }
                 { for entity.children.iter().map(|child| html! {
@@ -684,10 +688,10 @@ impl ControlList {
                         data-test={child.kind.test()}
                         data-name={child.name.clone()}
                     >
-                        <div class="control-child-name" data-test="control-child-name">
+                        <row class="control-child-name center" data-test="control-child-name">
                             <icon name={child.kind.icon()} class="menu-glyph" aria-hidden="true" />
                             <span class="control-entity-text">{child.name.clone()}</span>
-                        </div>
+                        </row>
                         { for child.rows.iter().map(|r| row_html(r, true)) }
                     </div>
                 }) }

@@ -687,14 +687,14 @@ impl Raw {
 
         html! {
             <div class="raw-row" data-test="raw-row" key={key.to_string()}>
-                <div
-                    class="joined-cell raw-key"
+                <row
+                    class="joined-cell raw-key center"
                     data-test="raw-key"
                     data-control={address.clone()}
                     title={address}
                 >
                     {key.to_string()}
-                </div>
+                </row>
                 <row class="raw-value center gap-sm" onkeydown={(!json).then_some(typed_keys)}>
                     {field}
 

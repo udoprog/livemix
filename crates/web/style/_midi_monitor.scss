@@ -22,11 +22,6 @@
 }
 
 .midi-source-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: $padding;
-
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
     background: none;
@@ -178,13 +173,6 @@
     }
 }
 
-.midi-answered {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-    min-width: 0;
-}
-
 .midi-answer {
     display: inline-flex;
     align-items: center;
@@ -238,11 +226,8 @@
 }
 
 .midi-subject {
-    display: flex;
     flex: 1 1 auto;
     align-items: baseline;
-    gap: $padding-lg;
-    min-width: 0;
 }
 
 .btn.quiet.midi-deaf {

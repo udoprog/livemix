@@ -358,8 +358,8 @@ impl Component for MidiMappings {
                 .map(|held| held.style().port_style().to_string());
 
             let heading = html! {
-                <span
-                    class="entity-heading midi-group"
+                <row
+                    class="entity-heading midi-group center"
                     data-test="midi-group"
                     data-controller={controller.to_string()}
                     {style}
@@ -395,7 +395,7 @@ impl Component for MidiMappings {
                     if !controller.is_empty() {
                         <controllers::ControllerMeters {controller} line=true class="stacked" />
                     }
-                </span>
+                </row>
             };
 
             std::iter::once(heading).chain(run.into_iter().map(|(id, mapping)| {
@@ -434,8 +434,8 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <span class="joined-cell midi-cell">
-                        <span class="midi-subject">
+                    <row class="joined-cell midi-cell center">
+                        <row class="midi-subject gap-lg">
                             <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">
                                 if let Some(target) = control_strip(address) {
                                     <StripName {target} class="strip-ref-text" name={control.clone()} />
@@ -443,7 +443,7 @@ impl Component for MidiMappings {
                                     {control}
                                 }
                             </span>
-                            <span class="joined-facts">
+                            <row class="joined-facts center">
                                 <span
                                     class="joined-fact joined-fact-long"
                                     data-test="midi-address"
@@ -488,21 +488,21 @@ impl Component for MidiMappings {
                                         </span>
                                     }
                                 </span>
-                            </span>
-                        </span>
+                            </row>
+                        </row>
 
                         <span class="midi-hit" data-test="midi-hit">
                             <LineMeter level={touched.unwrap_or(0.0)} midi=true />
                         </span>
-                    </span>
+                    </row>
 
-                    <span class="joined-cell midi-switch">
+                    <row class="joined-cell midi-switch center">
                         <Switch
                             on={enabled}
                             test="midi-enabled"
                             title={self.l10n.text("midi-enabled-hint")}
                             onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
-                    </span>
+                    </row>
 
                     <button
                         type="button"
@@ -548,12 +548,12 @@ impl Component for MidiMappings {
 
                 html! {
                     <div class="entity-row joined-row" key={dead.to_string()} data-test="midi-orphans">
-                        <span class="joined-cell">{
+                        <row class="joined-cell center">{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([("count", Value::from(count))]),
                             )
-                        }</span>
+                        }</row>
                         <Select<api::ControllerId>
                             current={dead}
                             options={options}

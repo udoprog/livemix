@@ -37,13 +37,10 @@
     min-width: 0;
 }
 
-.data-table > .data-heading,
-.data-table > .data-nested {
+.data-heading {
     grid-column: 1 / -1;
     min-width: 0;
-}
 
-.data-heading {
     @include section-label;
     @include helped;
 
@@ -118,6 +115,10 @@
     @include truncate;
     font-weight: 500;
     color: $heading-color;
+
+    &.revealed {
+        color: $primary-color;
+    }
 }
 
 .data-open-aside {
@@ -135,11 +136,9 @@
     }
 }
 
-.data-open.revealed .data-open-name {
-    color: $primary-color;
-}
-
 .data-nested {
+    grid-column: 1 / -1;
+    min-width: 0;
     margin-left: $padding-sm;
     padding-block: $padding-sm;
     padding-inline-start: $padding-lg;

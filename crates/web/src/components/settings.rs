@@ -2032,10 +2032,10 @@ impl Settings {
 
             html! {
                 <div class="entity-row joined-row" data-test="peer" key={id.to_string()}>
-                    <span class="joined-cell peer-cell">
+                    <row class="joined-cell peer-cell center">
                         <span class="joined-name" data-test="peer-name" title={name.clone()}>{name}</span>
 
-                        <span class="joined-facts">
+                        <row class="joined-facts center">
                             <span
                                 class={classes!("joined-fact", "peer-state", state.short())}
                                 data-test="peer-state"
@@ -2076,8 +2076,8 @@ impl Settings {
                                     {address}
                                 </span>
                             }
-                        </span>
-                    </span>
+                        </row>
+                    </row>
 
                     <button
                         ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}

@@ -834,7 +834,7 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <span class="joined-cell coloured">
+                <row class={classes!("joined-cell", "coloured", "center", narrowed.then_some("active"))}>
                     <span class="controller-dot" aria-hidden="true" />
                     <ControllerName
                         controller={id}
@@ -850,7 +850,7 @@ impl Controllers {
                         {self.l10n.text(protocol_key(held.protocol))}
                     </span>
                     <ControllerMeters controller={id} line=true class="controller-hit" />
-                </span>
+                </row>
                 if let Some(control) = side(&self.global, id, Direction::Input) {
                     {self.device_problem_badge(
                         control,
@@ -955,18 +955,18 @@ impl Controllers {
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <span class="joined-cell">
+                <row class="joined-cell center">
                     <icon name="globe-alt" aria-hidden="true" />
                     <span class="fill">{name}</span>
-                    <span class="joined-facts">
+                    <row class="joined-facts center">
                         <span class="joined-fact" data-test="controller-from">
                             {self.l10n.msg(
                                 "controllers-from",
                                 &args([("machine", machine.to_string())]),
                             )}
                         </span>
-                    </span>
-                </span>
+                    </row>
+                </row>
                 <Toggle
                     class={classes!("btn", "joined-press", local.is_some().then_some("active"))}
                     test="controller-listen"

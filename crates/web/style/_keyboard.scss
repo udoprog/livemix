@@ -2,10 +2,6 @@
 @use 'mixins' as *;
 
 .keyboard-page {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
-    gap: $padding;
     height: 100%;
     min-height: 0;
 }

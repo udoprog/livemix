@@ -897,20 +897,22 @@ impl MidiMonitor {
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        if let Some(id) = device.controller() {
-                            <controllers::ControllerName
-                                controller={id}
-                                class="midi-source-name"
-                            />
-                        } else {
-                            <span class="midi-source-name">{self.label(device)}</span>
-                        }
-                        <span class="midi-source-count">
-                            {self.l10n.msg(
-                                "midi-monitor-source-count",
-                                &args([("count", source.count.to_string())]),
-                            )}
-                        </span>
+                        <row class="fill center">
+                            if let Some(id) = device.controller() {
+                                <controllers::ControllerName
+                                    controller={id}
+                                    class="midi-source-name fill"
+                                />
+                            } else {
+                                <span class="midi-source-name fill">{self.label(device)}</span>
+                            }
+                            <span class="midi-source-count">
+                                {self.l10n.msg(
+                                    "midi-monitor-source-count",
+                                    &args([("count", source.count.to_string())]),
+                                )}
+                            </span>
+                        </row>
                     </Toggle>
 
                     if let api::MidiSubject::Controller { id } = device {
@@ -1116,22 +1118,22 @@ impl MidiMonitor {
         let empty = ports.is_empty() && buses.is_empty();
 
         html! {
-            <div class="inset" data-test="midi-devices">
-                <row class="center">
-                    <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
+        <div class="inset" data-test="midi-devices">
+            <row class="center">
+                <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 
-                </row>
+            </row>
 
-                if empty {
-                    <p class="empty-note" data-test="midi-devices-none">
-                        {self.l10n.text("midi-devices-none")}
-                    </p>
-                } else {
-                    {named}
-                    {merged}
-                }
-            </div>
-        }
+            if empty {
+                <p class="empty-note" data-test="midi-devices-none">
+                    {self.l10n.text("midi-devices-none")}
+                </p>
+            } else {
+                {named}
+                {merged}
+            }
+        </div>
+            }
     }
 
     /// One control of one source, as it stands.
@@ -1268,7 +1270,7 @@ impl MidiMonitor {
                     {ear.unwrap_or_default()}
                 </span>
                 <span class="midi-said">{said}</span>
-                <span class="midi-answered" data-test="midi-answered">
+                <row class="center gap-sm" data-test="midi-answered">
                     { for self.answered(event).into_iter().map(|(id, mapping)| {
                         let off = !mapping.enabled;
 
@@ -1293,7 +1295,7 @@ impl MidiMonitor {
                             </button>
                         }
                     }) }
-                </span>
+                </row>
                 <span class="midi-bytes">{bytes(event)}</span>
             </div>
         }

@@ -59,17 +59,17 @@ pub(crate) fn SystrayList() -> Html {
 
         html! {
             <div class="entity-row joined-row" data-test="systray-pinned" data-address={text.clone()} key={text.clone()}>
-                <span class="joined-cell" title={text.clone()}>
+                <row class="joined-cell center" title={text.clone()}>
                     <span class={classes!("joined-name", "systray-name", missing.then_some("off"))} data-test="systray-name">{name.clone()}</span>
 
                     if missing {
-                        <span class="joined-facts">
+                        <row class="joined-facts center">
                             <span class="joined-fact" data-test="systray-missing">
                                 {l10n.text("systray-missing")}
                             </span>
-                        </span>
+                        </row>
                     }
-                </span>
+                </row>
 
                 <button
                     type="button"
