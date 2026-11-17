@@ -131,21 +131,21 @@ strip {
         flex: 1 1 0;
         min-height: calc(#{$input-height} + #{$chain-height-min});
 
-        &:has(> .strip-cell > .chain.adding) {
+        &.adding {
             flex-basis: auto;
             flex-shrink: 0;
         }
     }
+}
 
-    .strip-cell {
-        flex: 1 1 0;
-        min-width: 0;
+.strip-cell {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+
+    > controls {
+        flex: 1 1 auto;
         min-height: 0;
-
-        >controls {
-            flex: 1 1 auto;
-            min-height: 0;
-        }
     }
 }
 
@@ -210,30 +210,29 @@ readout.strip-reading {
 .group {
     min-height: 0;
     min-width: auto;
+}
 
-    .group-title {
-        max-width: $group-title-width-max;
+.group-title {
+    max-width: $group-title-width-max;
 
-        min-width: 0;
-        width: auto;
-        contain: inline-size;
+    min-width: 0;
+    width: auto;
+    contain: inline-size;
 
-        @include section-label;
+    @include section-label;
 
-        font-size: $font-size-title;
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        justify-content: center;
-        gap: $text-gap-sm;
-        padding: $padding 0;
+    font-size: $font-size-title;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: $text-gap-sm;
+    padding: $padding 0;
 
-        > icon {
-            flex: none;
-            height: 13px;
-        }
+    > icon {
+        flex: none;
+        height: 13px;
     }
-
 }
 
 .group-name {

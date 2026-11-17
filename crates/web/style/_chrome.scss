@@ -382,10 +382,6 @@ toggle.toolbar-item {
     flex: 1;
 }
 
-.fixed {
-    flex: 0 0 auto;
-}
-
 .app-notices {
     position: fixed;
     inset-inline: $padding-lg;

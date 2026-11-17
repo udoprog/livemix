@@ -3002,6 +3002,7 @@ impl Component for Strip {
             .map(|row| {
                 let mut grow = None;
                 let mut cells = Vec::new();
+                let mut adding = false;
 
                 for cell in row.cells() {
                     let Some(widget) = *cell else {
@@ -3013,6 +3014,9 @@ impl Component for Strip {
                     };
 
                     grow = grow.or_else(|| widget.grow());
+                    adding |= widget == StripWidget::Chain
+                        && (look.editing || look.plugins_open)
+                        && hosts_chain;
                     // The chain hangs from its FX row with no gap between them.
                     let joined = (widget == StripWidget::Chain).then_some("gap-none");
                     cells.push(
@@ -3025,7 +3029,7 @@ impl Component for Strip {
                 }
 
                 html! {
-                    <row class="strip-row" data-grow={grow}>{for cells}</row>
+                    <row class={classes!("strip-row", adding.then_some("adding"))} data-grow={grow}>{for cells}</row>
                 }
             })
             .collect::<Vec<_>>();

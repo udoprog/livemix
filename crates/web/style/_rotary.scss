@@ -78,7 +78,7 @@
         );
 }
 
-.rotary-dial:has(> range-strip.editing)::before {
+.rotary-dial.editing::before {
     opacity: 0.45;
 }
 

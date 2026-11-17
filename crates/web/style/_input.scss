@@ -393,7 +393,7 @@ block-row.segmented.strip-press-row {
     @include choice-track(toggle);
 }
 
-.form-field:has(> span.form-label + .form-value) > .form-value {
+.form-field > .form-value {
     font-weight: 500;
 }
 

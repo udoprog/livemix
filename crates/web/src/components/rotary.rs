@@ -398,7 +398,7 @@ impl Component for Rotary {
                 {onkeydown}
             >
                 <span
-                    class="rotary-dial"
+                    class={classes!("rotary-dial", self.editing.then_some("editing"))}
                     style={format!(
                         "--rotary-turn: {turn:.1}deg; \
                          --rotary-from: {:.1}deg; --rotary-to: {:.1}deg",
