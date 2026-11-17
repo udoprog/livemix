@@ -54,6 +54,7 @@
 .folder-count { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
 .folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-add { color: $hint-color; }
+.folder.bare > .folder-heading { display: none; }
 .folder.selected > .folder-heading { background: $row-selected-color; }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: 0 0 $padding-sm; }

@@ -418,6 +418,10 @@ pub(crate) fn uncarried<T: std::str::FromStr>(carried: &str) -> Vec<T> {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct FolderProps {
+    /// The folder on screen itself: its heading is not drawn, only what it
+    /// holds.
+    #[prop_or_default]
+    pub(crate) bare: bool,
     /// The host's prefix for every handle the suite takes hold of.
     pub(crate) test: AttrValue,
     /// The folder's name, empty for the unfiled one.
@@ -672,7 +676,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     };
 
     html! {
-        <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
+        <section ref={section} class={classes!("folder", props.bare.then_some("bare"), props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
             <div class="folder-heading" {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />

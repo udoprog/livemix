@@ -32,7 +32,6 @@
 
 .library-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 $padding-lg; }
 .library-browser { padding: 0; }
-.library-browser > .folder > .folder-heading { display: none; }
 .library-recording-playback {
     display: flex;
     align-items: center;

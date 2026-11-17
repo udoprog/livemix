@@ -167,7 +167,7 @@ impl Component for SessionSelector {
                         onclick={onjoin}
                     >
                         <span class="session-name session-join-name">{name(session)}</span>
-                        {self.people(presence.get(&session_id).copied().unwrap_or(0))}
+                        {self.people(presence.get(&session_id).copied().unwrap_or(0), false)}
                     </MenuItem>
                     <MenuItem
                         class={classes!("session-item", "session-configure")}
@@ -198,7 +198,7 @@ impl Component for SessionSelector {
                             .map(name)
                             .unwrap_or_else(|| self.l10n.text("session-unnamed").into())}
                     </span>
-                    {self.people(here)}
+                    {self.people(here, true)}
                 </button>
 
                 if self.open {
@@ -241,14 +241,14 @@ impl SessionSelector {
     /// count rather than a run of three things, and quiet by opacity rather
     /// than by colour: the hint colour is chosen against the panel, and this
     /// only ever stands on a session's own ground.
-    fn people(&self, count: u32) -> Html {
+    fn people(&self, count: u32, hinted: bool) -> Html {
         if count == 0 {
             return Html::default();
         }
 
         html! {
             <span
-                class="session-people"
+                class={classes!("session-people", hinted.then_some("hinted"))}
                 title={self.l10n.msg("session-people", &args([("count", count)]))}
             >
                 <icon name="users" class="menu-glyph" />

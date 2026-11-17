@@ -35,12 +35,6 @@
     &:hover {
         background: $raised-color;
     }
-
-    .session-people {
-        font-size: $font-size-detail;
-        color: $hint-color;
-        opacity: 1;
-    }
 }
 
 .session-name {
@@ -55,6 +49,11 @@
     opacity: 0.75;
     font-weight: normal;
     font-size: $font-size-detail;
+}
+
+.session-people.hinted {
+    color: $hint-color;
+    opacity: 1;
 }
 
 .session-name + .session-people {

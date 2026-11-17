@@ -708,6 +708,7 @@ impl Projects {
         html! {
             <Folder
                 key={folder.clone()}
+                bare=true
                 test="projects"
                 folder={folder.clone()}
                 {label}

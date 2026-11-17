@@ -1979,6 +1979,7 @@ impl Library {
         html! {
             <Folder
                 key={folder.clone()}
+                bare=true
                 test="library"
                 folder={folder.clone()}
                 {label}
