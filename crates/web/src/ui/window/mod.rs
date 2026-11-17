@@ -1451,6 +1451,19 @@ impl WindowManager {
                     .create_element("div")
                     .expect("a div element");
                 element.set_class_name("window-bar-menus");
+
+                let host = element.clone();
+                let watch = Closure::<dyn FnMut()>::new(move || sync_bar(&host));
+                let init = web_sys::MutationObserverInit::new();
+                init.set_child_list(true);
+
+                if let Ok(observer) = web_sys::MutationObserver::new(watch.as_ref().unchecked_ref())
+                {
+                    let _ = observer.observe_with_options(&element, &init);
+                }
+
+                // Lives as long as the window's host, which is never dropped.
+                watch.forget();
                 element
             })
             .clone()
@@ -2384,6 +2397,10 @@ impl Component for WindowManager {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        for host in self.bar_hosts.borrow().values() {
+            sync_bar(host);
+        }
+
         self.fit_tabs(ctx);
         self.refocus_playlist_row();
         self.settle_player_scroll();
@@ -5021,4 +5038,18 @@ mod tests {
         assert_eq!(resized.width, 1180.0);
         assert_eq!(resized.height, 640.0);
     }
+}
+
+/// Mark the band a window's menus stand in as `bare` while its page has put
+/// none there, so the stylesheet draws no band. The pages portal their menus
+/// into the host after the band is rendered, which only the host's own
+/// children can say.
+fn sync_bar(host: &web_sys::Element) {
+    let Some(bar) = host.parent_element() else {
+        return;
+    };
+
+    let _ = bar
+        .class_list()
+        .toggle_with_force("bare", host.child_element_count() == 0);
 }

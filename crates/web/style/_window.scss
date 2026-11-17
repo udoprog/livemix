@@ -320,6 +320,10 @@ $resize-cursors: (
     margin-block-end: 0;
     padding: 0;
     background: $window-chrome-color;
+
+    &.bare {
+        display: none;
+    }
 }
 
 .related-button.windowed {
@@ -354,10 +358,6 @@ $resize-cursors: (
     gap: $padding-xs;
     min-width: 0;
     padding: $padding-sm $window-gutter;
-
-    &:empty {
-        display: none;
-    }
 }
 
 .window-body {
