@@ -34,12 +34,6 @@
 }
 
 .project-text {
-    display: flex;
-    flex: 1;
-    align-items: baseline;
-    gap: $padding-lg;
-    min-width: 0;
-
     &[draggable=true] { cursor: grab; }
 }
 

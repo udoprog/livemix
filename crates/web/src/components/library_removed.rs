@@ -420,7 +420,7 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                <row key={format!("{file}#{:?}", take.recording_id)} class={classes!("center", "library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class="library-recording-name">{self.shown(&key)}</span>
                     </button>
@@ -449,7 +449,7 @@ impl Component for LibraryRemoved {
                             <icon name="x-circle" />
                         </button>
                     </span>
-                </div>
+                </row>
             }
         });
 
@@ -473,7 +473,7 @@ impl Component for LibraryRemoved {
                 {for confirm}
                 if takes.is_empty() {
                     if self.takes.is_some() {
-                        <p class="folder-empty" data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
+                        <p class="folder-empty compact" data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
                     }
                 } else {
                     <SortHeader
@@ -485,7 +485,7 @@ impl Component for LibraryRemoved {
                         size={self.l10n.text("retired-column-size")}
                         onsort={link.callback(Msg::Sort)}
                     />
-                    <div class="library-removed-list">{for rows}</div>
+                    <column class="gap-none">{for rows}</column>
                 }
             </column>
         }

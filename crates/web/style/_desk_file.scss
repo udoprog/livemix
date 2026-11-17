@@ -12,20 +12,6 @@
     padding: $padding-lg $padding-xl;
 }
 
-.desk-file-mixer {
-    display: flex;
-    align-items: center;
-    gap: $text-gap;
-    min-width: 0;
-    padding-inline-start: $padding-xl;
-}
-
-.desk-file-mixer-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .error-card.desk-file-error {
     margin: $padding-lg;
 }
@@ -33,14 +19,6 @@
 .desk-file-empty {
     margin: 0;
     padding: $padding-lg $padding-xl;
-}
-
-.desk-file-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: $padding;
-    padding: $padding-lg;
-    border-top: 1px solid $border-color;
 }
 
 .btn.desk-file-add,

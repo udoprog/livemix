@@ -224,7 +224,7 @@ const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 
 /// The export dialog's row for one mixer, its name and its switch.
 const EXPORT_MIXER: &str = "[data-test='desk-export-mixer']";
-const EXPORT_MIXER_NAME: &str = "[data-test='desk-export-mixer'] .desk-file-mixer-name";
+const EXPORT_MIXER_NAME: &str = "[data-test='desk-export-mixer'] [data-test='desk-export-mixer-name']";
 const EXPORT_MIXER_SWITCH: &str = "[data-test='desk-export-mixer-switch']";
 
 /// The windows menu's run of mixers.
@@ -396,7 +396,7 @@ const MIX_IMPORT_FILE: &str = "[data-test='mix-import-file']";
 
 /// Replace standing last in the import footer as its main press.
 const IMPORT_REPLACE_MAIN: &str =
-    ".desk-file-footer > [data-test='desk-import-replace'].desk-file-go:last-child";
+    "[data-test='desk-file-footer'] > [data-test='desk-import-replace'].desk-file-go:last-child";
 
 /// **A mixer's File menu imports a saved mixer in place of that one.**
 ///

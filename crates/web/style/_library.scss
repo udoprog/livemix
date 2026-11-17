@@ -193,7 +193,7 @@
 }
 
 .library-failures { margin: 0; padding: 0; list-style: none; }
-.library-failure { display: flex; flex-direction: column; gap: $padding-sm; padding: $padding 0; }
+.library-failure { padding: $padding 0; }
 .library-failure + .library-failure { border-top: 1px solid $border-color; }
 .library-failure-reason { color: $hint-color; }
 
@@ -205,12 +205,8 @@
 .library-removed-glyph { --icon-color: #{$hint-color}; width: 15px; height: 15px; flex-shrink: 0; }
 .library-removed-title { flex: 1; min-width: 0; font-weight: 600; }
 .library-removed-hint { margin: 0; padding: 0 $padding-lg $padding-sm; color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; }
-.library-removed > .folder-empty { padding: $padding-lg; font-size: $font-size-detail; }
-.library-removed-list { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .library-removed-row {
     position: relative;
-    display: flex;
-    align-items: center;
     gap: $padding + $padding-xs;
     min-width: 0;
     min-height: $browse-row-height;

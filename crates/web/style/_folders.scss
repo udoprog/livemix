@@ -5,8 +5,6 @@
 .folder { min-width: 0; margin-bottom: $padding; }
 
 .folder-heading {
-    display: flex;
-    align-items: center;
     min-height: $input-height;
     border-radius: $border-radius-lg;
     padding-inline-end: $padding-sm;
@@ -59,6 +57,7 @@
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: 0 0 $padding-sm; }
 .folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }
+.folder-empty.compact { padding: $padding-lg; font-size: $font-size-detail; }
 
 .name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
 .name-editor-problem { flex-basis: 100%; margin: 0; color: $danger-color; font-size: $font-size-detail; }
@@ -68,10 +67,7 @@
 .folder-editor { padding: $padding-lg; border-bottom: 1px solid $border-color; }
 
 .explorer-nav {
-    display: flex;
     position: relative;
-    align-items: center;
-    gap: $padding;
     padding: ($padding + $padding-xs) $padding-sm;
 
     > .btn {
@@ -231,9 +227,7 @@
 }
 
 .folder-picker-body {
-    display: flex;
     flex: 1;
-    gap: $padding-lg;
     min-height: 0;
     padding: $padding $padding-lg 0;
 }
@@ -245,8 +239,6 @@ menu.page-menu.folder-picker-places {
 }
 
 .folder-picker-browse {
-    display: flex;
-    flex-direction: column;
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -263,13 +255,6 @@ menu.page-menu.folder-picker-places {
     padding: $padding-sm $window-inset;
 
     @include empty-note;
-}
-
-.folder-picker-footer {
-    display: flex;
-    justify-content: flex-end;
-    padding: $padding-lg;
-    border-top: 1px solid $border-color;
 }
 
 .folder-picker-choose-name {

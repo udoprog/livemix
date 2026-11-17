@@ -185,7 +185,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             }}
             on_close={props.on_close.clone()}
         >
-            <div class="folder-picker-body">
+            <row class="gap-lg folder-picker-body">
             if !place_choices.is_empty() {
                 <PageMenu<Option<String>>
                     class="folder-picker-places"
@@ -197,7 +197,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                     onchange={onplace}
                 />
             }
-            <div class="folder-picker-browse">
+            <column class="gap-none folder-picker-browse">
             <ExplorerNav
                 test={test.clone()}
                 folder={folder.clone()}
@@ -214,9 +214,9 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                 }
                 {for rows}
             </div>
-            </div>
-            </div>
-            <footer class="folder-picker-footer">
+            </column>
+            </row>
+            <row class="end dialog-foot">
             <button
                 type="button"
                 class={classes!("btn", "folder-picker-choose", path.is_none().then_some("disabled"))}
@@ -228,7 +228,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                 <icon name="check" />
                 <span class="folder-picker-choose-name">{l10n.msg("folder-picker-choose", &args([("name", if folder.is_empty() { "/" } else { folder_leaf(&folder) })]))}</span>
             </button>
-            </footer>
+            </row>
         </Dialog>
     }
 }

@@ -279,11 +279,11 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
     };
 
     html! {
-        <div class={classes!("sort-header", props.lead.class(), props.trail.class())} data-test={format!("{}-sort-header", props.test)}>
+        <row class={classes!("center", "sort-header", props.lead.class(), props.trail.class())} data-test={format!("{}-sort-header", props.test)}>
             {heading(SortColumn::Name, l10n.text("sort-column-name").into())}
             {heading(SortColumn::Modified, props.modified.clone())}
             {heading(SortColumn::Size, props.size.clone())}
-        </div>
+        </row>
     }
 }
 

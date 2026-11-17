@@ -9,8 +9,6 @@ $sort-gap: $padding + $padding-xs;
     position: sticky;
     top: 0;
     z-index: 1;
-    display: flex;
-    align-items: center;
     gap: $sort-gap;
     min-height: $bar-control;
     padding: 0 calc(#{$window-inset} + var(--sort-trail, 0px)) 0 $window-inset;

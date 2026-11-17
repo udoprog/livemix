@@ -580,9 +580,9 @@ impl Projects {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <span ref={remove_anchor.clone()} class="project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
+                        <row ref={remove_anchor.clone()} class="fill gap-lg project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
-                        </span>
+                        </row>
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }

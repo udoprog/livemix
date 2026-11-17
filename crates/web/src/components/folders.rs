@@ -155,7 +155,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     let empty = folders.is_empty() && contents.is_empty();
     html! {
-        <div class={classes!("explorer-nav", props.narrow.then_some("narrow"), props.flush.then_some("flush"))} data-test={format!("{test}-explorer")}>
+        <row class={classes!("center", "explorer-nav", props.narrow.then_some("narrow"), props.flush.then_some("flush"))} data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav ref={path_ref} class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
@@ -173,7 +173,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
                     }
                 </div>
             }
-        </div>
+        </row>
     }
 }
 
@@ -677,7 +677,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     html! {
         <section ref={section} class={classes!("folder", props.bare.then_some("bare"), props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
-            <div class="folder-heading" {oncontextmenu}>
+            <row class="center gap-none folder-heading" {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
                     {editor}
@@ -699,7 +699,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     }
                 </span>
                 }
-            </div>
+            </row>
             if props.expanded {
                 <div class="folder-items">
                     {props.children.clone()}

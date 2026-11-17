@@ -205,6 +205,11 @@ block-row.segmented.tool-band-part {
     white-space: nowrap;
 }
 
+.dialog-foot {
+    padding: $padding-lg;
+    border-top: 1px solid $border-color;
+}
+
 .well {
     @include well;
 

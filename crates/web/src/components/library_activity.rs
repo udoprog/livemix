@@ -389,7 +389,7 @@ impl LibraryActivity {
             Report::Imports(_) => (
                 self.l10n.text("library-import-failures-title"),
                 html! { <ul class="library-failures">{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
-                    <li class="library-failure" data-test="library-import-failed-file"><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></li>
+                    <li class="library-failure" data-test="library-import-failed-file"><column class="gap-sm"><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></column></li>
                 }))}</ul> },
             ),
         };
