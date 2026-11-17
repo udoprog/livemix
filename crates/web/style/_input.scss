@@ -219,7 +219,7 @@ input[type='range']::-moz-range-thumb {
     font-variant-numeric: tabular-nums;
 }
 
-.segmented > .btn {
+.segmented > .plinth-button {
     flex: 0 0 auto;
 }
 
@@ -319,13 +319,13 @@ block-row.choice-track {
     min-width: 0;
 }
 
-.form-field > .btn:not(.fill) {
+.form-field > .plinth-button:not(.fill) {
     justify-self: start;
 }
 
-.form-field > .btn,
-.form-reading-row > .btn,
-.form-field > toggle.btn {
+.form-field > .plinth-button,
+.form-reading-row > .plinth-button,
+.form-field > toggle.plinth-button {
     @include soft-field;
 
     gap: $padding + $padding-xs;
@@ -822,7 +822,7 @@ toggle.segmented-row {
     > .input-text { width: 100%; box-sizing: border-box; }
 }
 
-.btn.value-select {
+.plinth-button.value-select {
     --body-tap: 1.5em;
 
     justify-content: space-between;
@@ -830,8 +830,6 @@ toggle.segmented-row {
     background-color: $input-background-color;
     color: $text-color;
     cursor: pointer;
-
-    @include ring($border-color);
 
     > .fill {
         min-width: 0;
@@ -850,7 +848,7 @@ toggle.segmented-row {
     flex: 1 1 auto;
     min-width: 0;
 
-    > .btn {
+    > .plinth-button {
         flex: none;
     }
 }

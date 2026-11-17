@@ -186,7 +186,7 @@ where
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!("btn", "value-select", "fill", props.soft.then_some("soft-field"), props.class.clone(), props.disabled.then_some("disabled"))}
+                class={classes!(plinth::class::BUTTON, "value-select", "fill", props.soft.then_some("soft-field"), props.class.clone(), props.disabled.then_some("disabled"))}
                 style={props.style.clone()}
                 aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"

@@ -33,7 +33,7 @@
 .player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
 .player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-clock > span { color: $hint-color; font-size: $font-size-detail; }
-.btn.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
+.plinth-button.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
 .action-spinner { animation: workspace-spin 1s linear infinite; }
 .player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
 @media (prefers-reduced-motion: reduce) {

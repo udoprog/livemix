@@ -157,18 +157,18 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
     let empty = folders.is_empty() && contents.is_empty();
     html! {
         <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "explorer-nav", props.narrow.then_some("narrow"), props.flush.then_some("flush"))} data-test={format!("{test}-explorer")}>
-            <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
+            <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav ref={path_ref} class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
             <span class={classes!("joined", "explorer-search", props.narrow.then_some("narrow"))}>
                 <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={search_label.clone()} aria-label={search_label.clone()} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
-                <button type="button" class={classes!("btn", props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
+                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
             </span>
             if !props.search.is_empty() && *matches_open {
                 <div class="explorer-matches" data-test={format!("{test}-folder-matches")}>
-                    {for folders.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class="btn explorer-match" data-test={format!("{test}-folder-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Folder(choice.clone())); }) }}><span class="explorer-match-name">{folder}</span></button> } })}
-                    {for contents.into_iter().map(|content| { let id = content.id.clone(); let folder = if content.folder.is_empty() { "/".to_owned() } else { content.folder.clone() }; html! { <button type="button" class="btn explorer-match" data-test={format!("{test}-content-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Content(id.clone())); }) }}><span class="explorer-match-name">{content.name}</span><span class="explorer-match-path">{folder}</span></button> } })}
+                    {for folders.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class={classes!(plinth::class::BUTTON, "explorer-match")} data-test={format!("{test}-folder-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Folder(choice.clone())); }) }}><span class="explorer-match-name">{folder}</span></button> } })}
+                    {for contents.into_iter().map(|content| { let id = content.id.clone(); let folder = if content.folder.is_empty() { "/".to_owned() } else { content.folder.clone() }; html! { <button type="button" class={classes!(plinth::class::BUTTON, "explorer-match")} data-test={format!("{test}-content-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Content(id.clone())); }) }}><span class="explorer-match-name">{content.name}</span><span class="explorer-match-path">{folder}</span></button> } })}
                     if empty {
                         <p class="explorer-search-empty" data-test={format!("{test}-search-empty")}>{l10n.text("folder-search-empty")}</p>
                     }
@@ -654,7 +654,7 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
         Callback::from(move |_| onopen.emit(folder.clone()))
     };
     html! {
-        <button ref={section} type="button" class={classes!("btn", "bar-size", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
+        <button ref={section} type="button" class={classes!(plinth::class::BUTTON, "bar-size", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
     }
 }
 
@@ -770,7 +770,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                 </button>
                 <span class="segmented">
                     if let Some(onadd) = onadd {
-                        <button type="button" class="btn quiet row-press folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
+                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press", "folder-add")} data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
                             <icon name="folder-plus" />
                         </button>
                     }

@@ -2454,7 +2454,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "btn-danger"),
+            .any(|class| class == "plinth-danger"),
         "the surfaced destructive repair does not use the danger button variant"
     );
 
@@ -2618,7 +2618,7 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "btn-danger"),
+            .any(|class| class == "plinth-danger"),
         "the loss-accepting repair should use the danger button variant"
     );
     repair.click().await?;

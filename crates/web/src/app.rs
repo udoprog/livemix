@@ -2226,7 +2226,7 @@ impl Component for App {
                                     >
                                         <button
                                             type="button"
-                                            class="btn app-notice-action"
+                                            class={classes!(plinth::class::BUTTON, "app-notice-action")}
                                             data-test="protocol-reload"
                                             onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
                                         >

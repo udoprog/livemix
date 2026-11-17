@@ -121,7 +121,7 @@ fn error_card(
             <span class="error-card-text" title={message.clone()}>{message}</span>
             <button
                 type="button"
-                class="btn error-card-action"
+                class={classes!(plinth::class::BUTTON, "error-card-action")}
                 data-test={format!("{test}-error-action")}
                 {onclick}
             >
@@ -251,7 +251,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                 <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
                     <button
                         type="button"
-                        class={classes!("btn", "desk-file-go", disabled.then_some("disabled"))}
+                        class={classes!(plinth::class::BUTTON, "desk-file-go", disabled.then_some("disabled"))}
                         data-test="desk-export-save"
                         title={l10n.text("desk-export-save-hint")}
                         {disabled}
@@ -356,7 +356,7 @@ fn undo_body(
             <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
                 <button
                     type="button"
-                    class={classes!("btn", "desk-file-undo", disabled.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, "desk-file-undo", disabled.then_some("disabled"))}
                     data-test="desk-import-undo"
                     title={l10n.text("desk-import-undo-hint")}
                     {disabled}
@@ -367,7 +367,7 @@ fn undo_body(
                 </button>
                 <button
                     type="button"
-                    class="btn desk-file-go"
+                    class={classes!(plinth::class::BUTTON, "desk-file-go")}
                     data-test="desk-import-finish"
                     onclick={ondone}
                 >
@@ -510,7 +510,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             <button
                 type="button"
                 class={classes!(
-                    "btn",
+                    plinth::class::BUTTON,
                     if from_mixer { "desk-file-go" } else { "desk-file-replace" },
                     disabled.then_some("disabled"),
                 )}
@@ -532,7 +532,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             <button
                 type="button"
                 class={classes!(
-                    "btn",
+                    plinth::class::BUTTON,
                     if from_mixer { "desk-file-add" } else { "desk-file-go" },
                     disabled.then_some("disabled"),
                 )}

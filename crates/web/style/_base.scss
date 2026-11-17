@@ -48,58 +48,22 @@
     }
 }
 
-.btn {
-    @include center;
-    gap: $text-gap;
-
-    border-width: 0;
-    border-style: solid;
-    border-color: transparent;
-    border-radius: $border-radius;
-
-    text-align: center;
+.plinth-button {
     overflow: hidden;
-
-    font: inherit;
-
     user-select: none;
-    text-wrap: nowrap;
 
-    min-height: 0;
-    padding: 0 $padding-lg;
-
-    @include control-height;
-
-    &.disabled {
-        opacity: 0.5;
+    &.active {
+        color: $dark-text-color;
+        background-color: $block-lit-color;
     }
-
-    &:not(.disabled) {
-        cursor: pointer;
-    }
-
-    @include pressable($press: false);
-
-    @include block-plain;
-    @include block-variants($hover: true);
 }
 
-:where(.btn, toggle) > icon {
+:where(.plinth-button, toggle) > icon {
     flex: 0 0 auto;
     height: 1em;
 }
 
-.btn:has(> icon):not(:has(> :not(icon))) {
-    padding: 0;
-
-    @include square-control;
-}
-
-.btn[aria-pressed='true'] {
-    @include lit;
-}
-
-.btn:has(> .fill) {
+.plinth-button:has(> .fill) {
     justify-content: start;
     text-align: start;
 }
@@ -164,17 +128,21 @@
     @include section-label;
 }
 
-.btn.soft-field,
+.plinth-button.soft-field,
 .input-text.soft-field {
     @include soft-field;
 }
 
-.btn.quiet,
 toggle.quiet {
     @include quiet-press;
 }
 
-.btn.quiet.row-press {
+.plinth-button.plinth-quiet {
+    flex: none;
+    border-radius: $border-radius-lg;
+}
+
+.plinth-button.plinth-quiet.row-press {
     width: $row-press-height;
     height: $row-press-height;
     min-height: $row-press-height;
@@ -234,7 +202,7 @@ toggle.quiet {
 }
 
 .joined > .input-text,
-.joined > .btn {
+.joined > .plinth-button {
     @include soft-field;
 }
 

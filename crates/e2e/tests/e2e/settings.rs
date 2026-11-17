@@ -1274,7 +1274,7 @@ const HEADROOM: &str = "[data-test='meters-headroom']";
 const SILENCE: &str = "[data-test='meters-silence']";
 
 /// Every meters row, which is the same widget the tap point above them is.
-const METER_CHOOSERS: &str = "[data-test^='setting-meters-'] .btn.value-select";
+const METER_CHOOSERS: &str = "[data-test^='setting-meters-'] .plinth-button.value-select";
 
 /// The answers a chooser puts in the menu it opens, and the one it is at.
 const OPTIONS: &str = "[data-test='select-option']";

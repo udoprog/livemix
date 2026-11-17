@@ -336,7 +336,7 @@ impl LatencyList {
                             title={self.l10n.msg("latency-device-use", &named)}
                             onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
                     </div>
-                    <InlineToggle class={classes!("btn", "joined-press", enabled.then_some("active"))}
+                    <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", enabled.then_some("active"))}
                         pressed={enabled} test="latency-device-enabled"
                         title={self.l10n.msg("latency-device-enabled", &named)}
                         onclick={link.callback(move |_: MouseEvent| Msg::SetEnabled(enabled_name.clone(), !enabled))}>
@@ -452,7 +452,7 @@ impl LatencyList {
                     />
                 </div>
 
-                <InlineToggle class={classes!("btn", "joined-press", auto.then_some("active"))}
+                <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", auto.then_some("active"))}
                     pressed={auto} title={format!("{}: {}. {}", self.l10n.text("config-auto-output-delay"), added, auto_hint)}
                     test="latency-auto-delay" onclick={link.callback(move |_: MouseEvent| Msg::SetAutoDelay(id, !auto))}>
                     <icon name="clock" />
@@ -460,7 +460,7 @@ impl LatencyList {
                 <button
                     ref={anchor}
                     type="button"
-                    class="btn joined-press"
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                     data-test="latency-policy"
                     data-policy={match port.report_latency {
                         None => "follow",
@@ -566,7 +566,7 @@ impl LatencyList {
         html! {
             <button
                 type="button"
-                class="btn joined-press"
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                 data-test="latency-settings"
                 title={self.l10n.text("latency-settings-hint")}
                 onclick={Callback::from(move |_: MouseEvent| {

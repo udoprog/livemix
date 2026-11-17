@@ -564,7 +564,7 @@ pub(super) fn clear_press(l10n: &Phrases, what: String, onclick: Callback<MouseE
     html! {
         <button
             type="button"
-            class="btn joined-press raw-press"
+            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
             data-test="raw-clear"
             title={l10n.msg("raw-clear-hint", &args([("key", what)]))}
             {onclick}
@@ -668,7 +668,7 @@ impl Form<'_> {
                         <>
                             <button
                                 type="button"
-                                class="btn joined-press raw-press"
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
                                 data-test="raw-form-up"
                                 disabled={at == 0}
                                 title={self.l10n.text("raw-form-up-hint")}
@@ -678,7 +678,7 @@ impl Form<'_> {
                             </button>
                             <button
                                 type="button"
-                                class="btn joined-press raw-press"
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
                                 data-test="raw-form-down"
                                 disabled={at + 1 >= count}
                                 title={self.l10n.text("raw-form-down-hint")}
@@ -688,7 +688,7 @@ impl Form<'_> {
                             </button>
                             <button
                                 type="button"
-                                class="btn joined-press joined-press-danger raw-press"
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger", "raw-press")}
                                 data-test="raw-form-remove"
                                 title={self.l10n.text("raw-form-remove-hint")}
                                 onclick={self.send(path, Edit::Remove(at))}

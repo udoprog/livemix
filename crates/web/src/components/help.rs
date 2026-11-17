@@ -238,7 +238,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some("disabled"))}
                     data-test="help-previous"
                     disabled={hits.is_empty()}
                     onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
@@ -249,7 +249,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some("disabled"))}
                     data-test="help-forward"
                     disabled={hits.is_empty()}
                     onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
@@ -276,7 +276,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class={classes!("btn", empty.then_some("disabled"))}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some("disabled"))}
                         data-test="help-search-clear"
                         disabled={empty}
                         onclick={onclear}
@@ -331,7 +331,7 @@ pub(crate) fn Help(props: &Props) -> Html {
             <span class="segmented">
                 <button
                     type="button"
-                    class={classes!("btn", (index == 0).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index == 0).then_some("disabled"))}
                     data-test="help-back"
                     disabled={index == 0}
                     onclick={turn(index.saturating_sub(1))}
@@ -346,7 +346,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!("btn", (index + 1 == pages.len()).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index + 1 == pages.len()).then_some("disabled"))}
                     data-test="help-next"
                     disabled={index + 1 == pages.len()}
                     onclick={turn(index + 1)}
@@ -360,7 +360,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     let done = (!props.asked).then(|| {
         html! {
-            <button type="button" class="btn" data-test="help-done" onclick={ondone}>
+            <button type="button" class={plinth::class::BUTTON} data-test="help-done" onclick={ondone}>
                 <icon name="check" />
                 <span>{l10n.text("help-done")}</span>
             </button>
@@ -386,7 +386,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class="btn"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                         data-test="help-close"
                         onclick={onclose.clone()}
                         title={l10n.text("dismiss")}
@@ -417,7 +417,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class="btn btn-primary soft-field"
+                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, "soft-field")}
                         data-test="help-later"
                         onclick={onclose}
                     >

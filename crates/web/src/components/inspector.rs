@@ -419,7 +419,7 @@ impl Inspector {
                     <button
                         ref={self.wire.clone()}
                         type="button"
-                        class="btn"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                         disabled={!armed}
                         title={self.l10n.text("inspector-wire")}
                         data-test="inspector-wire"

@@ -119,8 +119,8 @@ pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
             }
             <input ref={input} class="input-text" type="text" data-test={props.field.clone()} aria-label={props.label.clone()} {placeholder} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
             <span class="segmented">
-                <button type="submit" class={classes!("btn", "btn-primary", (!props.valid).then_some("disabled"))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
-                <button type="button" class="btn" data-test={props.cancel.clone()} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
+                <button type="submit" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, (!props.valid).then_some("disabled"))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
+                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test={props.cancel.clone()} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
             </span>
             if let Some(problem) = &props.problem {
                 <p class="name-editor-problem" role="alert" data-test={format!("{}-problem", props.test)}>{problem.clone()}</p>

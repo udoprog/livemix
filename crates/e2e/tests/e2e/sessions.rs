@@ -530,7 +530,7 @@ pub async fn a_mixer_is_copied_into_another_session(
     driver.find_one_by(COPY_HERE).await?.click().await?;
 
     driver
-        .wait_count("[data-test='session-copy-here'].btn-primary", 1)
+        .wait_count("[data-test='session-copy-here'].plinth-primary", 1)
         .await?;
 
     driver.close_menu().await?;

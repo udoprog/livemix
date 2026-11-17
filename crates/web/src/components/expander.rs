@@ -45,7 +45,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
     let toggle = html! {
         <button
             type="button"
-            class="btn expander-toggle quiet"
+            class={classes!(plinth::class::BUTTON, "expander-toggle", plinth::class::QUIET)}
             aria-expanded={props.open.to_string()}
             data-test={toggle_test}
             title={l10n.text(if props.open {

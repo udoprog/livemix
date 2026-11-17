@@ -91,7 +91,7 @@ pub(crate) fn Dialog(props: &Props) -> Html {
                     <icon name={props.icon.clone()} class="dialog-glyph" aria-hidden="true" />
                     <h2 class="fill dialog-title">{props.title.clone()}</h2>
                     {props.actions.clone()}
-                    <button type="button" class="btn" data-test={format!("{}-close", props.test)} title={l10n.text("dismiss")} aria-label={l10n.text("dismiss")} onclick={onclose}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test={format!("{}-close", props.test)} title={l10n.text("dismiss")} aria-label={l10n.text("dismiss")} onclick={onclose}>
                         <icon name="x-mark" />
                     </button>
                 </div>

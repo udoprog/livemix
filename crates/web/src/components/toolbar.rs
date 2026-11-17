@@ -745,7 +745,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 <span class="segmented identity-actions">
                     <button
                         type="button"
-                        class="btn identity-press"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
                         data-test={words.configure_test}
                         title={l10n.text(words.configure_hint)}
                         onclick={onconfigure}
@@ -754,7 +754,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     </button>
                     <button
                         type="button"
-                        class="btn identity-press"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
                         data-test={words.send_test}
                         title={l10n.text(words.send_hint)}
                         aria-haspopup="menu"
@@ -765,7 +765,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <button
                         ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
                         type="button"
-                        class="btn btn-danger identity-press"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, "identity-press")}
                         data-test={words.forget_test}
                         title={l10n.text(words.forget_hint)}
                         onclick={onforget}
@@ -1015,7 +1015,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         </span>
                         <button
                             type="button"
-                            class={classes!("btn", "identity-press", dead, landed.then_some("btn-primary"))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press", dead, landed.then_some(plinth::class::PRIMARY))}
                             data-test="session-copy-here"
                             title={l10n.msg(
                                 if landed { "send-copied" } else { "send-copy" },
@@ -1027,7 +1027,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         </button>
                         <button
                             type="button"
-                            class={classes!("btn", "identity-press", dead)}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press", dead)}
                             data-test="session-move-here"
                             title={l10n.msg("send-move", &args([("session", name.to_string())]))}
                             onclick={onsend(false)}

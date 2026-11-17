@@ -312,7 +312,7 @@ where
         html! {
             <button
                 type="button"
-                class={classes!("btn", props.soft.then_some("soft-field"), disabled.then_some("disabled"))}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.soft.then_some("soft-field"), disabled.then_some("disabled"))}
                 title={l10n.text(title)}
                 data-test={test}
                 {disabled}

@@ -601,7 +601,7 @@ impl ControlMenu {
                                     <span class="segmented identity-actions">
                                         <button
                                             type="button"
-                                            class="btn identity-press"
+                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
                                             data-test="control-midi-mapping-open"
                                             title={self.l10n.text("control-midi-mapping-open-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
@@ -614,7 +614,7 @@ impl ControlMenu {
                                         if ranged {
                                             <button
                                                 type="button"
-                                                class="btn identity-press"
+                                                class={classes!(plinth::class::BUTTON, "identity-press")}
                                                 data-test="control-midi-range"
                                                 title={self.l10n.text("control-midi-range-hint")}
                                                 onclick={link.callback(move |_: MouseEvent| {
@@ -633,7 +633,7 @@ impl ControlMenu {
                                                 .then(|| self.clear_anchor.clone())
                                                 .unwrap_or_default()}
                                             type="button"
-                                            class="btn btn-danger identity-press"
+                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, "identity-press")}
                                             data-test="control-midi-mapping-clear"
                                             title={self.l10n.text("control-midi-mapping-clear-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {

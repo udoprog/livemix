@@ -680,7 +680,7 @@ impl Tracks {
                         <TakeLocation
                             path={self.take_path(recording)}
                             folder={TakeFolder::Recording(recording.id)}
-                            button_class={classes!("btn", "identity-press")}
+                            button_class={classes!(plinth::class::BUTTON, "identity-press")}
                             icon_class={classes!("identity-glyph")}
                             copy_test="take-copy-path"
                             reveal_test="take-reveal"

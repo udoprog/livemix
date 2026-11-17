@@ -70,7 +70,7 @@
     position: relative;
     padding: ($padding + $padding-xs) $padding-sm;
 
-    > .btn {
+    > .plinth-button {
         @include soft-field;
 
         width: $soft-control-height;
@@ -104,13 +104,13 @@
     scrollbar-width: none;
 }
 
-.btn.explorer-path-part {
+.plinth-button.explorer-path-part {
     display: block;
     flex: 0 1 auto;
     min-width: 0;
     border-radius: $border-radius-lg;
     background: transparent;
-    box-shadow: none;
+    border-width: 0;
     color: $hint-color;
     font-weight: 500;
     white-space: nowrap;
@@ -155,7 +155,7 @@
         }
     }
 
-    > .btn.disabled {
+    > .plinth-button.disabled {
         opacity: 1;
 
         --icon-color: #{$hint-color};
@@ -177,7 +177,7 @@
 
     @include popover-surface;
 }
-.explorer-matches > .btn {
+.explorer-matches > .plinth-button {
     width: 100%;
     min-width: 0;
     height: auto;
@@ -185,7 +185,7 @@
     padding: $padding-sm ($padding + $padding-xs);
     border-radius: $border-radius-md;
     background: transparent;
-    box-shadow: none;
+    border-width: 0;
     font-size: $font-size-menu;
     text-align: start;
     text-wrap: wrap;
@@ -196,7 +196,7 @@
         background: $raised-high-color;
     }
 }
-.explorer-matches > .btn.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
+.explorer-matches > .plinth-button.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
 .explorer-match-name { font-weight: 500; }
 .explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: $font-size-detail; }
 .explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
@@ -261,7 +261,7 @@ menu.page-menu.folder-picker-places {
     @include truncate;
 }
 
-.btn.folder-picker-choose {
+.plinth-button.folder-picker-choose {
     @include soft-field;
     @include soft-lit;
 

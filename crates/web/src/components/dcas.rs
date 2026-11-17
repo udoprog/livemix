@@ -162,7 +162,7 @@ impl Dcas {
 
                 <button
                     type="button"
-                    class="btn joined-press joined-press-danger"
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
                     data-test="dca-unlink"
                     title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                     {onclick}

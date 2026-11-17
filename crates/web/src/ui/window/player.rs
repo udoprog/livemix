@@ -1007,7 +1007,7 @@ impl WindowManager {
             let off = to.is_none() || loading;
             let label = self.l10n.text(key);
             html! {
-                <button type="button" class={classes!("btn", off.then_some("disabled"))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
+                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, off.then_some("disabled"))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
                     {player_icon(icon, false)}
                 </button>
             }
@@ -1040,10 +1040,10 @@ impl WindowManager {
                 {self.player_waveform_view(ctx)}
                 <div class={plinth::tool_band(false, false)}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
-                    <button type="button" class={classes!("btn", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}
                     </button>
-                    <button type="button" class={classes!("btn", "btn-primary", "player-toggle", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, "player-toggle", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
                         {player_icon(if playing { "pause" } else { "play" }, play_busy)}
                     </button>
                     {skip(next, "chevron-double-right", "take-player-next", "tracks-take-player-next")}

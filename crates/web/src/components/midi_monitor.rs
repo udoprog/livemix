@@ -921,7 +921,7 @@ impl MidiMonitor {
 
                     <button
                         type="button"
-                        class="btn"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                         data-test="midi-source-clear"
                         title={self.l10n.text("midi-monitor-clear-state-hint")}
                         onclick={ctx.link().callback(move |_: MouseEvent| {
@@ -992,7 +992,7 @@ impl MidiMonitor {
                     html! {
                         <button
                             type="button"
-                            class="btn"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                             data-test="midi-devices-detach"
                             data-port={id.to_string()}
                             title={self.l10n.text("midi-devices-detach-hint")}
@@ -1099,7 +1099,7 @@ impl MidiMonitor {
                             </span>
                             <button
                                 type="button"
-                                class="btn"
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                                 data-test="midi-devices-detach"
                                 data-bus={id.to_string()}
                                 title={self.l10n.text("midi-devices-detach-hint")}

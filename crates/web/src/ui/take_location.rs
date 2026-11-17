@@ -25,8 +25,8 @@ pub(crate) struct Props {
     /// What copying puts on the clipboard.
     pub(crate) path: AttrValue,
     pub(crate) folder: TakeFolder,
-    /// The class of both presses, `"btn"` beside a menu identity.
-    #[prop_or_else(|| Classes::from("btn"))]
+    /// The class of both presses, plinth's button beside a menu identity.
+    #[prop_or_else(|| Classes::from(plinth::class::BUTTON))]
     pub(crate) button_class: Classes,
     /// Sized against a menu identity with `"identity-glyph"`; left empty
     /// where the surrounding row already sizes its own icons.
@@ -72,7 +72,7 @@ pub(crate) fn take_location(props: &Props) -> Html {
         <>
             <button
                 type="button"
-                class={props.button_class.clone()}
+                class={classes!(props.button_class.clone(), plinth::class::ICON)}
                 data-test={props.copy_test.clone()}
                 title={l10n.text("tracks-take-copy-path")}
                 onclick={onclick_copy}
@@ -81,7 +81,7 @@ pub(crate) fn take_location(props: &Props) -> Html {
             </button>
             <button
                 type="button"
-                class={classes!(props.button_class.clone(), (*revealing).then_some("disabled"))}
+                class={classes!(props.button_class.clone(), plinth::class::ICON, (*revealing).then_some("disabled"))}
                 data-test={props.reveal_test.clone()}
                 disabled={*revealing}
                 aria-busy={revealing.to_string()}

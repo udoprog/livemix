@@ -580,7 +580,7 @@ impl Tracks {
         html! {
             <button
                 type="button"
-                class="btn lane-silent"
+                class={classes!(plinth::class::BUTTON, "lane-silent")}
                 data-test="lane-silent"
                 {title}
                 onclick={ctx.link().callback(move |event: MouseEvent| {

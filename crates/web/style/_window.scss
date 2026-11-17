@@ -333,7 +333,7 @@ $resize-cursors: (
     padding-inline: $window-inset;
     border-radius: $border-radius-md;
     background: transparent;
-    box-shadow: none;
+    border-width: 0;
 
     &[aria-pressed='true'] {
         @include soft-lit;

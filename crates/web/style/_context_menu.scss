@@ -87,7 +87,7 @@ menu-group {
     min-width: 0;
 }
 
-.btn.value-select.menu-select {
+.plinth-button.value-select.menu-select {
     width: 100%;
     height: $soft-control-height;
     margin-top: $padding-xs;
@@ -96,7 +96,7 @@ menu-group {
     border-radius: $border-radius-md;
 }
 
-.btn.identity-press {
+.plinth-button.identity-press {
     width: $bar-control;
     height: $bar-control;
     aspect-ratio: 1;

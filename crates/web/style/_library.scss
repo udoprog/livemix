@@ -23,7 +23,7 @@
     padding: $padding-lg;
     border-bottom: 1px solid $border-color;
 
-    > .btn { flex: 0 0 auto; }
+    > .plinth-button { flex: 0 0 auto; }
     > span { min-width: 0; color: $hint-color; font-size: $font-size-detail; }
 }
 
@@ -56,7 +56,7 @@
     @include browse-row($merged: '.library-card');
 }
 
-.btn.library-play {
+.plinth-button.library-play {
     flex: 0 0 $row-press-height;
     width: $row-press-height;
     height: $row-press-height;
@@ -64,7 +64,7 @@
     padding: 0;
     border-radius: 50%;
     background: $raised-color;
-    box-shadow: none;
+    border-width: 0;
 
     --icon-color: #{$text-color};
 
@@ -145,7 +145,7 @@
     .library-spinner { animation-duration: 2.5s; }
 }
 
-.btn.related-button.library-activity-trigger { min-width: 120px; justify-content: flex-start; }
+.plinth-button.related-button.library-activity-trigger { min-width: 120px; justify-content: flex-start; }
 .library-activity-trigger.failing > icon:first-child {
     --icon-color: #{$danger-color};
 }

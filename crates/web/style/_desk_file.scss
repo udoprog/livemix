@@ -21,10 +21,10 @@
     padding: $padding-lg $padding-xl;
 }
 
-.btn.desk-file-add,
-.btn.desk-file-go,
-.btn.desk-file-replace,
-.btn.desk-file-undo {
+.plinth-button.desk-file-add,
+.plinth-button.desk-file-go,
+.plinth-button.desk-file-replace,
+.plinth-button.desk-file-undo {
     @include soft-field;
 
     gap: $padding;
@@ -33,7 +33,7 @@
     font-weight: 500;
 }
 
-.btn.desk-file-go {
+.plinth-button.desk-file-go {
     @include soft-lit;
 
     &:not(.disabled):hover {
@@ -41,7 +41,7 @@
     }
 }
 
-.btn.desk-file-replace:not(.disabled):hover {
+.plinth-button.desk-file-replace:not(.disabled):hover {
     color: $danger-color;
 
     --icon-color: #{$danger-color};

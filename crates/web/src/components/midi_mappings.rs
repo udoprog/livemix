@@ -456,7 +456,7 @@ impl Component for MidiMappings {
                                 if let Some(why) = self.deaf(&mapping) {
                                     <button
                                         type="button"
-                                        class="btn quiet midi-deaf"
+                                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "midi-deaf")}
                                         data-test="midi-deaf"
                                         title={self.l10n.text(why)}
                                         onclick={link.callback(move |_: MouseEvent| match unchosen {
@@ -507,7 +507,7 @@ impl Component for MidiMappings {
 
                     <button
                         type="button"
-                        class="btn joined-press"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                         title={self.l10n.text("midi-configure-hint")}
                         data-test="midi-configure"
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -518,7 +518,7 @@ impl Component for MidiMappings {
                     <button
                         ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
                         type="button"
-                        class="btn joined-press joined-press-danger"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
                         title={self.l10n.text("midi-clear-hint")}
                         data-test="midi-clear"
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}

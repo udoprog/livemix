@@ -13,7 +13,8 @@ pub(crate) fn reset_button(
     html! {
         <button
             type="button"
-            class={classes!("btn", empty.then_some("disabled"))}
+            class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some("disabled"))}
+            aria-disabled={empty.then_some("true")}
             data-test={test}
             {title}
             {onclick}

@@ -398,7 +398,7 @@
         }
     }
 
-    > .btn:has(> icon, > .tap):not(:has(> :not(icon, .tap))) {
+    > .plinth-button:has(> icon, > .tap):not(:has(> :not(icon, .tap))) {
         flex: none;
         min-width: 0;
         padding: 0;
@@ -521,14 +521,6 @@ $variants: (
     }
 
     border-width: 0;
-}
-
-@mixin block-variants($hover: false) {
-    @each $name, $color in $variants {
-        &-#{$name} {
-            @include block-variant($color, $hover: $hover);
-        }
-    }
 }
 
 @mixin color-variants() {
@@ -687,7 +679,7 @@ $variants: (
         @include soft-lit;
     }
 
-    &.btn-danger:hover {
+    &.plinth-danger:hover {
         color: $danger-color;
     }
 }
@@ -741,6 +733,7 @@ $variants: (
     border-radius: $border-radius-lg;
     background-color: $raised-color;
     box-shadow: none;
+    border-width: 0;
 
     &:where(:not(:disabled, .disabled, .unavailable, .active, [aria-disabled='true'], [aria-pressed='true'])):hover {
         background-color: $raised-high-color;

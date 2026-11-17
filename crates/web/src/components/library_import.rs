@@ -233,7 +233,7 @@ impl Component for LibraryImport {
         html! {
             <div class={stack(Gap::Snug)} data-test="library-import-from-view">
                 <div class="browse-head">
-                    <button type="button" class="btn quiet row-press" data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press")} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
                     </button>
                     <icon name="arrow-down-on-square" class="row-glyph" aria-hidden="true" />

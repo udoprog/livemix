@@ -40,7 +40,7 @@ pub(crate) fn problem_mark(props: &Props) -> Html {
     html! {
         <button
             type="button"
-            class={classes!("btn", "btn-danger", props.class.clone())}
+            class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, props.class.clone())}
             data-test={props.test.clone()}
             title={props.message.clone()}
             aria-label={l10n.text(if props.history { "problem-mark-view-history" } else { "problem-mark-view-log" })}

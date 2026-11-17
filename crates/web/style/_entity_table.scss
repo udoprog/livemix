@@ -221,7 +221,7 @@ toggle.controller-name-press.controller-cell-name {
     white-space: nowrap;
 }
 
-.btn.joined-press {
+.plinth-button.joined-press {
     flex: none;
     width: $soft-control-height;
     height: auto;
@@ -230,7 +230,7 @@ toggle.controller-name-press.controller-cell-name {
     justify-content: center;
     border-radius: $border-radius-lg;
     background: $raised-color;
-    box-shadow: none;
+    border-width: 0;
 
     &:hover {
         background: $raised-high-color;
@@ -274,21 +274,21 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.btn.value-select.joined-select {
+.plinth-button.value-select.joined-select {
     flex: 0 1 16rem;
     min-width: 0;
 
     @include soft-field;
 }
 
-.btn.joined-press.active {
+.plinth-button.joined-press.active {
     &,
     &:hover {
         @include soft-lit;
     }
 }
 
-.btn.joined-press.joined-press-danger {
+.plinth-button.joined-press.joined-press-danger {
     &:hover {
         background: theme.alpha($danger-color, 18%);
     }

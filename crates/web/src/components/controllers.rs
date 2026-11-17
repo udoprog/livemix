@@ -736,7 +736,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class="btn joined-press"
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -871,7 +871,7 @@ impl Controllers {
                 }
                 <button
                     type="button"
-                    class="btn joined-press"
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                     data-test="controller-mappings"
                     title={self.l10n.text("controllers-mappings-hint")}
                     onclick={
@@ -886,7 +886,7 @@ impl Controllers {
                 </button>
                 <button
                     type="button"
-                    class="btn joined-press"
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                     data-test="controller-config"
                     title={self.l10n.text("controllers-config-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -896,7 +896,7 @@ impl Controllers {
                 <button
                     ref={anchor}
                     type="button"
-                    class="btn joined-press joined-press-danger"
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
                     data-test="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
@@ -969,7 +969,7 @@ impl Controllers {
                     </div>
                 </div>
                 <Toggle
-                    class={classes!("btn", "joined-press", local.is_some().then_some("active"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", local.is_some().then_some("active"))}
                     test="controller-listen"
                     pressed={local.is_some()}
                     title={self.l10n.text("controllers-listen-hint")}
@@ -981,7 +981,7 @@ impl Controllers {
                 </Toggle>
                 if device.feedback {
                     <Toggle
-                        class={classes!("btn", "joined-press", driving.then_some("active"))}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", driving.then_some("active"))}
                         test="controller-drive"
                         pressed={driving}
                         disabled={elsewhere || local.is_none()}

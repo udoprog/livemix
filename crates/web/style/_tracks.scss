@@ -277,7 +277,7 @@
     }
 }
 
-.btn.lane-silent {
+.plinth-button.lane-silent {
     flex: none;
     gap: $text-gap-sm;
     height: $compact-press-height;
@@ -289,7 +289,7 @@
     white-space: nowrap;
     border-radius: $border-radius-md;
     background: transparent;
-    box-shadow: none;
+    border-width: 0;
 
     &:hover {
         background: color-mix(in srgb, #{$warning-color} 18%, transparent);
@@ -987,7 +987,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     }
 }
 
-.btn.value-select.route-target {
+.plinth-button.value-select.route-target {
     @include soft-field;
 }
 

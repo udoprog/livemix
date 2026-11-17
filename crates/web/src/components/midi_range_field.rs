@@ -147,7 +147,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         if narrowed {
             <button
                 type="button"
-                class="btn form-wide"
+                class={classes!(plinth::class::BUTTON, "form-wide")}
                 data-test="midi-range-whole"
                 onclick={on_whole}
             >

@@ -674,7 +674,7 @@ impl Raw {
             html! {
                 <button
                     type="button"
-                    class={classes!("btn", "joined-press", "raw-press", json.then_some("active"), disabled.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press", json.then_some("active"), disabled.then_some("disabled"))}
                     aria-pressed={json.to_string()}
                     data-test="raw-mode"
                     {disabled}
@@ -718,7 +718,7 @@ impl Raw {
                     if shape.is_none() || (json && structured.is_some()) {
                         <button
                             type="button"
-                            class={classes!("btn", "joined-press", "raw-press", expanded.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, "joined-press", "raw-press", expanded.then_some("active"))}
                             aria-pressed={expanded.to_string()}
                             data-test="raw-expand"
                             title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
@@ -733,7 +733,7 @@ impl Raw {
                     if conflict {
                         <button
                             type="button"
-                            class="btn joined-press raw-press"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
                             data-test="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
@@ -743,7 +743,7 @@ impl Raw {
 
                         <button
                             type="button"
-                            class="btn joined-press raw-press"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
                             data-test="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
@@ -755,7 +755,7 @@ impl Raw {
                     if settable {
                         <button
                             type="button"
-                            class="btn joined-press raw-press"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
                             data-test="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
@@ -769,7 +769,7 @@ impl Raw {
                         <button
                             ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
                             type="button"
-                            class={classes!("btn", "joined-press", "joined-press-danger", "raw-press", armed.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger", "raw-press", armed.then_some("active"))}
                             aria-pressed={armed.to_string()}
                             data-test="raw-remove"
                             title={self.l10n.msg(removal_hint(removal), &args([("key", key.to_string())]))}

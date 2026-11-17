@@ -1205,7 +1205,7 @@ impl Dsp {
         html! {
             <button
                 type="button"
-                class="btn expander-action quiet"
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "expander-action", plinth::class::QUIET)}
                 data-test="dsp-device-configure"
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}

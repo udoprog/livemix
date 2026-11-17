@@ -103,12 +103,12 @@ fn related_button(item: &RelatedItem, windowed: bool) -> Html {
             ref={item.node_ref.clone()}
             type="button"
             class={classes!(
-                "btn",
+                plinth::class::BUTTON,
                 "related-button",
                 item.class.clone(),
                 item.label.is_some().then_some("related-labelled"),
                 windowed.then_some("windowed"),
-                item.danger.then_some("btn-danger"),
+                item.danger.then_some(plinth::class::DANGER),
                 item.disabled.then_some("disabled"),
             )}
             aria-disabled={item.disabled.then(|| said(true))}

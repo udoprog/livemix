@@ -784,7 +784,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!("btn", empty.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some("disabled"))}
                     data-test="shortcuts-search-clear"
                     disabled={empty}
                     title={l10n.text("shortcuts-search-clear")}

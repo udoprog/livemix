@@ -53,12 +53,12 @@
     overflow-x: auto;
 }
 
-.btn.joined-press.raw-press {
+.plinth-button.joined-press.raw-press {
     width: $soft-control-height - 2 * $padding-xs;
     height: $soft-control-height;
 }
 
-.btn.joined-press.joined-press-danger.raw-press {
+.plinth-button.joined-press.joined-press-danger.raw-press {
     margin-inline-start: auto;
 
     &.active {

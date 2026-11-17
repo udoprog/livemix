@@ -803,7 +803,7 @@ impl WindowManager {
             html! {
                 <button
                     type="button"
-                    class={classes!("btn", (!on).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!on).then_some("disabled"))}
                     disabled={!on}
                     title={label.clone()}
                     aria-label={label}
@@ -824,7 +824,7 @@ impl WindowManager {
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
                 <button
                     type="button"
-                    class={classes!("btn", (!ready).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!ready).then_some("disabled"))}
                     disabled={!ready}
                     aria-pressed={waveform.follow.to_string()}
                     title={follow.clone()}
@@ -864,7 +864,7 @@ impl WindowManager {
                 <span class="error-card-text" title={guidance.clone()}>{guidance}</span>
                 <button
                     type="button"
-                    class={classes!("btn", "error-card-action", retrying.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, "error-card-action", retrying.then_some("disabled"))}
                     disabled={retrying}
                     aria-busy={retrying.to_string()}
                     data-test="player-retry"

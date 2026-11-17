@@ -48,13 +48,13 @@
     }
 }
 
-.btn.filter-bar-clear {
+.plinth-button.filter-bar-clear {
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding;
     border-radius: $border-radius-lg;
     background: transparent;
-    box-shadow: none;
+    border-width: 0;
 
     &:hover {
         background: theme.alpha($primary-color, 18%);
@@ -118,7 +118,7 @@ toggle.controller-name-press {
     border-radius: $border-radius-sm;
 }
 
-.btn.colour-tap {
+.plinth-button.colour-tap {
     flex: 0 0 auto;
     width: $soft-control-height;
     padding: 0;
@@ -378,7 +378,7 @@ toggle.toolbar-item {
     min-width: 0;
 }
 
-.btn.app-notice-action {
+.plinth-button.app-notice-action {
     flex: none;
     margin-inline-start: auto;
     height: $menu-row-height;

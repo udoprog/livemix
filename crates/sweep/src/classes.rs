@@ -66,6 +66,19 @@ const ALLOWED: &[(&str, &str)] = &[
 /// `crates/e2e` as a selector.
 const STYLED_ONLY: &[(&str, &str)] = &[
     (
+        "plinth-button",
+        "plinth's button class: the markup writes it through \
+         `plinth::class::BUTTON`, a constant the sweep does not resolve",
+    ),
+    (
+        "plinth-danger",
+        "plinth's danger variant, written through `plinth::class::DANGER`",
+    ),
+    (
+        "plinth-quiet",
+        "plinth's quiet variant, written through `plinth::class::QUIET`",
+    ),
+    (
         "turned",
         "`routing.rs`'s `axis_word` binds it from a bare `Some(\"turned\")` in \
          a match arm; the binding reader only unwraps `.then_some(...)`, never \

@@ -34,9 +34,43 @@
     $panel-text: var(--text-md),
     $panel-space-after: var(--space-3),
     $panel-tint-space-after: var(--space-2),
-    $panel-tint-radius: var(--radius-lg)
+    $panel-tint-radius: var(--radius-lg),
+    $action-overlay-radius: 0 var(--radius-lg) var(--radius-lg) 0,
+    $action-overlay-padding: var(--space-2) var(--space-1),
+    $focus-ring-offset: 1px,
+    $button-radius: 3px,
+    $button-gap: 0.5em,
+    $button-press-shade: var(--press-color),
+    $button-transition: (background-color 80ms ease, color 80ms ease, opacity 80ms ease),
+    $button-colours: (
+        secondary: (
+            fill: var(--raised-color),
+            ink: var(--text-color),
+            edge: var(--border-color),
+            hover-edge: var(--border-color),
+            hover-fill: var(--raised-high-color),
+            pressed-fill: color-mix(in srgb, var(--toward-fore) 20%, var(--primary-color)),
+            pressed-ink: var(--dark-text-color),
+            pressed-edge: var(--border-color),
+        ),
+        primary: (fill: var(--raised-color), ink: var(--primary-color), edge: var(--border-color), hover-edge: var(--border-color)),
+        danger: (ink: var(--danger-color), edge: var(--border-color), hover-edge: var(--border-color)),
+        success: (ink: var(--success-color), edge: var(--border-color), hover-edge: var(--border-color)),
+        quiet: (
+            fill: transparent,
+            ink: var(--hint-color),
+            edge: transparent,
+            hover-edge: transparent,
+            hover-fill: var(--raised-color),
+            hover-ink: var(--text-color),
+            pressed-fill: color-mix(in srgb, var(--primary-color) 22%, transparent),
+            pressed-ink: color-mix(in srgb, var(--toward-fore) 30%, var(--primary-color)),
+            pressed-edge: transparent,
+        ),
+    )
 );
 @use '../../../../plinth/style/layout' as plinth-layout;
+@use '../../../../plinth/style/buttons' as plinth-buttons;
 @use '../../../../plinth/style/icons' as plinth-icons;
 @use '../../../../plinth/style/panel' as plinth-panel;
 @use '../../../../plinth/style/rows' as plinth-rows;

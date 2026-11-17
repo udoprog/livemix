@@ -688,7 +688,7 @@ impl Mix {
             >
                 <menu-group class="segmented">
                     <button
-                        class="btn"
+                        class={plinth::class::BUTTON}
                         data-test="add-signal-audio"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Audio))}
                     >
@@ -696,7 +696,7 @@ impl Mix {
                     </button>
 
                     <button
-                        class="btn"
+                        class={plinth::class::BUTTON}
                         data-test="add-signal-midi"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Midi))}
                     >

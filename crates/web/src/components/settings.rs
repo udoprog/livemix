@@ -1636,7 +1636,7 @@ impl Settings {
                             <button
                                 ref={self.sizes_anchor.clone()}
                                 type="button"
-                                class="btn value-select fill soft-field"
+                                class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
                                 aria-haspopup="menu"
                                 aria-expanded={sizes_open.to_string()}
                                 data-test="clock-size"
@@ -1677,7 +1677,7 @@ impl Settings {
                 <div class="form-field">
                     <button
                         type="button"
-                        class="btn"
+                        class={plinth::class::BUTTON}
                         disabled={!can_apply}
                         title={self.l10n.text("clock-apply-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Force)}
@@ -1883,7 +1883,7 @@ impl Settings {
                     <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
                     <button
                         type="button"
-                        class="btn"
+                        class={plinth::class::BUTTON}
                         data-test="peers-copy-key"
                         disabled={key.is_empty()}
                         onclick={link.callback(move |_: MouseEvent| Msg::CopyPeerKey)}
@@ -1955,7 +1955,7 @@ impl Settings {
                         <button
                             ref={self.datagram_host_anchor.clone()}
                             type="button"
-                            class="btn fill"
+                            class={classes!(plinth::class::BUTTON, "fill")}
                             data-test="peers-udp-host"
                             disabled={!udp_on}
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
@@ -1986,7 +1986,7 @@ impl Settings {
                         <button
                             ref={face.anchor}
                             type="button"
-                            class="btn value-select fill soft-field"
+                            class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
                             aria-haspopup="menu"
                             aria-expanded={face.open.to_string()}
                             data-test="peers-jitter"
@@ -2101,7 +2101,7 @@ impl Settings {
                     <button
                         ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
                         type="button"
-                        class="btn joined-press joined-press-danger"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
                         data-test="peer-remove"
                         title={self.l10n.text("peers-remove")}
                         onclick={link.callback(move |_: MouseEvent| {
@@ -2171,7 +2171,7 @@ impl Settings {
 
                         <button
                             type="button"
-                            class="btn joined-press"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                             data-test="peer-add"
                             disabled={!ready}
                             title={self.l10n.text("peers-add")}
@@ -2182,7 +2182,7 @@ impl Settings {
 
                         <button
                             type="button"
-                            class="btn joined-press"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
                             data-test="peer-add-cancel"
                             title={self.l10n.text("peers-add-cancel")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(false))}
@@ -2298,7 +2298,7 @@ impl Settings {
                 <button
                     ref={self.host_anchor.clone()}
                     type="button"
-                    class="btn fill"
+                    class={classes!(plinth::class::BUTTON, "fill")}
                     data-test="server-host"
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
@@ -2394,7 +2394,7 @@ impl Settings {
                 <>
                     <button
                         type="button"
-                        class="btn btn-primary"
+                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY)}
                         data-test="server-apply"
                         onclick={link.callback(|_: MouseEvent| Msg::ApplyRestart)}
                     >
@@ -2420,7 +2420,7 @@ impl Settings {
                     <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "form-reading-row")}>
                         <button
                             type="button"
-                            class="btn"
+                            class={plinth::class::BUTTON}
                             data-test="server-logs-copy"
                             title={path}
                             onclick={Callback::from(move |_: MouseEvent| crate::ui::copy(&copied))}
@@ -2430,7 +2430,7 @@ impl Settings {
                         </button>
                         <button
                             type="button"
-                            class="btn"
+                            class={plinth::class::BUTTON}
                             data-test="server-logs-open"
                             onclick={link.callback(|_: MouseEvent| Msg::OpenLogs)}
                         >
@@ -2836,7 +2836,7 @@ impl Settings {
                 >
                     <button
                         type="button"
-                        class="btn"
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                         data-test={field.browse}
                         title={self.l10n.text(field.browse)}
                         aria-label={self.l10n.text(field.browse)}
@@ -2939,7 +2939,7 @@ impl Settings {
                     >
                         <button
                             type="button"
-                            class={classes!("btn", "joined-press", open.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", open.then_some("active"))}
                             aria-pressed={open.to_string()}
                             data-test="strip-template-open"
                             title={self.l10n.text("strip-template-open")}
@@ -2953,7 +2953,7 @@ impl Settings {
                         <button
                             ref={armed.then(|| self.template_anchor.clone()).unwrap_or_default()}
                             type="button"
-                            class="btn joined-press joined-press-danger"
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
                             data-test="strip-template-remove"
                             title={self.l10n.text("strip-template-remove")}
                             onclick={link.callback(move |_: MouseEvent| {
@@ -3589,7 +3589,7 @@ impl Settings {
                             <button
                                 ref={self.device_sizes_anchor.clone()}
                                 type="button"
-                                class="btn value-select fill soft-field"
+                                class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
                                 aria-haspopup="menu"
                                 aria-expanded={open.to_string()}
                                 data-test="clock-device-size"

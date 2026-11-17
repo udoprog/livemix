@@ -443,10 +443,10 @@ impl Component for LibraryRemoved {
                             copy_test="library-removed-copy-path"
                             reveal_test="library-removed-reveal"
                         />
-                        <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
+                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
                             <icon name="arrow-uturn-left" />
                         </button>
-                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER)} data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
                             <icon name="x-circle" />
                         </button>
                     </span>
@@ -457,14 +457,14 @@ impl Component for LibraryRemoved {
         html! {
             <div class={classes!(stack(Gap::Snug), "library-removed")} data-test="library-removed">
                 <div class="browse-head trailing">
-                    <button type="button" class="btn quiet row-press" data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press")} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
                         <icon name="arrow-left" />
                     </button>
                     <icon name="trash" class="library-removed-glyph" aria-hidden="true" />
                     <strong class="library-removed-title">{self.l10n.text("library-removed")}</strong>
                     <span class="folder-count">{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" tabindex="0" ref={self.anchor.clone()} class="btn quiet btn-danger bar-action" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(plinth::class::BUTTON, plinth::class::QUIET, plinth::class::DANGER, "bar-action")} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
                             <icon name="x-circle" />
                             <span>{self.l10n.text("library-removed-empty")}</span>
                         </button>

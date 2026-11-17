@@ -933,7 +933,7 @@ impl Component for Config {
                         "config-channel-hint",
                         html! {
                             <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false)}>
-                                <ChannelSelect class="btn" value={port.channel} onchange={onchannel} />
+                                <ChannelSelect class={plinth::class::BUTTON} value={port.channel} onchange={onchannel} />
                             </div>
                         },
                         None,

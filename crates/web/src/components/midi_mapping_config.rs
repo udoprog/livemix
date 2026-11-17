@@ -405,7 +405,7 @@ impl MidiMappingConfig {
                            >
                                <button
                                    type="button"
-                                   class="btn"
+                                   class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                                    data-test="midi-config-copy"
                                    title={self.l10n.text("control-copy-address")}
                                    onclick={link.callback(|_: MouseEvent| Msg::Copy)}
@@ -416,7 +416,7 @@ impl MidiMappingConfig {
                                if window_of(address).is_some() {
                                    <button
                                        type="button"
-                                       class="btn"
+                                       class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
                                        data-test="midi-config-show"
                                        title={self.l10n.text("midi-config-show-hint")}
                                        onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
@@ -486,7 +486,7 @@ impl MidiMappingConfig {
                             style={controllers::held(&self.global, mapping.controller).map(|held| AttrValue::from(held.style().port_style().to_string()))}
                             onchange={link.callback(Msg::SetController)} />
                         <Toggle
-                            class="btn midi-learn"
+                            class={classes!(plinth::class::BUTTON, "midi-learn")}
                             active={learning}
                             pressed={learning}
                             disabled={blocked.is_some()}
