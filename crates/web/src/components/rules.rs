@@ -10,7 +10,7 @@ use api::{
     PortId, Rule, Span, Style, crossing, crossing::Standing,
 };
 
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -737,7 +737,7 @@ impl Rules {
                         if !wired.is_empty() {
                             <button
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::RULES_REMAP)}
+                                class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::RULES_REMAP)}
                                 title={self.l10n.text("rules-remap-hint")}
                                 data-test="rule-remap"
                                 onclick={onremap}
@@ -1129,7 +1129,7 @@ impl Rules {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::RULES_DETAIL, (count == Some(0)).then_some(class::NONE))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::RULES_DETAIL, (count == Some(0)).then_some(class::NONE))}
                     aria-expanded={open.to_string()}
                     disabled={count.is_none()}
                     {title}
@@ -1156,7 +1156,7 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (!on).then_some(class::OFF))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (!on).then_some(class::OFF))}
                     title={self.l10n.text(if on { "rules-enabled-hint" } else { "rules-disabled-hint" })}
                     test="rule-enabled"
                     active={on}
@@ -1176,7 +1176,7 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, held.then_some(class::EXCLUSIVE))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, held.then_some(class::EXCLUSIVE))}
                     title={self.l10n.text(if held { "rules-exclusive-on-hint" } else { "rules-exclusive-off-hint" })}
                     test="rule-exclusive"
                     active={held}
@@ -1191,7 +1191,7 @@ impl Rules {
         let reapply = html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (enabled && failed).then_some(class::WANTED))}
+                class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (enabled && failed).then_some(class::WANTED))}
                 title={self.l10n.text("rules-reapply-hint")}
                 data-test="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
@@ -1203,7 +1203,7 @@ impl Rules {
         let remove = html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, links_itself.then_some(class::WANTED))}
+                class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, links_itself.then_some(class::WANTED))}
                 title={self.l10n.text("rules-remove-hint")}
                 data-test="rule-remove"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}

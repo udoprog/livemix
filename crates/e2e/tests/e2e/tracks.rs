@@ -5504,7 +5504,7 @@ pub async fn the_remove_take_press_carries_the_danger_class(
 
     driver.find_one_by(EDIT_MENU).await?.click().await?;
     driver
-        .wait_count(&format!("{EDIT_REMOVE}.plinth-danger"), 1)
+        .wait_count(&format!("{EDIT_REMOVE}.sockel-danger"), 1)
         .await?;
 
     Ok(())

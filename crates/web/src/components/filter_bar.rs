@@ -2,7 +2,7 @@
 //! page it narrows.
 
 use api::Style;
-use plinth::{PanelGround, panel};
+use sockel::{PanelGround, panel};
 use yew::prelude::*;
 
 use crate::class;
@@ -67,7 +67,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
         <div
             class={classes!(
                 panel(props.ground, true, false),
-                (props.ground == PanelGround::Tint).then_some(plinth::class::SMALL),
+                (props.ground == PanelGround::Tint).then_some(sockel::class::SMALL),
                 props.class.clone()
             )}
             data-test={props.test.clone()}
@@ -85,7 +85,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::FILTER_BAR_CLEAR)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::FILTER_BAR_CLEAR)}
                     data-test={props.clear_test.clone()}
                     title={l10n.text("window-clear-filter")}
                     {onclick}

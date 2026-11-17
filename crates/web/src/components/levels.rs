@@ -3,7 +3,7 @@
 
 use api::{BusId, ChainHost, Direction, PortId, SampleTarget};
 
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;

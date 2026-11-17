@@ -22,10 +22,10 @@
     padding: $padding-lg $padding-xl;
 }
 
-.plinth-button.livemix-desk-file-add,
-.plinth-button.livemix-desk-file-go,
-.plinth-button.livemix-desk-file-replace,
-.plinth-button.livemix-desk-file-undo {
+.sockel-button.livemix-desk-file-add,
+.sockel-button.livemix-desk-file-go,
+.sockel-button.livemix-desk-file-replace,
+.sockel-button.livemix-desk-file-undo {
     @include soft-field;
 
     gap: $padding;
@@ -34,7 +34,7 @@
     font-weight: 500;
 }
 
-.plinth-button.livemix-desk-file-go {
+.sockel-button.livemix-desk-file-go {
     @include soft-lit;
 
     &:not(.livemix-disabled):hover {
@@ -42,7 +42,7 @@
     }
 }
 
-.plinth-button.livemix-desk-file-replace:not(.livemix-disabled):hover {
+.sockel-button.livemix-desk-file-replace:not(.livemix-disabled):hover {
     color: $danger-color;
 
     --icon-color: #{$danger-color};

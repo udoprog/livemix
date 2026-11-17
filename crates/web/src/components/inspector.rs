@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use api::{Color, Direction, GlobalId, GraphNode, GraphPort, PortId, Rule};
 
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
@@ -420,7 +420,7 @@ impl Inspector {
                     <button
                         ref={self.wire.clone()}
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
                         disabled={!armed}
                         title={self.l10n.text("inspector-wire")}
                         data-test="inspector-wire"

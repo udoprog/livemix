@@ -1178,7 +1178,7 @@ pub async fn a_recordings_details_open_in_a_dialog_and_close_again(
 
     driver.press_nth(TOOLBAR, 0).await?;
     driver.wait_count(&shows(0), 1).await?;
-    let scrim = driver.find_one_by(".plinth-dialog-layer").await?;
+    let scrim = driver.find_one_by(".sockel-dialog-layer").await?;
     let rect = scrim.rect().await?;
     scrim
         .click_by(-(rect.width as i64 / 2) + 4, -(rect.height as i64 / 2) + 4)
@@ -2486,7 +2486,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "plinth-danger"),
+            .any(|class| class == "sockel-danger"),
         "the surfaced destructive repair does not use the danger button variant"
     );
 
@@ -2650,7 +2650,7 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "plinth-danger"),
+            .any(|class| class == "sockel-danger"),
         "the loss-accepting repair should use the danger button variant"
     );
     repair.click().await?;

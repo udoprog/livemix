@@ -1,12 +1,12 @@
 fn main() {
-    plinth_build::Config::new()
+    sockel_build::Config::new()
         .local("style/")
         .prefix("livemix-")
-        .layer("plinth")
+        .layer("sockel")
         .layer_order([
             "reset",
             "elements",
-            "plinth",
+            "sockel",
             "base",
             "components",
             "compositions",

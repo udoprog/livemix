@@ -1,6 +1,6 @@
 use super::*;
 use crate::class;
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 
 /// Pack a lane's takes into rows, so two that overlap are both visible.
 pub(crate) fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, usize) {
@@ -383,7 +383,7 @@ impl Tracks {
             >
                 <div
                     ref={head_anchor}
-                    class={classes!(plinth::stack(Gap::Snug), head_class)}
+                    class={classes!(sockel::stack(Gap::Snug), head_class)}
                     style={track.style.port_style().to_string()}
                     data-test="lane-head"
                     role="button"
@@ -487,7 +487,7 @@ impl Tracks {
             .onclick(presses.arm.clone());
 
         html! {
-            <div class={classes!(plinth::stack(Gap::Tight), class::TRACKS_BUTTONS)}>{block_row([mute, solo, arm])}</div>
+            <div class={classes!(sockel::stack(Gap::Tight), class::TRACKS_BUTTONS)}>{block_row([mute, solo, arm])}</div>
         }
     }
 
@@ -581,7 +581,7 @@ impl Tracks {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, class::LANE_SILENT)}
+                class={classes!(sockel::class::BUTTON, class::LANE_SILENT)}
                 data-test="lane-silent"
                 {title}
                 onclick={ctx.link().callback(move |event: MouseEvent| {
@@ -665,7 +665,7 @@ impl Tracks {
                     <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
                 }
 
-                <div class={classes!(plinth::stack(Gap::Snug), class::LANE_FIELD)}>
+                <div class={classes!(sockel::stack(Gap::Snug), class::LANE_FIELD)}>
                     <span class={class::LANE_ITEM_LABEL}>{self.l10n.text("tracks-gain")}</span>
                     <Rotary
                         name={self.l10n.text("tracks-gain")}

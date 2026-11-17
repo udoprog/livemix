@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -437,17 +437,17 @@ impl Component for LibraryRemoved {
                     } else {
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="library-removed-size">{size(take.bytes)}</span>
                     }
-                    <span class={plinth::action_row(true, false)}>
+                    <span class={sockel::action_row(true, false)}>
                         <TakeLocation
                             path={AttrValue::from(take.path.clone())}
                             folder={TakeFolder::Retired}
                             copy_test="library-removed-copy-path"
                             reveal_test="library-removed-reveal"
                         />
-                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
+                        <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
                             <icon name="arrow-uturn-left" />
                         </button>
-                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER)} data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER)} data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
                             <icon name="x-circle" />
                         </button>
                     </span>
@@ -458,14 +458,14 @@ impl Component for LibraryRemoved {
         html! {
             <div class={classes!(stack(Gap::Snug), class::LIBRARY_REMOVED)} data-test="library-removed">
                 <div class={classes!(class::BROWSE_HEAD, class::TRAILING)}>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS)} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
+                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS)} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
                         <icon name="arrow-left" />
                     </button>
                     <icon name="trash" class={class::LIBRARY_REMOVED_GLYPH} aria-hidden="true" />
                     <strong class={class::LIBRARY_REMOVED_TITLE}>{self.l10n.text("library-removed")}</strong>
                     <span class={class::FOLDER_COUNT}>{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(plinth::class::BUTTON, plinth::class::QUIET, plinth::class::DANGER, class::BAR_ACTION)} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(sockel::class::BUTTON, sockel::class::QUIET, sockel::class::DANGER, class::BAR_ACTION)} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
                             <icon name="x-circle" />
                             <span>{self.l10n.text("library-removed-empty")}</span>
                         </button>

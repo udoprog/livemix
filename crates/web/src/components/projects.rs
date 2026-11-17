@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::ProjectId;
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
@@ -596,7 +596,7 @@ impl Projects {
                         }
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_MODIFIED)} data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="project-lanes" title={detail}>{project.tracks}</span>
-                        <button ref={open_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::ROW_PRESS, class::REVEAL, open_blocked.then_some(class::DISABLED))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
+                        <button ref={open_anchor.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::ROW_PRESS, class::REVEAL, open_blocked.then_some(class::DISABLED))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
                     }
@@ -929,7 +929,7 @@ impl Projects {
                 <span class={class::ERROR_CARD_TEXT} title={problem.clone()}>{problem}</span>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION)}
+                    class={classes!(sockel::class::BUTTON, class::ERROR_CARD_ACTION)}
                     data-test="projects-import-again"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::ChooseImport)}
                 >
@@ -1471,10 +1471,10 @@ impl Component for Projects {
                 onkeydown={onkeydown}
                 actions={html! {
                     <>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, self.importing.then_some(class::DISABLED))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
+                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, self.importing.then_some(class::DISABLED))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
                         {busy_icon("document-arrow-up", self.importing)}
                     </button>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
+                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
                         <icon name="folder-plus" />
                     </button>
                     </>
@@ -1513,7 +1513,7 @@ impl Component for Projects {
                             count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))),
                             inset: true,
                             actions: html! {
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
                                     <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
                                 </button>
                             },

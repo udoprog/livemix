@@ -132,7 +132,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
             .any(|e| matches!(*e, Element::Channel(c) if c == props.value))
         {
             let mut class = props.class.clone();
-            class.push(plinth::class::PRIMARY);
+            class.push(sockel::class::PRIMARY);
             class.push(class::ACTIVE);
 
             html.push(html! {
@@ -174,7 +174,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
             }
             Element::Aux => {
                 let class = classes!(
-                    plinth::class::BUTTON,
+                    sockel::class::BUTTON,
                     (matches!(props.value, Channel::Aux(..))).then_some(class::ACTIVE),
                     class::DISABLED,
                 );
@@ -216,7 +216,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
             }
             Element::Category(title, category) => {
                 let mut class = props.class.clone();
-                class.push(plinth::class::PRIMARY);
+                class.push(sockel::class::PRIMARY);
 
                 let onclick = Callback::from({
                     let this = this.clone();

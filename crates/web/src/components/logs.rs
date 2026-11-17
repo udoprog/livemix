@@ -5,7 +5,7 @@ use crate::class;
 use crate::components::Well;
 use std::collections::VecDeque;
 
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
@@ -348,7 +348,7 @@ impl Component for Logs {
             <div class={classes!(stack(Gap::Tight), class::LOGS_PAGE)}>
                 {self.command_bar(ctx, level)}
 
-                <div class={plinth::tool_band(false, true)}>
+                <div class={sockel::tool_band(false, true)}>
                     <TextInput
                         class={class::FILL}
                         value={self.search.clone()}

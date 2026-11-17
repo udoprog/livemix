@@ -1,7 +1,7 @@
 //! Building a strip out of rows and columns, by pressing them, and putting the
 //! rows in order by dragging them.
 
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{Clamped, JsCast, UnwrapThrowExt};
 use web_sys::{

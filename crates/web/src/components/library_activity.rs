@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -386,9 +386,9 @@ impl LibraryActivity {
             ),
         };
         html! {
-            <plinth::Dialog open=true title={title} class={classes!(class::DESK_DIALOG, class::PROJECTS_PANEL)} testid="library-failure-report" close_testid="library-failure-close" flush=true sheet=false close_size={plinth::ButtonSize::Regular} on_dismiss={ctx.link().callback(|_: plinth::Dismiss| Msg::CloseReport)}>
+            <sockel::Dialog open=true title={title} class={classes!(class::DESK_DIALOG, class::PROJECTS_PANEL)} testid="library-failure-report" close_testid="library-failure-close" flush=true sheet=false close_size={sockel::ButtonSize::Regular} on_dismiss={ctx.link().callback(|_: sockel::Dismiss| Msg::CloseReport)}>
                 <div class={class::LIBRARY_FAILURE_LIST} data-test="library-failure-list" tabindex="0">{content}</div>
-            </plinth::Dialog>
+            </sockel::Dialog>
         }
     }
 

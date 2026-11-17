@@ -435,7 +435,7 @@ impl Tracks {
                     />
                     <button
                         type="submit"
-                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, (!ready).then_some(class::DISABLED))}
+                        class={classes!(sockel::class::BUTTON, sockel::class::PRIMARY, (!ready).then_some(class::DISABLED))}
                         disabled={!ready}
                         aria-busy={self.saving_project.to_string()}
                         data-test="tracks-project-copy-save"

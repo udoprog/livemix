@@ -1,4 +1,4 @@
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -218,10 +218,10 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             </div>
             </div>
             </div>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)}>
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)}>
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, class::FOLDER_PICKER_CHOOSE, path.is_none().then_some(class::DISABLED))}
+                class={classes!(sockel::class::BUTTON, class::FOLDER_PICKER_CHOOSE, path.is_none().then_some(class::DISABLED))}
                 data-test={format!("{test}-choose")}
                 disabled={path.is_none()}
                 title={path.clone()}

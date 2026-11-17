@@ -49,7 +49,7 @@
     }
 }
 
-.plinth-button.livemix-filter-bar-clear {
+.sockel-button.livemix-filter-bar-clear {
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding;
@@ -119,7 +119,7 @@ toggle.livemix-controller-name-press {
     border-radius: $border-radius-sm;
 }
 
-.plinth-button.livemix-colour-tap {
+.sockel-button.livemix-colour-tap {
     flex: 0 0 auto;
     width: $soft-control-height;
     padding: 0;
@@ -379,7 +379,7 @@ toggle.livemix-toolbar-item {
     min-width: 0;
 }
 
-.plinth-button.livemix-app-notice-action {
+.sockel-button.livemix-app-notice-action {
     flex: none;
     margin-inline-start: auto;
     height: $menu-row-height;

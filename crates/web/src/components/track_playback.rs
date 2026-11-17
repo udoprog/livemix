@@ -99,7 +99,7 @@ pub(crate) fn point_button(
 ) -> Callback<Face, Html> {
     Callback::from(move |face: Face| {
         html! {
-            <button type="button" class={classes!(plinth::class::BUTTON, class::ROUTE_POINT)} ref={face.anchor}
+            <button type="button" class={classes!(sockel::class::BUTTON, class::ROUTE_POINT)} ref={face.anchor}
                 title={title.clone()} aria-label={title.clone()} aria-haspopup="menu"
                 aria-expanded={face.open.to_string()} disabled={face.disabled}
                 data-test={test.clone()} data-point={current.short()} onclick={face.onclick}>

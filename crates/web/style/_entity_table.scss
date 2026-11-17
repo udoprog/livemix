@@ -222,7 +222,7 @@ toggle.livemix-controller-name-press.livemix-controller-cell-name {
     white-space: nowrap;
 }
 
-.plinth-button.livemix-joined-press {
+.sockel-button.livemix-joined-press {
     flex: none;
     width: $soft-control-height;
     height: auto;
@@ -275,21 +275,21 @@ toggle.livemix-controller-name-press.livemix-controller-cell-name {
     }
 }
 
-.plinth-button.livemix-value-select.livemix-joined-select {
+.sockel-button.livemix-value-select.livemix-joined-select {
     flex: 0 1 16rem;
     min-width: 0;
 
     @include soft-field;
 }
 
-.plinth-button.livemix-joined-press.livemix-active {
+.sockel-button.livemix-joined-press.livemix-active {
     &,
     &:hover {
         @include soft-lit;
     }
 }
 
-.plinth-button.livemix-joined-press.livemix-joined-press-danger {
+.sockel-button.livemix-joined-press.livemix-joined-press-danger {
     &:hover {
         background: theme.alpha($danger-color, 18%);
     }

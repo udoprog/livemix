@@ -1,4 +1,4 @@
-use plinth::{ButtonSize, Dismiss, Gap, stack};
+use sockel::{ButtonSize, Dismiss, Gap, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -27,13 +27,13 @@ pub(crate) struct Props {
     pub(crate) children: Children,
 }
 
-/// **A dialog over a dimmed desk**: plinth's dialog with the glyph and
+/// **A dialog over a dimmed desk**: sockel's dialog with the glyph and
 /// presses of the desk's header, what it holds taking the keyboard as it
 /// opens.
 #[function_component]
 pub(crate) fn Dialog(props: &Props) -> Html {
     // A host that takes the keys decides what Escape in its own content means,
-    // so plinth's own close on that press is left out.
+    // so sockel's own close on that press is left out.
     let host_escape = use_mut_ref(|| false);
 
     let onkeydown = props.onkeydown.clone().map(|host| {
@@ -64,7 +64,7 @@ pub(crate) fn Dialog(props: &Props) -> Html {
     };
 
     html! {
-        <plinth::Dialog
+        <sockel::Dialog
             open=true
             {on_dismiss}
             title={props.title.clone()}
@@ -77,9 +77,9 @@ pub(crate) fn Dialog(props: &Props) -> Html {
             sheet=false
             close_size={ButtonSize::Regular}
         >
-            <div ref={props.panel.clone()} class={classes!(stack(Gap::None), plinth::class::GROW, class::DIALOG_CONTENT)} tabindex="-1" data-autofocus="" {onkeydown}>
+            <div ref={props.panel.clone()} class={classes!(stack(Gap::None), sockel::class::GROW, class::DIALOG_CONTENT)} tabindex="-1" data-autofocus="" {onkeydown}>
                 {props.children.clone()}
             </div>
-        </plinth::Dialog>
+        </sockel::Dialog>
     }
 }

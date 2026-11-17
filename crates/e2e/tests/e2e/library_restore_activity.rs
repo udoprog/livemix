@@ -95,7 +95,7 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
         .wait_count(&format!("{ACTIVITY}[aria-busy='true']"), 0)
         .await?;
     driver
-        .wait_count(&format!("{ACTIVITY}.plinth-danger"), 1)
+        .wait_count(&format!("{ACTIVITY}.sockel-danger"), 1)
         .await?;
     ensure!(
         driver

@@ -1,4 +1,4 @@
-use plinth_build::{Config, Usage};
+use sockel_build::{Config, Usage};
 
 #[test]
 fn every_styled_class_is_written() {
@@ -16,7 +16,7 @@ fn every_styled_class_is_written() {
         ])
         .assert_clean(
             &Config::new()
-                .style(env!("PLINTH_STYLE"))
+                .style(env!("SOCKEL_STYLE"))
                 .local("style/")
                 .prefix("livemix-"),
         );

@@ -602,7 +602,7 @@ impl ControlMenu {
                                     <span class={classes!(class::SEGMENTED, class::IDENTITY_ACTIONS)}>
                                         <button
                                             type="button"
-                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS)}
+                                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS)}
                                             data-test="control-midi-mapping-open"
                                             title={self.l10n.text("control-midi-mapping-open-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
@@ -615,7 +615,7 @@ impl ControlMenu {
                                         if ranged {
                                             <button
                                                 type="button"
-                                                class={classes!(plinth::class::BUTTON, class::IDENTITY_PRESS)}
+                                                class={classes!(sockel::class::BUTTON, class::IDENTITY_PRESS)}
                                                 data-test="control-midi-range"
                                                 title={self.l10n.text("control-midi-range-hint")}
                                                 onclick={link.callback(move |_: MouseEvent| {
@@ -634,7 +634,7 @@ impl ControlMenu {
                                                 .then(|| self.clear_anchor.clone())
                                                 .unwrap_or_default()}
                                             type="button"
-                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, class::IDENTITY_PRESS)}
+                                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, class::IDENTITY_PRESS)}
                                             data-test="control-midi-mapping-clear"
                                             title={self.l10n.text("control-midi-mapping-clear-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {

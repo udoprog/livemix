@@ -136,7 +136,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!(plinth::class::BUTTON, props.tap.then_some(class::COLOUR_TAP))}
+                class={classes!(sockel::class::BUTTON, props.tap.then_some(class::COLOUR_TAP))}
                 data-test={test.clone()}
                 aria-haspopup="menu"
                 aria-expanded={crate::ui::said(*open)}

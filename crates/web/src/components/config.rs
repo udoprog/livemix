@@ -3,7 +3,7 @@ use api::{
     Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackId, TrackTarget,
 };
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -938,7 +938,7 @@ impl Component for Config {
                         "config-channel-hint",
                         html! {
                             <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false)}>
-                                <ChannelSelect class={plinth::class::BUTTON} value={port.channel} onchange={onchannel} />
+                                <ChannelSelect class={sockel::class::BUTTON} value={port.channel} onchange={onchannel} />
                             </div>
                         },
                         None,

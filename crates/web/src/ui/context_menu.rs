@@ -306,7 +306,7 @@ impl Component for ContextMenu {
         let list = html! {
             <menu
                 class={classes!(
-                    plinth::menu(plinth::MenuWidth::Regular, true, false),
+                    sockel::menu(sockel::MenuWidth::Regular, true, false),
                     props.class.clone(),
                 )}
                 data-test={props.test.clone()}
@@ -435,11 +435,11 @@ impl ContextMenu {
     }
 }
 
-/// Holds an open menu's place on plinth's overlay stack, so a plinth dialog
+/// Holds an open menu's place on sockel's overlay stack, so a sockel dialog
 /// under it leaves Escape, Tab and presses to the menu.
 #[function_component]
 fn OnStack() -> Html {
-    plinth::use_overlay(true, Callback::noop());
+    sockel::use_overlay(true, Callback::noop());
     Html::default()
 }
 

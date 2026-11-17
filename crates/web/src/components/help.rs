@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use api::TutorialConfig;
-use plinth::{Align, Gap, Justify, cluster, stack, use_width};
+use sockel::{Align, Gap, Justify, cluster, stack, use_width};
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
@@ -239,7 +239,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, hits.is_empty().then_some(class::DISABLED))}
                     data-test="help-previous"
                     disabled={hits.is_empty()}
                     onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
@@ -250,7 +250,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, hits.is_empty().then_some(class::DISABLED))}
                     data-test="help-forward"
                     disabled={hits.is_empty()}
                     onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
@@ -277,7 +277,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some(class::DISABLED))}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, empty.then_some(class::DISABLED))}
                         data-test="help-search-clear"
                         disabled={empty}
                         onclick={onclear}
@@ -332,7 +332,7 @@ pub(crate) fn Help(props: &Props) -> Html {
             <span class={class::SEGMENTED}>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index == 0).then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (index == 0).then_some(class::DISABLED))}
                     data-test="help-back"
                     disabled={index == 0}
                     onclick={turn(index.saturating_sub(1))}
@@ -347,7 +347,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index + 1 == pages.len()).then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (index + 1 == pages.len()).then_some(class::DISABLED))}
                     data-test="help-next"
                     disabled={index + 1 == pages.len()}
                     onclick={turn(index + 1)}
@@ -361,7 +361,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     let done = (!props.asked).then(|| {
         html! {
-            <button type="button" class={plinth::class::BUTTON} data-test="help-done" onclick={ondone}>
+            <button type="button" class={sockel::class::BUTTON} data-test="help-done" onclick={ondone}>
                 <icon name="check" />
                 <span>{l10n.text("help-done")}</span>
             </button>
@@ -387,7 +387,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
                         data-test="help-close"
                         onclick={onclose.clone()}
                         title={l10n.text("dismiss")}
@@ -409,7 +409,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </div>
 
-                <div class={plinth::action_row(false, false)}>
+                <div class={sockel::action_row(false, false)}>
                     {pager}
 
                     <span class={class::FILL} />
@@ -418,7 +418,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, class::SOFT_FIELD)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::PRIMARY, class::SOFT_FIELD)}
                         data-test="help-later"
                         onclick={onclose}
                     >

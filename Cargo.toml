@@ -12,5 +12,5 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
-plinth = { path = "../plinth" }
-plinth-build = { path = "../plinth/plinth-build" }
+sockel = { path = "../sockel" }
+sockel-build = { path = "../sockel/sockel-build" }

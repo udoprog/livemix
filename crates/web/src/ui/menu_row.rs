@@ -105,7 +105,7 @@ impl MenuRow {
 
     /// The one press in a menu that cannot be pressed again to undo it. It is
     /// said in the colour rather than as a fill, this still being a row of a
-    /// list; see `.plinth-menu-item.plinth-danger`.
+    /// list; see `.sockel-menu-item.sockel-danger`.
     pub(crate) fn danger(mut self) -> Self {
         self.danger = true;
         self

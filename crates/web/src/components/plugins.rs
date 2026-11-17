@@ -8,7 +8,7 @@ use api::{
 use dsp::{
     ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, position, synth, voice,
 };
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -1115,7 +1115,7 @@ impl Plugins {
                     >
                         <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
                     </InlineToggle>
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), plinth::class::GROW)}>{for chips}</div>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), sockel::class::GROW)}>{for chips}</div>
                 </div>
                 {silent}
                 {self.chain_map(ctx, plugin, side, port)}

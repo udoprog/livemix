@@ -24,7 +24,7 @@
 use super::*;
 use crate::class;
 use crate::components::band_part;
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
@@ -306,11 +306,11 @@ impl Tracks {
         );
 
         html! {
-            <div class={plinth::tool_band(true, false)} data-test="note-editor-bar">
+            <div class={sockel::tool_band(true, false)} data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
-                <span class={classes!(class::TRACKS_EDITOR_SHUT, plinth::toolbar_part(true))}>
+                <span class={classes!(class::TRACKS_EDITOR_SHUT, sockel::toolbar_part(true))}>
                     {block_row_of(
                         [
                             Block::new(

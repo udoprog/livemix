@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use api::{ProjectId, RecordingId};
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -185,10 +185,10 @@ impl Component for LibraryImport {
                             let name = recording_name(&self.l10n, recording);
 
                             html! {
-                                <button key={id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
+                                <button key={id.to_string()} type="button" class={sockel::class::PICK_ROW} data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
                                     <icon name="musical-note" class={class::ROW_GLYPH} aria-hidden="true" />
-                                    <span class={plinth::class::PICK_ROW_NAME}>{name}</span>
-                                    <span class={plinth::class::PICK_ROW_DETAIL}>{recording.folder.clone()}</span>
+                                    <span class={sockel::class::PICK_ROW_NAME}>{name}</span>
+                                    <span class={sockel::class::PICK_ROW_DETAIL}>{recording.folder.clone()}</span>
                                 </button>
                             }
                         })}
@@ -212,17 +212,17 @@ impl Component for LibraryImport {
 
                 html! {
                     <div class={stack(Gap::None)} data-test="library-import-projects">
-                        <button type="button" class={plinth::class::PICK_ROW} data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
+                        <button type="button" class={sockel::class::PICK_ROW} data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
                             <icon name="archive-box" class={class::ROW_GLYPH} aria-hidden="true" />
-                            <span class={plinth::class::PICK_ROW_NAME}>{self.l10n.text("library-import-from-unowned")}</span>
+                            <span class={sockel::class::PICK_ROW_NAME}>{self.l10n.text("library-import-from-unowned")}</span>
                         </button>
                         {for others.into_iter().map(|project| {
                             let source = Source { project: Some(project.project_id), title: project.name.clone().into() };
 
                             html! {
-                                <button key={project.project_id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
+                                <button key={project.project_id.to_string()} type="button" class={sockel::class::PICK_ROW} data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
                                     <icon name="folder-open" class={class::ROW_GLYPH} aria-hidden="true" />
-                                    <span class={plinth::class::PICK_ROW_NAME}>{project.name.clone()}</span>
+                                    <span class={sockel::class::PICK_ROW_NAME}>{project.name.clone()}</span>
                                 </button>
                             }
                         })}
@@ -234,7 +234,7 @@ impl Component for LibraryImport {
         html! {
             <div class={stack(Gap::Snug)} data-test="library-import-from-view">
                 <div class={class::BROWSE_HEAD}>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS)} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
+                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS)} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
                     </button>
                     <icon name="arrow-down-on-square" class={class::ROW_GLYPH} aria-hidden="true" />

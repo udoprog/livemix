@@ -1264,7 +1264,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={plinth::class::BUTTON}
+                class={sockel::class::BUTTON}
                 data-test="address-field-open"
                 disabled={props.disabled}
                 title={l10n.text("address-field-pick")}

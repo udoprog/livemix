@@ -1,8 +1,8 @@
-use plinth::{Glyph, IconSet};
+use sockel::{Glyph, IconSet};
 use yew::prelude::*;
 
-/// plinth's glyphs drawn with the app's own icons.
-pub(crate) fn plinth_icons() -> IconSet {
+/// sockel's glyphs drawn with the app's own icons.
+pub(crate) fn sockel_icons() -> IconSet {
     let glyphs = [
         (Glyph::Close, "x-mark"),
         (Glyph::ChevronDown, "chevron-down"),

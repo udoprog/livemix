@@ -58,7 +58,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
         <menu-item
             ref={props.node_ref.clone()}
             class={classes!(
-                plinth::menu_item(props.danger),
+                sockel::menu_item(props.danger),
                 props.class.clone(),
                 props.lead.then_some(class::MENU_LEAD),
                 props.active.then_some(class::ACTIVE),

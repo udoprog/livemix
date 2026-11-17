@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use musli::{Decode, Encode};
 
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use web_sys::Element;
 use yew::prelude::*;
 
@@ -1216,7 +1216,7 @@ impl Dsp {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::EXPANDER_ACTION, plinth::class::QUIET)}
+                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::EXPANDER_ACTION, sockel::class::QUIET)}
                 data-test="dsp-device-configure"
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}

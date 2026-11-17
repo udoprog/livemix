@@ -1,7 +1,7 @@
 //! The menu that answers "which effect", and the gap that asks it.
 
 use api::{ChainHost, ChainPorts, Insertion, PluginKind, TapTarget, TrackTarget};
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};

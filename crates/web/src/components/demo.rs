@@ -45,7 +45,7 @@ use api::{
     ChainHost, Channel as ChannelLabel, Direction, GlobalId, Insertion, Kind, MeterLevels,
     PluginId, PluginKind, Polarity, PortId, SampleTarget, Signal, Style,
 };
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;

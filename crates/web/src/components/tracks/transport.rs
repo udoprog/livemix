@@ -263,7 +263,7 @@ impl Tracks {
         };
 
         html! {
-            <div class={plinth::tool_band(true, false)} data-test="tracks-timeline-bar">
+            <div class={sockel::tool_band(true, false)} data-test="tracks-timeline-bar">
                 {tools}
                 {block_row_of([snap, grid], band_part(true))}
                 {block_row_of([follow], band_part(true))}
@@ -272,7 +272,7 @@ impl Tracks {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
                         test="tracks-note-shortened"
-                        class={classes!(class::TRACKS_SAID, plinth::toolbar_part(true))}
+                        class={classes!(class::TRACKS_SAID, sockel::toolbar_part(true))}
                     />
                 }
                 <section class={class::TRACKS_ZOOM}>{zoom}</section>

@@ -5,7 +5,7 @@
 
 use std::cmp::Reverse;
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use web_sys::{MouseEvent, Storage};
 use yew::prelude::*;
 

@@ -9,7 +9,7 @@ use api::{
 };
 use musli_web::web03::prelude::*;
 
-use plinth::{Align, Gap, Justify, PanelGround, cluster, stack};
+use sockel::{Align, Gap, Justify, PanelGround, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -3715,7 +3715,7 @@ impl Routing {
     /// inset and is left-aligned with it.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class={classes!(plinth::panel(PanelGround::Bare, false, true), plinth::class::SMALL)} data-test="routing-filter-bar">
+            <section class={classes!(sockel::panel(PanelGround::Bare, false, true), sockel::class::SMALL)} data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

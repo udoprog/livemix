@@ -9,7 +9,7 @@ use api::{
     BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId, SnippetId,
 };
 use musli_web::web03::prelude::*;
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};

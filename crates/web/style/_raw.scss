@@ -54,12 +54,12 @@
     overflow-x: auto;
 }
 
-.plinth-button.livemix-joined-press.livemix-raw-press {
+.sockel-button.livemix-joined-press.livemix-raw-press {
     width: $soft-control-height - 2 * $padding-xs;
     height: $soft-control-height;
 }
 
-.plinth-button.livemix-joined-press.livemix-joined-press-danger.livemix-raw-press {
+.sockel-button.livemix-joined-press.livemix-joined-press-danger.livemix-raw-press {
     margin-inline-start: auto;
 
     &.livemix-active {

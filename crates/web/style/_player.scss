@@ -34,7 +34,7 @@
 .livemix-player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
 .livemix-player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .livemix-player-clock > span { color: $hint-color; font-size: $font-size-detail; }
-.plinth-button.livemix-player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
+.sockel-button.livemix-player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
 .livemix-action-spinner { animation: workspace-spin 1s linear infinite; }
 .livemix-player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
 @media (prefers-reduced-motion: reduce) {

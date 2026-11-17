@@ -1,6 +1,6 @@
 //! The controls pinned to the system tray, as Settings > Systray lists them.
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -75,7 +75,7 @@ pub(crate) fn SystrayList() -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                     data-test="systray-up"
                     disabled={at == 0}
                     title={l10n.text("systray-up")}
@@ -86,7 +86,7 @@ pub(crate) fn SystrayList() -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                     data-test="systray-down"
                     disabled={at == last}
                     title={l10n.text("systray-down")}
@@ -97,7 +97,7 @@ pub(crate) fn SystrayList() -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                     data-test="systray-remove"
                     title={l10n.msg("systray-remove", &args([("name", name.to_string())]))}
                     onclick={onremove}
@@ -147,7 +147,7 @@ pub(crate) fn SystrayList() -> Html {
                 >
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                         data-test="systray-pin"
                         disabled={!ready}
                         title={l10n.text("systray-pin")}
@@ -158,7 +158,7 @@ pub(crate) fn SystrayList() -> Html {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                         data-test="systray-pin-cancel"
                         title={l10n.text("systray-pin-cancel")}
                         onclick={oncancel}

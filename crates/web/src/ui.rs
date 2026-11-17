@@ -19,7 +19,7 @@ mod recording_progress;
 pub(crate) use self::recording_progress::RecordingProgress;
 
 mod icons;
-pub(crate) use self::icons::plinth_icons;
+pub(crate) use self::icons::sockel_icons;
 
 mod portal;
 pub(crate) use self::portal::PortalHost;

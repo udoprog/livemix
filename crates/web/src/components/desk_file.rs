@@ -2,7 +2,7 @@
 //! own that asks which parts of the desk to take.
 
 use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSection, MixId};
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::class;
@@ -122,7 +122,7 @@ fn error_card(
             <span class={class::ERROR_CARD_TEXT} title={message.clone()}>{message}</span>
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION)}
+                class={classes!(sockel::class::BUTTON, class::ERROR_CARD_ACTION)}
                 data-test={format!("{test}-error-action")}
                 {onclick}
             >
@@ -249,10 +249,10 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                     }
                     {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
+                        class={classes!(sockel::class::BUTTON, class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
                         data-test="desk-export-save"
                         title={l10n.text("desk-export-save-hint")}
                         {disabled}
@@ -354,10 +354,10 @@ fn undo_body(
                     {l10n.text("desk-import-done")}
                 </span>
             </div>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
                     data-test="desk-import-undo"
                     title={l10n.text("desk-import-undo-hint")}
                     {disabled}
@@ -368,7 +368,7 @@ fn undo_body(
                 </button>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, class::DESK_FILE_GO)}
+                    class={classes!(sockel::class::BUTTON, class::DESK_FILE_GO)}
                     data-test="desk-import-finish"
                     onclick={ondone}
                 >
@@ -511,7 +511,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             <button
                 type="button"
                 class={classes!(
-                    plinth::class::BUTTON,
+                    sockel::class::BUTTON,
                     if from_mixer { class::DESK_FILE_GO } else { class::DESK_FILE_REPLACE },
                     disabled.then_some(class::DISABLED),
                 )}
@@ -533,7 +533,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             <button
                 type="button"
                 class={classes!(
-                    plinth::class::BUTTON,
+                    sockel::class::BUTTON,
                     if from_mixer { class::DESK_FILE_ADD } else { class::DESK_FILE_GO },
                     disabled.then_some(class::DISABLED),
                 )}
@@ -559,7 +559,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     <span class={class::FORM_HINT}>{l10n.text("desk-import-lead")}</span>
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     {first}
                     {last}
                 </div>

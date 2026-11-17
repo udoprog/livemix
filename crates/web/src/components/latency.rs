@@ -5,7 +5,7 @@ use api::{Direction, PortId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -337,7 +337,7 @@ impl LatencyList {
                             title={self.l10n.msg("latency-device-use", &named)}
                             onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
                     </div>
-                    <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, enabled.then_some(class::ACTIVE))}
+                    <InlineToggle class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, enabled.then_some(class::ACTIVE))}
                         pressed={enabled} test="latency-device-enabled"
                         title={self.l10n.msg("latency-device-enabled", &named)}
                         onclick={link.callback(move |_: MouseEvent| Msg::SetEnabled(enabled_name.clone(), !enabled))}>
@@ -453,7 +453,7 @@ impl LatencyList {
                     />
                 </div>
 
-                <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, auto.then_some(class::ACTIVE))}
+                <InlineToggle class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, auto.then_some(class::ACTIVE))}
                     pressed={auto} title={format!("{}: {}. {}", self.l10n.text("config-auto-output-delay"), added, auto_hint)}
                     test="latency-auto-delay" onclick={link.callback(move |_: MouseEvent| Msg::SetAutoDelay(id, !auto))}>
                     <icon name="clock" />
@@ -461,7 +461,7 @@ impl LatencyList {
                 <button
                     ref={anchor}
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                     data-test="latency-policy"
                     data-policy={match port.report_latency {
                         None => "follow",
@@ -567,7 +567,7 @@ impl LatencyList {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                 data-test="latency-settings"
                 title={self.l10n.text("latency-settings-hint")}
                 onclick={Callback::from(move |_: MouseEvent| {

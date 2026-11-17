@@ -5,7 +5,7 @@
 //! out in markup. Letting somebody change a binding later is then a change to
 //! [`Binding`] and to the one row that draws it, and not a rewrite of the page.
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::class;
@@ -789,7 +789,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, empty.then_some(class::DISABLED))}
                     data-test="shortcuts-search-clear"
                     disabled={empty}
                     title={l10n.text("shortcuts-search-clear")}

@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 
 use api::ValueExt;
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use web_sys::{KeyboardEvent, PointerEvent};
 use yew::prelude::*;
 
@@ -364,7 +364,7 @@ impl Keyboard {
         let named = u8::try_from(bottom).map(pitch_name).unwrap_or_default();
 
         html! {
-            <div class={plinth::tool_band(false, false)}>
+            <div class={sockel::tool_band(false, false)}>
                 {step(octave - 1, "chevron-left", "keyboard-lower", "keyboard-lower")}
                 <span class={class::KEYBOARD_OCTAVE} data-test="keyboard-octave">{named}</span>
                 {step(octave + 1, "chevron-right", "keyboard-raise", "keyboard-raise")}

@@ -1,6 +1,6 @@
 //! Every MIDI mapping there is, as a table.
 
-use plinth::{Align, Gap, Justify, PanelGround, cluster};
+use sockel::{Align, Gap, Justify, PanelGround, cluster};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -457,7 +457,7 @@ impl Component for MidiMappings {
                                 if let Some(why) = self.deaf(&mapping) {
                                     <button
                                         type="button"
-                                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::MIDI_DEAF)}
+                                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::MIDI_DEAF)}
                                         data-test="midi-deaf"
                                         title={self.l10n.text(why)}
                                         onclick={link.callback(move |_: MouseEvent| match unchosen {
@@ -508,7 +508,7 @@ impl Component for MidiMappings {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                         title={self.l10n.text("midi-configure-hint")}
                         data-test="midi-configure"
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -519,7 +519,7 @@ impl Component for MidiMappings {
                     <button
                         ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                         title={self.l10n.text("midi-clear-hint")}
                         data-test="midi-clear"
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}

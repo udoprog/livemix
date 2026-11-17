@@ -1,7 +1,7 @@
-//! Placing a fixed-position popover against whatever opened it, by plinth's
+//! Placing a fixed-position popover against whatever opened it, by sockel's
 //! placement.
 
-use plinth::{Fit, PopoverAlign, Rect, Side};
+use sockel::{Fit, PopoverAlign, Rect, Side};
 use web_sys::HtmlElement;
 
 use crate::error::{CustomContext, Error, Message};
@@ -55,7 +55,7 @@ pub(crate) fn placement_in_window(
     Some(Placement {
         anchor: rect_of(anchor),
         popover: (pop.width(), pop.height()),
-        bounds: plinth::placement_bounds(anchor, Some(WINDOW))?,
+        bounds: sockel::placement_bounds(anchor, Some(WINDOW))?,
     })
 }
 
@@ -74,14 +74,14 @@ fn rect_of(element: &HtmlElement) -> Rect {
 ///
 /// The width the bounds allow is written out (`--pop-max-width`) before the
 /// popover is measured, so the element measured is already the width it is
-/// drawn at. Its place goes into plinth's `--popover-left`, `--popover-top`
+/// drawn at. Its place goes into sockel's `--popover-left`, `--popover-top`
 /// and `--popover-max-height`, and it is revealed only once placed.
 fn place_within(
     anchor: &HtmlElement,
     popover: &HtmlElement,
     within: Option<&str>,
 ) -> Result<(), Error> {
-    let bounds = plinth::placement_bounds(anchor, within).context(Message::ReadingViewport)?;
+    let bounds = sockel::placement_bounds(anchor, within).context(Message::ReadingViewport)?;
     let style = popover.style();
     let set = |name: &str, value: f64| {
         style
@@ -97,7 +97,7 @@ fn place_within(
         f64::from(popover.offset_width()),
         f64::from(popover.scroll_height() + edges),
     );
-    let placed = plinth::place_fit(
+    let placed = sockel::place_fit(
         rect_of(anchor),
         size,
         bounds,

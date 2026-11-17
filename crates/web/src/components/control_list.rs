@@ -2,7 +2,7 @@
 //! lists them for the command line and the HTTP API too.
 
 use api::{ControlStrip, EntityKind};
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -607,7 +607,7 @@ impl Component for ControlList {
 
         html! {
             <div class={classes!(stack(Gap::Tight), class::CONTROL_LIST_PAGE)}>
-                <div class={plinth::tool_band(false, true)}>
+                <div class={sockel::tool_band(false, true)}>
                     <TextInput
                         class={class::FILL}
                         value={self.search.clone()}

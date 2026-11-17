@@ -6,7 +6,7 @@ use api::{
     BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
     Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;

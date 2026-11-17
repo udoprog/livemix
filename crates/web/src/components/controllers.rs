@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
-use plinth::{Align, Gap, Justify, PanelGround, cluster};
+use sockel::{Align, Gap, Justify, PanelGround, cluster};
 use yew::prelude::*;
 
 use crate::Global;
@@ -737,7 +737,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -872,7 +872,7 @@ impl Controllers {
                 }
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                     data-test="controller-mappings"
                     title={self.l10n.text("controllers-mappings-hint")}
                     onclick={
@@ -887,7 +887,7 @@ impl Controllers {
                 </button>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
                     data-test="controller-config"
                     title={self.l10n.text("controllers-config-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -897,7 +897,7 @@ impl Controllers {
                 <button
                     ref={anchor}
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                     data-test="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
@@ -970,7 +970,7 @@ impl Controllers {
                     </div>
                 </div>
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, local.is_some().then_some(class::ACTIVE))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, local.is_some().then_some(class::ACTIVE))}
                     test="controller-listen"
                     pressed={local.is_some()}
                     title={self.l10n.text("controllers-listen-hint")}
@@ -982,7 +982,7 @@ impl Controllers {
                 </Toggle>
                 if device.feedback {
                     <Toggle
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, driving.then_some(class::ACTIVE))}
+                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, driving.then_some(class::ACTIVE))}
                         test="controller-drive"
                         pressed={driving}
                         disabled={elsewhere || local.is_none()}

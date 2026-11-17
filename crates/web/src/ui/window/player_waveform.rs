@@ -14,7 +14,7 @@ use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use web_sys::{PointerEvent, WheelEvent};
 
 use super::player::PlayerOpen;
@@ -804,7 +804,7 @@ impl WindowManager {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!on).then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (!on).then_some(class::DISABLED))}
                     disabled={!on}
                     title={label.clone()}
                     aria-label={label}
@@ -825,7 +825,7 @@ impl WindowManager {
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!ready).then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (!ready).then_some(class::DISABLED))}
                     disabled={!ready}
                     aria-pressed={waveform.follow.to_string()}
                     title={follow.clone()}
@@ -865,7 +865,7 @@ impl WindowManager {
                 <span class={class::ERROR_CARD_TEXT} title={guidance.clone()}>{guidance}</span>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION, retrying.then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, class::ERROR_CARD_ACTION, retrying.then_some(class::DISABLED))}
                     disabled={retrying}
                     aria-busy={retrying.to_string()}
                     data-test="player-retry"

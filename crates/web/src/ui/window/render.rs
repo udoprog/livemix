@@ -12,7 +12,7 @@ use super::{
     WindowManager, args, classes, controllers, html, menu_key, nodes,
 };
 use crate::class;
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 
 impl WindowManager {
     /// The window's own menu, put up by a right-click on its titlebar or on a

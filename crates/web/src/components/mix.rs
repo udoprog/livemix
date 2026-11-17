@@ -1,7 +1,7 @@
 use api::{Direction, Kind, PortId, Signal};
 use musli_web::web03::prelude::*;
 
-use plinth::{Align, Gap, Justify, PanelGround, cluster, stack};
+use sockel::{Align, Gap, Justify, PanelGround, cluster, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -689,7 +689,7 @@ impl Mix {
             >
                 <menu-group class={class::SEGMENTED}>
                     <button
-                        class={plinth::class::BUTTON}
+                        class={sockel::class::BUTTON}
                         data-test="add-signal-audio"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Audio))}
                     >
@@ -697,7 +697,7 @@ impl Mix {
                     </button>
 
                     <button
-                        class={plinth::class::BUTTON}
+                        class={sockel::class::BUTTON}
                         data-test="add-signal-midi"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Midi))}
                     >
@@ -1091,7 +1091,7 @@ impl Mix {
         };
 
         html! {
-            <div class={plinth::panel(PanelGround::Sunk, false, false)} data-test="mix-bar">
+            <div class={sockel::panel(PanelGround::Sunk, false, false)} data-test="mix-bar">
                 {showing_row}
             </div>
         }

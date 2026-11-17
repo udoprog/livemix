@@ -71,7 +71,7 @@
     position: relative;
     padding: ($padding + $padding-xs) $padding-sm;
 
-    > .plinth-button {
+    > .sockel-button {
         @include soft-field;
 
         width: $soft-control-height;
@@ -105,7 +105,7 @@
     scrollbar-width: none;
 }
 
-.plinth-button.livemix-explorer-path-part {
+.sockel-button.livemix-explorer-path-part {
     display: block;
     flex: 0 1 auto;
     min-width: 0;
@@ -156,7 +156,7 @@
         }
     }
 
-    > .plinth-button.livemix-disabled {
+    > .sockel-button.livemix-disabled {
         opacity: 1;
 
         --icon-color: #{$hint-color};
@@ -178,7 +178,7 @@
 
     @include popover-surface;
 }
-.livemix-explorer-matches > .plinth-button {
+.livemix-explorer-matches > .sockel-button {
     width: 100%;
     min-width: 0;
     height: auto;
@@ -197,7 +197,7 @@
         background: $raised-high-color;
     }
 }
-.livemix-explorer-matches > .plinth-button.livemix-explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
+.livemix-explorer-matches > .sockel-button.livemix-explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
 .livemix-explorer-match-name { font-weight: 500; }
 .livemix-explorer-match-path, .livemix-explorer-search-empty { color: $hint-color; font-size: $font-size-detail; }
 .livemix-explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
@@ -262,7 +262,7 @@ menu.livemix-page-menu.livemix-folder-picker-places {
     @include truncate;
 }
 
-.plinth-button.livemix-folder-picker-choose {
+.sockel-button.livemix-folder-picker-choose {
     @include soft-field;
     @include soft-lit;
 

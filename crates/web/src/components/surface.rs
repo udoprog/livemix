@@ -5,7 +5,7 @@
 //! control is drawn is one surface's own, so the menu has to know which surface
 //! the press landed on before it can offer to change it.
 
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use web_sys::HtmlElement;
 use yew::prelude::*;
 

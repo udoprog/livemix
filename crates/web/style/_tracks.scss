@@ -278,7 +278,7 @@
     }
 }
 
-.plinth-button.livemix-lane-silent {
+.sockel-button.livemix-lane-silent {
     flex: none;
     gap: $text-gap-sm;
     height: $compact-press-height;
@@ -988,7 +988,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     }
 }
 
-.plinth-button.livemix-value-select.livemix-route-target {
+.sockel-button.livemix-value-select.livemix-route-target {
     @include soft-field;
 }
 }

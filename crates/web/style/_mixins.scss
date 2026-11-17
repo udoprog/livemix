@@ -398,7 +398,7 @@
         }
     }
 
-    > .plinth-button:has(> icon, > .livemix-tap):not(:has(> :not(icon, .livemix-tap))) {
+    > .sockel-button:has(> icon, > .livemix-tap):not(:has(> :not(icon, .livemix-tap))) {
         flex: none;
         min-width: 0;
         padding: 0;
@@ -678,7 +678,7 @@ $variants: (
         @include soft-lit;
     }
 
-    &.plinth-danger:hover {
+    &.sockel-danger:hover {
         color: $danger-color;
     }
 }

@@ -220,7 +220,7 @@ input[type='range']::-moz-range-thumb {
     font-variant-numeric: tabular-nums;
 }
 
-.livemix-segmented > .plinth-button {
+.livemix-segmented > .sockel-button {
     flex: 0 0 auto;
 }
 
@@ -320,13 +320,13 @@ block-row.livemix-choice-track {
     min-width: 0;
 }
 
-.livemix-form-field > .plinth-button:not(.livemix-fill) {
+.livemix-form-field > .sockel-button:not(.livemix-fill) {
     justify-self: start;
 }
 
-.livemix-form-field > .plinth-button,
-.livemix-form-reading-row > .plinth-button,
-.livemix-form-field > toggle.plinth-button {
+.livemix-form-field > .sockel-button,
+.livemix-form-reading-row > .sockel-button,
+.livemix-form-field > toggle.sockel-button {
     @include soft-field;
 
     gap: $padding + $padding-xs;
@@ -790,7 +790,7 @@ toggle.livemix-segmented-row {
     > .livemix-input-text { width: 100%; box-sizing: border-box; }
 }
 
-.plinth-button.livemix-value-select {
+.sockel-button.livemix-value-select {
     --body-tap: 1.5em;
 
     justify-content: space-between;
@@ -816,7 +816,7 @@ toggle.livemix-segmented-row {
     flex: 1 1 auto;
     min-width: 0;
 
-    > .plinth-button {
+    > .sockel-button {
         flex: none;
     }
 }

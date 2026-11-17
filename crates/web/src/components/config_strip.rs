@@ -1,7 +1,7 @@
 //! The mixer's configuration strip: settings worth reaching from the mixer
 //! itself, standing in one row above the strips.
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;

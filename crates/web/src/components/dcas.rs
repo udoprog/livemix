@@ -1,7 +1,7 @@
 //! DCAs: which fader this strip is connected to, and which strips a fader connects to.
 
 use api::{DcaId, DcaTarget};
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -163,7 +163,7 @@ impl Dcas {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                     data-test="dca-unlink"
                     title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                     {onclick}

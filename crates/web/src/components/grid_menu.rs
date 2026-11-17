@@ -2,7 +2,7 @@
 //! beats.
 
 use api::TracksConfig;
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;

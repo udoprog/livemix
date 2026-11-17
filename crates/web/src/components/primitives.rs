@@ -7,7 +7,7 @@ use yew::prelude::*;
 /// A group of a band's controls that holds blocks: they stand bare in the
 /// band rather than as a segmented row.
 pub(crate) fn band_part(ruled: bool) -> Classes {
-    classes!(plinth::toolbar_part(ruled), class::BAND_PART)
+    classes!(sockel::toolbar_part(ruled), class::BAND_PART)
 }
 
 /// The line over a section: its title, an optional detail standing at the end
@@ -65,8 +65,8 @@ pub(crate) struct SelectionBar {
 impl SelectionBar {
     pub(crate) fn render(self, onkeydown: Callback<KeyboardEvent>) -> Html {
         html! {
-            <div class={plinth::selection_bar(false, self.inset, false)} data-test={self.test} {onkeydown}>
-                <span class={plinth::class::SELECTION_BAR_COUNT} data-test={self.count_test} role="status">{self.count}</span>
+            <div class={sockel::selection_bar(false, self.inset, false)} data-test={self.test} {onkeydown}>
+                <span class={sockel::class::SELECTION_BAR_COUNT} data-test={self.count_test} role="status">{self.count}</span>
                 {self.actions}
             </div>
         }

@@ -54,8 +54,8 @@ pub(crate) fn Switch(props: &Props) -> Html {
         },
         _ => html! {
             <>
-                <span class={plinth::class::SWITCH_TRACK} aria-hidden="true">
-                    <span class={plinth::class::SWITCH_THUMB} />
+                <span class={sockel::class::SWITCH_TRACK} aria-hidden="true">
+                    <span class={sockel::class::SWITCH_THUMB} />
                 </span>
                 <span>{l10n.text(if on { "settings-on" } else { "settings-off" })}</span>
             </>
@@ -66,7 +66,7 @@ pub(crate) fn Switch(props: &Props) -> Html {
         <Toggle
             class={classes!(
                 class::FORM_SWITCH,
-                (!props.check).then(|| plinth::switch(on, false)),
+                (!props.check).then(|| sockel::switch(on, false)),
                 props.check.then_some(class::FORM_SWITCH_CHECK),
                 (props.check && props.label.is_none()).then_some(class::FORM_SWITCH_BARE),
             )}

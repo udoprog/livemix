@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 use wasm_bindgen::JsCast;
 use yew::prelude::*;
 

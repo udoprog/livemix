@@ -232,7 +232,7 @@
     align-items: baseline;
 }
 
-.plinth-button.plinth-quiet.livemix-midi-deaf {
+.sockel-button.sockel-quiet.livemix-midi-deaf {
     min-height: 0;
     padding: 0;
 }
@@ -245,7 +245,7 @@
     flex: none;
 }
 
-toggle.plinth-button.livemix-midi-learn {
+toggle.sockel-button.livemix-midi-learn {
     flex: none;
     gap: $text-gap-sm;
     padding: 0 $padding-lg;
@@ -255,7 +255,7 @@ toggle.plinth-button.livemix-midi-learn {
     }
 }
 
-.plinth-button.livemix-value-select.livemix-port-field {
+.sockel-button.livemix-value-select.livemix-port-field {
     background: port-wash($port-tint, $raised-color);
     color: theme.lift(var(--port-color, currentColor), 35%);
 

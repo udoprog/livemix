@@ -2485,8 +2485,8 @@ toggle-disconnected = Not connected: click to connect
 
 dismiss = Dismiss
 
-# plinth's own wording where livemix's differs: a dialog is dismissed, not closed.
-plinth-dialog-close = Dismiss
+# sockel's own wording where livemix's differs: a dialog is dismissed, not closed.
+sockel-dialog-close = Dismiss
 
 confirm-hint = Click outside to cancel.
 settings-reset-hint = Double-click to restore the default

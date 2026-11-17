@@ -24,7 +24,7 @@
     padding: $padding-lg;
     border-bottom: 1px solid $border-color;
 
-    > .plinth-button { flex: 0 0 auto; }
+    > .sockel-button { flex: 0 0 auto; }
     > span { min-width: 0; color: $hint-color; font-size: $font-size-detail; }
 }
 
@@ -57,7 +57,7 @@
     @include browse-row($merged: '.livemix-library-card');
 }
 
-.plinth-button.livemix-library-play {
+.sockel-button.livemix-library-play {
     flex: 0 0 $row-press-height;
     width: $row-press-height;
     height: $row-press-height;
@@ -143,7 +143,7 @@
     .livemix-library-spinner { animation-duration: 2.5s; }
 }
 
-.plinth-button.livemix-related-button.livemix-library-activity-trigger { min-width: 120px; justify-content: flex-start; }
+.sockel-button.livemix-related-button.livemix-library-activity-trigger { min-width: 120px; justify-content: flex-start; }
 .livemix-library-activity-trigger.livemix-failing > icon:first-child {
     --icon-color: #{$danger-color};
 }
@@ -165,7 +165,7 @@
     min-height: 2rem;
     align-items: center;
 
-    &.plinth-danger {
+    &.sockel-danger {
         align-items: flex-start;
         padding-block: $padding + $padding-xs;
         color: $text-color;

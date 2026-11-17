@@ -1,5 +1,5 @@
 use super::*;
-use plinth::{Gap, stack};
+use sockel::{Gap, stack};
 
 use crate::class;
 use crate::components::Block;

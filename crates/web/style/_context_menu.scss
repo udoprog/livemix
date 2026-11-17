@@ -16,7 +16,7 @@ menu {
     list-style: none;
 }
 
-.plinth-menu {
+.sockel-menu {
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 }
@@ -66,7 +66,7 @@ menu-group {
     min-width: 0;
 }
 
-.plinth-button.livemix-value-select.livemix-menu-select {
+.sockel-button.livemix-value-select.livemix-menu-select {
     width: 100%;
     height: $soft-control-height;
     margin-top: $padding-xs;
@@ -75,7 +75,7 @@ menu-group {
     border-radius: $border-radius-md;
 }
 
-.plinth-button.livemix-identity-press {
+.sockel-button.livemix-identity-press {
     width: $bar-control;
     height: $bar-control;
     aspect-ratio: 1;
@@ -200,7 +200,7 @@ menu-item {
         font-weight: bold;
     }
 
-    &.plinth-danger:hover {
+    &.sockel-danger:hover {
         background: theme.fade($danger-color, 85%);
     }
 

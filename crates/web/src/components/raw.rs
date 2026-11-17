@@ -9,7 +9,7 @@ use api::{
     PluginControl, Polarity, StripControl, TrackControl, ValueExt,
 };
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
@@ -675,7 +675,7 @@ impl Raw {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS, json.then_some(class::ACTIVE), disabled.then_some(class::DISABLED))}
+                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS, json.then_some(class::ACTIVE), disabled.then_some(class::DISABLED))}
                     aria-pressed={json.to_string()}
                     data-test="raw-mode"
                     {disabled}
@@ -719,7 +719,7 @@ impl Raw {
                     if shape.is_none() || (json && structured.is_some()) {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, class::JOINED_PRESS, class::RAW_PRESS, expanded.then_some(class::ACTIVE))}
+                            class={classes!(sockel::class::BUTTON, class::JOINED_PRESS, class::RAW_PRESS, expanded.then_some(class::ACTIVE))}
                             aria-pressed={expanded.to_string()}
                             data-test="raw-expand"
                             title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
@@ -734,7 +734,7 @@ impl Raw {
                     if conflict {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
+                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
@@ -744,7 +744,7 @@ impl Raw {
 
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
+                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
@@ -756,7 +756,7 @@ impl Raw {
                     if settable {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
+                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
@@ -770,7 +770,7 @@ impl Raw {
                         <button
                             ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS, armed.then_some(class::ACTIVE))}
+                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS, armed.then_some(class::ACTIVE))}
                             aria-pressed={armed.to_string()}
                             data-test="raw-remove"
                             title={self.l10n.msg(removal_hint(removal), &args([("key", key.to_string())]))}

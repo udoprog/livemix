@@ -10,7 +10,7 @@
 //! which without moving the band, and the whole-travel press is the way back to
 //! a mapping nobody has narrowed.
 
-use plinth::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -148,7 +148,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         if narrowed {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, class::FORM_WIDE)}
+                class={classes!(sockel::class::BUTTON, class::FORM_WIDE)}
                 data-test="midi-range-whole"
                 onclick={on_whole}
             >

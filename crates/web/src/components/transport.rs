@@ -1,6 +1,6 @@
 //! The transport: rewind, play, stop, record, and where the playhead is.
 
-use plinth::{Align, Gap, Justify, cluster};
+use sockel::{Align, Gap, Justify, cluster};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use yew::prelude::*;
