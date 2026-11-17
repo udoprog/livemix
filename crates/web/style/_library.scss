@@ -270,6 +270,7 @@
     &:hover,
     &:focus-within {
         --overlay-opacity: 1;
+        --overlay-events: auto;
         --overlay-tint: #{$row-hover-color};
     }
 

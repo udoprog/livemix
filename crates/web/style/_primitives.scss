@@ -83,6 +83,7 @@ block-row.segmented.tool-band-part {
         linear-gradient(var(--overlay-tint, transparent), var(--overlay-tint, transparent)),
         $input-background-color;
     opacity: var(--overlay-opacity, 0);
+    pointer-events: var(--overlay-events, none);
 }
 
 .well {
