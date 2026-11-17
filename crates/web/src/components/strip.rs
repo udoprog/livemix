@@ -2292,6 +2292,7 @@ impl Component for Strip {
                         disabled={!usable}
                         address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                         purpose={class::METER_TAP}
+                        block_test="meter-tap"
                         onchange={presses.set_meter.clone()} />
                 }
             });
@@ -2305,6 +2306,7 @@ impl Component for Strip {
                         help={self.l10n.text("strip-source-tap-hint")}
                         disabled={!usable}
                         purpose={class::SOURCE_TAP}
+                        block_test="source-tap"
                         onchange={presses.set_source.clone()} />
                 </block-row>
             }

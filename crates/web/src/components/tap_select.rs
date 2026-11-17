@@ -24,6 +24,10 @@ pub(crate) struct Props {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) purpose: Option<&'static str>,
+    /// The `data-test` of the block drawn for `purpose`, which is a prefixed
+    /// class and so cannot name it.
+    #[prop_or_default]
+    pub(crate) block_test: &'static str,
     /// Whether there is nothing here to tap. Kept and greyed rather than taken
     /// away, since what reaches a strip changes as it is patched.
     #[prop_or_default]
@@ -55,12 +59,13 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
 
     let options = insertion_choices(&l10n, points.iter().copied());
 
+    let block_test = props.block_test;
     let button = props.purpose.map(|purpose| {
         let prompt = props.prompt.clone();
         let address = props.address;
 
         Callback::from(move |face: Face| {
-            let mut block = Block::new(purpose, purpose, prompt.clone())
+            let mut block = Block::new(purpose, block_test, prompt.clone())
                 .body(tap_glyph(current))
                 .active(face.open)
                 .unavailable(face.disabled)

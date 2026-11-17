@@ -2206,7 +2206,7 @@ pub async fn a_controllers_settings_are_headed(
     _: &mut Session,
 ) -> Result<()> {
     const GEAR: &str = "[data-test='controller'] [data-test='controller-config']";
-    const HEADINGS: &str = "[data-window='config'] h3.form-heading";
+    const HEADINGS: &str = "[data-window='config'] h3.livemix-form-heading";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(CONTROLLERS_ENTRY).await?;
