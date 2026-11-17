@@ -2940,6 +2940,7 @@ library-import-from-menu-hint = Copy a recording from another project into this 
 library-import-from-no-project = Open a project first. Recordings are copied into the open project.
 library-import-from-title = Import from project
 library-import-from-recordings-title = Import from { $name }
+library-import-from-unowned-title = Import from outside any project
 library-import-from-hint = Pick the project to take a recording from.
 library-import-from-recordings-hint = Pick a recording to copy into the open project. The copy has its own name and edits, and plays the same audio.
 library-import-from-unowned = Recordings outside any project

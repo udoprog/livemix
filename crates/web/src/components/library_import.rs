@@ -156,6 +156,10 @@ impl Component for LibraryImport {
         let link = ctx.link();
 
         let title = match &self.source {
+            Some(Source { project: None, .. }) => self
+                .l10n
+                .text("library-import-from-unowned-title")
+                .to_string(),
             Some(source) => self.l10n.msg(
                 "library-import-from-recordings-title",
                 &args([("name", source.title.to_string())]),

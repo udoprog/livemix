@@ -3208,6 +3208,7 @@ impl Component for Library {
                 }
 
                 self.project = project;
+                self.showing_import_from = false;
                 true
             }
             Msg::Reveal(id) => {
