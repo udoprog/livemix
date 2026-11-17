@@ -1,0 +1,68 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.tool-band {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+
+    &.chrome {
+        gap: $padding-lg;
+        padding: $padding-sm $padding-lg;
+        background: $window-chrome-color;
+        box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
+    }
+}
+
+.section-head {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+    padding: $padding-sm 0;
+}
+
+.section-head-title {
+    flex: 0 0 auto;
+    min-width: 0;
+
+    @include section-label;
+    @include helped;
+}
+
+.section-head-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: end;
+    color: $hint-color;
+    font-size: $font-size-detail;
+
+    @include truncate;
+}
+
+.action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+}
+
+.well {
+    @include well;
+
+    &.scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+    }
+}
+
+.btn.bar-size {
+    height: $bar-control;
+    min-height: $bar-control;
+    padding: 0 $padding;
+}

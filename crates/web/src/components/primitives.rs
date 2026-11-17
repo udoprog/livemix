@@ -1,0 +1,137 @@
+//! The shared structures above `<row>`/`<column>`: a band of controls, a
+//! section head, a row of actions and a well, each with its modifiers.
+
+use yew::prelude::*;
+
+/// A run of controls across a window or section, wrapping when it runs out of
+/// room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ToolBand {
+    chrome: bool,
+}
+
+impl ToolBand {
+    pub(crate) const fn new() -> Self {
+        Self { chrome: false }
+    }
+
+    /// Standing on the window chrome tint with a rule under it.
+    pub(crate) const fn chrome(self) -> Self {
+        Self { chrome: true }
+    }
+
+    pub(crate) fn classes(self) -> Classes {
+        classes!("tool-band", self.chrome.then_some("chrome"))
+    }
+}
+
+/// The line over a section: its title, an optional detail standing at the end
+/// of the line, then the section's actions.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SectionHead {
+    pub(crate) title: Html,
+    pub(crate) detail: Option<Html>,
+    pub(crate) actions: Html,
+    pub(crate) test: Option<AttrValue>,
+}
+
+impl SectionHead {
+    /// Without a detail the title takes the line, pushing the actions to its
+    /// end.
+    pub(crate) fn title_classes(&self) -> Classes {
+        classes!(
+            "section-head-title",
+            self.detail.is_none().then_some("fill")
+        )
+    }
+
+    pub(crate) fn render(self) -> Html {
+        let title = self.title_classes();
+
+        let detail = self.detail.map(|detail| {
+            html! {
+                <span class="section-head-detail" data-test="section-head-detail">{detail}</span>
+            }
+        });
+
+        html! {
+            <div class="section-head" data-test={self.test}>
+                <span class={title}>{self.title}</span>
+                {detail}
+                {self.actions}
+            </div>
+        }
+    }
+}
+
+/// The presses that act on what stands above them, wrapping when crowded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ActionRow;
+
+impl ActionRow {
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn classes(self) -> Classes {
+        classes!("action-row")
+    }
+}
+
+/// A sunken ground that holds a list or a reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Well {
+    scroll: bool,
+}
+
+impl Well {
+    pub(crate) const fn new() -> Self {
+        Self { scroll: false }
+    }
+
+    /// Filling what is left of its column, and scrolling inside it.
+    pub(crate) const fn scroll(self) -> Self {
+        Self { scroll: true }
+    }
+
+    pub(crate) fn classes(self) -> Classes {
+        classes!("well", self.scroll.then_some("scroll"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_band_modifiers() {
+        assert_eq!(ToolBand::new().classes().to_string(), "tool-band");
+        assert_eq!(
+            ToolBand::new().chrome().classes().to_string(),
+            "tool-band chrome"
+        );
+    }
+
+    #[test]
+    fn section_head_title_fills_without_a_detail() {
+        let head = SectionHead::default();
+        assert_eq!(head.title_classes().to_string(), "section-head-title fill");
+
+        let head = SectionHead {
+            detail: Some(html! { "3" }),
+            ..SectionHead::default()
+        };
+        assert_eq!(head.title_classes().to_string(), "section-head-title");
+    }
+
+    #[test]
+    fn action_row_classes() {
+        assert_eq!(ActionRow::new().classes().to_string(), "action-row");
+    }
+
+    #[test]
+    fn well_modifiers() {
+        assert_eq!(Well::new().classes().to_string(), "well");
+        assert_eq!(Well::new().scroll().classes().to_string(), "well scroll");
+    }
+}

@@ -10,10 +10,6 @@
     min-height: 0;
 }
 
-.keyboard-bar {
-    @include toolbar;
-}
-
 .keyboard-octave {
     min-width: 3em;
     text-align: center;

@@ -38,7 +38,7 @@ const HEALTH_TOGGLE: &str = "[data-test='dsp-section-health-toggle']";
 const CYCLES_TOGGLE: &str = "[data-test='dsp-section-cycles-toggle']";
 
 /// What a section says while it is shut.
-const SUMMARY: &str = ".expander-summary";
+const SUMMARY: &str = "[data-test='section-head-detail']";
 
 /// The two glyphs a section is opened and closed by: see `components::Expander`.
 const OPENS: &str = "[data-test='dsp-section-health-toggle'] icon[name='chevron-right']";

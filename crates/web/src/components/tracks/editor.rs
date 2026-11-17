@@ -22,6 +22,7 @@
 //! the same thing about the same second.
 
 use super::*;
+use crate::components::ToolBand;
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
@@ -298,7 +299,7 @@ impl Tracks {
         );
 
         html! {
-            <row class="tracks-bar center" data-test="note-editor-bar">
+            <div class={ToolBand::new().chrome().classes()} data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
@@ -316,7 +317,7 @@ impl Tracks {
                         classes!("tracks-bar-part"),
                     )}
                 </span>
-            </row>
+            </div>
         }
     }
 

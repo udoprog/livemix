@@ -118,7 +118,6 @@
 .library-relink-field { display: grid; gap: $padding-sm; min-width: 0; }
 .library-relink-field > span { color: $hint-color; font-size: $font-size-detail; }
 .library-relink-field input { width: 100%; min-width: 0; }
-.library-relink-actions { display: flex; flex-wrap: wrap; gap: $padding; }
 .library-relink-problem { margin: 0; color: $danger-color; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-relink-warning { display: grid; gap: $padding-sm; justify-items: start; }
 .library-relink-warning > span { color: $warning-color; font-size: $font-size-detail; line-height: $line-height-prose; }

@@ -48,6 +48,9 @@ pub(crate) use self::block::{Block, block_row, block_row_of, menu_row, menu_row_
 mod layout;
 pub(crate) use self::layout::{col, col_with, row_with};
 
+mod primitives;
+pub(crate) use self::primitives::{ActionRow, SectionHead, ToolBand, Well};
+
 mod fader;
 pub(crate) use self::fader::{Fader, Scale};
 

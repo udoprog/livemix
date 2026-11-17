@@ -18,6 +18,7 @@
     @include meta.load-css('input');
     @include meta.load-css('controls');
     @include meta.load-css('base');
+    @include meta.load-css('primitives');
 }
 
 @layer components {

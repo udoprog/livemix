@@ -601,7 +601,7 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
         Callback::from(move |_| onopen.emit(folder.clone()))
     };
     html! {
-        <button ref={section} type="button" class={classes!("btn", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
+        <button ref={section} type="button" class={classes!("btn", "bar-size", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
     }
 }
 

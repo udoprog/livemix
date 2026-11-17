@@ -72,6 +72,26 @@ mod tests {
         );
     }
 
+    /// **And every class a rule names has a writer in this crate.** An e2e
+    /// selector keeps a rule from reading as dead, but only markup makes it
+    /// match; prints the counts so a handoff can quote them.
+    #[test]
+    fn every_styled_class_is_written_by_the_markup() {
+        let report = classes();
+
+        println!(
+            "classes: {} written by the markup, {} styled",
+            report.written, report.styled,
+        );
+
+        assert!(
+            report.e2e_only.is_empty(),
+            "classes only an e2e selector keeps: {:?} - give the class a \
+             writer the sweep reads, or move the selector to a data-test id",
+            report.e2e_only,
+        );
+    }
+
     /// **And every allowance answers for a class the markup still writes.**
     /// The list is consulted only for a written class, so an entry whose class
     /// lost its last writer never fails anything by itself - it just sits

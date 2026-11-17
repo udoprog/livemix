@@ -11,31 +11,6 @@
     min-width: 0;
 }
 
-.expander-head {
-    padding: $padding-sm 0;
-}
-
-.expander-title {
-    flex: 0 0 auto;
-    min-width: 0;
-
-    @include section-label;
-    @include helped;
-}
-
-.expander-summary {
-    flex: 1 1 auto;
-    min-width: 0;
-    @include truncate;
-    text-align: end;
-    color: $hint-color;
-    font-size: $font-size-detail;
-}
-
-.expander-head:not(:has(> .expander-summary)) > .expander-title {
-    flex: 1 1 auto;
-}
-
 .expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;

@@ -18,6 +18,7 @@
 //! it opens; the channel is what the instrument sends as, so it is stored and
 //! comes back.
 
+use crate::components::ToolBand;
 use std::collections::BTreeSet;
 
 use api::ValueExt;
@@ -362,7 +363,7 @@ impl Keyboard {
         let named = u8::try_from(bottom).map(pitch_name).unwrap_or_default();
 
         html! {
-            <div class="keyboard-bar">
+            <div class={ToolBand::new().classes()}>
                 {step(octave - 1, "chevron-left", "keyboard-lower", "keyboard-lower")}
                 <span class="keyboard-octave" data-test="keyboard-octave">{named}</span>
                 {step(octave + 1, "chevron-right", "keyboard-raise", "keyboard-raise")}

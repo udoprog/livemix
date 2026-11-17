@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::ToolBand;
 
 use crate::components::{Choice, ChoiceBar, block_row_of};
 
@@ -261,7 +262,7 @@ impl Tracks {
         };
 
         html! {
-            <row class="tracks-bar center" data-test="tracks-timeline-bar">
+            <div class={ToolBand::new().chrome().classes()} data-test="tracks-timeline-bar">
                 {tools}
                 {block_row_of([snap, grid], classes!("tracks-bar-part"))}
                 {block_row_of([follow], classes!("tracks-bar-part"))}
@@ -278,7 +279,7 @@ impl Tracks {
                 {self.seam_menu(ctx)}
                 {self.fade_menu(ctx)}
                 {self.picker(ctx)}
-            </row>
+            </div>
         }
     }
 

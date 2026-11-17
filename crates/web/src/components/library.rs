@@ -5,6 +5,7 @@
 //! Loaded on open or refresh. File history is requested when needed;
 //! playback and operation failures share the desk's live feedback.
 
+use crate::components::ActionRow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -1126,7 +1127,7 @@ impl Library {
                         if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRelink(None)) } else { None }
                     })} />
                 </label>
-                <div class="library-relink-actions">
+                <div class={ActionRow::new().classes()}>
                     <button type="submit" class={classes!("btn", "btn-primary", (blank || relink.busy).then_some("disabled"))} disabled={blank || relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-save">
                         {operation_icon("link", relink.busy && relink.length.is_none())}
                         <span>{self.l10n.text("library-relink-save")}</span>

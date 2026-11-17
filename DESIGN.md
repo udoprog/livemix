@@ -45,6 +45,21 @@ negative margins, and never add a page's own inline padding on top of the
 body's. No element reaches into its parent's padding: give the padding to the
 children that need it, and centre a thin mark on its point with `translate`.
 
+Above the two stacks, `components/primitives.rs` builds the shared
+structures, each a class with modifiers (`_primitives.scss`). Use one before
+writing an area's own `*-bar`, `*-head` or `*-actions` class:
+
+| Primitive | What it is | Modifiers |
+| --- | --- | --- |
+| `ToolBand` (`.tool-band`) | A wrapping run of controls across a window or section: a toolbar band | `chrome`: the window chrome tint with a rule under it (the Tracks bars) |
+| `SectionHead` (`.section-head`) | A section's title line: `section-head-title`, an optional `section-head-detail` at the end, then the section's actions | the title takes `fill` when there is no detail (`Expander`) |
+| `ActionRow` (`.action-row`) | Presses acting on what stands above them, wrapping when crowded | none yet |
+| `Well` (`.well`) | A sunken ground holding a list or a reading | `scroll`: fills its column and scrolls (Logs) |
+| `.btn.bar-size` | A press at the bar control height, for bands and path bars | |
+
+A new modifier is added with the markup that first needs it, and with a unit
+test of the classes it writes.
+
 Keep exceptional gaps on a scoped class. Structural `$padding-*` spacing and
 font-relative `$text-gap-*` icon/text spacing serve different purposes; avoid
 expanding the shared vocabulary for a single use.

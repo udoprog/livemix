@@ -108,11 +108,14 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          the same struct-field indirection as `monitor`",
     ),
     (
-        "window-bar-menus",
-        "`WindowManager::bar_host` builds the element itself and names it with \
-         `set_class_name`, which is not one of the markup shapes the sweep \
-         reads; `.window-body` beside it is made and named the very same way \
-         and is only accounted for because `crates/e2e` happens to select it",
+        "remove",
+        "`strip.rs`'s `StripPress { purpose: \"remove\", .. }`, the same \
+         struct-field indirection as `strip-press` above",
+    ),
+    (
+        "under",
+        "`meter.rs`'s `peak_band` returns a bare `Some(\"under\")`, the same \
+         constructor the binding reader does not unwrap as `turned` above",
     ),
 ];
 
@@ -142,7 +145,11 @@ const VARIANTS: [&str; 4] = ["success", "danger", "warning", "primary"];
 /// these were added. Each is `first_only` for the reason `Block::new` is:
 /// `menu_block`/`menu_item`'s later arguments are a test id, a title and a
 /// label, not a class, and `row_with`/`col_with`'s second is the children.
-const ANCHORS: [(&str, char, char, bool); 8] = [
+///
+/// The last two are the DOM's own writers, for elements built outside `html!`:
+/// the markdown renderer's `add_attribute("class", ...)` and the window
+/// manager's `set_class_name(...)`.
+const ANCHORS: [(&str, char, char, bool); 10] = [
     ("classes!(", '(', ')', false),
     ("Block::new(", '(', ')', true),
     (".extra(", '(', ')', false),
@@ -151,6 +158,8 @@ const ANCHORS: [(&str, char, char, bool); 8] = [
     ("col_with(", '(', ')', true),
     ("menu_block(", '(', ')', true),
     ("menu_item(", '(', ')', true),
+    ("add_attribute(\"class\",", '(', ')', false),
+    ("set_class_name(", '(', ')', true),
 ];
 
 /// What the class sweep found, both directions.
@@ -186,6 +195,9 @@ pub struct Classes {
     /// directly, so the carve-out is no longer what keeps the rule
     /// accounted for.
     pub now_written: Vec<String>,
+    /// Classes a rule names that only an e2e selector accounts for: nothing
+    /// under `crates/web/src` writes them in a shape the sweep reads.
+    pub e2e_only: Vec<String>,
 }
 
 impl Classes {
@@ -249,6 +261,14 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
 
     let bound = bound_classes(src_dir)?;
     let dead = dead(&sites, &written, &bound, &templates, &generated, &e2e);
+    let e2e_only = styled
+        .iter()
+        .filter(|class| {
+            e2e.contains(*class)
+                && !accounted_without_e2e(class, &written, &bound, &templates, &generated)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
 
     let unneeded = ALLOWED
         .iter()
@@ -293,6 +313,7 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
         unneeded,
         unstyled,
         now_written,
+        e2e_only,
     })
 }
 
@@ -708,17 +729,7 @@ fn dead(
     e2e: &BTreeSet<String>,
 ) -> Vec<(String, String)> {
     let accounted = |class: &str| {
-        written.contains_key(class)
-            || bound.contains(class)
-            || generated.contains(class)
-            || e2e.contains(class)
-            || templates.iter().any(|(prefix, suffix)| {
-                class.len() >= prefix.len() + suffix.len()
-                    && class.starts_with(prefix.as_str())
-                    && class.ends_with(suffix.as_str())
-            })
-            || VARIANTS.contains(&class)
-            || STYLED_ONLY.iter().any(|(name, _)| *name == class)
+        e2e.contains(class) || accounted_without_e2e(class, written, bound, templates, generated)
     };
 
     let mut found = sites
@@ -730,6 +741,25 @@ fn dead(
     found.sort();
     found.dedup();
     found
+}
+
+fn accounted_without_e2e(
+    class: &str,
+    written: &BTreeMap<String, String>,
+    bound: &BTreeSet<String>,
+    templates: &BTreeSet<(String, String)>,
+    generated: &BTreeSet<String>,
+) -> bool {
+    written.contains_key(class)
+        || bound.contains(class)
+        || generated.contains(class)
+        || templates.iter().any(|(prefix, suffix)| {
+            class.len() >= prefix.len() + suffix.len()
+                && class.starts_with(prefix.as_str())
+                && class.ends_with(suffix.as_str())
+        })
+        || VARIANTS.contains(&class)
+        || STYLED_ONLY.iter().any(|(name, _)| *name == class)
 }
 
 /// Follow local values used in class positions, not unrelated UI strings.

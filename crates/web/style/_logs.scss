@@ -14,14 +14,6 @@
     }
 }
 
-.logs-list {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-
-    @include well;
-}
-
 .log-line {
     padding: $padding-xs $window-inset;
     line-height: 1.5;

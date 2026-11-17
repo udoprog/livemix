@@ -1,6 +1,7 @@
 //! A section that says what it holds while it is shut, and holds it when it is
 //! opened.
 
+use crate::components::SectionHead;
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
@@ -41,39 +42,36 @@ pub(crate) fn Expander(props: &Props) -> Html {
 
     let help = props.help.clone().map(|text| html! { <Help {text} /> });
 
-    let summary = (!props.open).then(|| {
-        html! { <span class="expander-summary">{props.summary.clone()}</span> }
-    });
+    let toggle = html! {
+        <button
+            type="button"
+            class="btn expander-toggle quiet"
+            aria-expanded={props.open.to_string()}
+            data-test={toggle_test}
+            title={l10n.text(if props.open {
+                "expander-close"
+            } else {
+                "expander-open"
+            })}
+            {onclick}
+        >
+            <icon
+                name={if props.open { "chevron-down" } else { "chevron-right" }}
+                class="expander-toggle-icon"
+            />
+        </button>
+    };
+
+    let head = SectionHead {
+        title: html! { <>{props.title.clone()}{help}</> },
+        detail: (!props.open).then(|| props.summary.clone()),
+        actions: html! { <>{props.actions.clone()}{toggle}</> },
+        test: props.test.clone(),
+    };
 
     html! {
         <div class={classes!("expander", props.open.then_some("open"))}>
-            <row class="expander-head center" data-test={props.test.clone()}>
-                <span class="expander-title">
-                    {props.title.clone()}
-                    {help}
-                </span>
-
-                {summary}
-                {props.actions.clone()}
-
-                <button
-                    type="button"
-                    class="btn expander-toggle quiet"
-                    aria-expanded={props.open.to_string()}
-                    data-test={toggle_test}
-                    title={l10n.text(if props.open {
-                        "expander-close"
-                    } else {
-                        "expander-open"
-                    })}
-                    {onclick}
-                >
-                    <icon
-                        name={if props.open { "chevron-down" } else { "chevron-right" }}
-                        class="expander-toggle-icon"
-                    />
-                </button>
-            </row>
+            {head.render()}
 
             if props.open {
                 <div class="expander-body">{props.children.clone()}</div>

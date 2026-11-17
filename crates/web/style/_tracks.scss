@@ -12,15 +12,6 @@
     min-height: 0;
 }
 
-.tracks-bar {
-    gap: $padding-lg;
-    padding: $padding-sm $padding-lg;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
-    background: $window-chrome-color;
-    box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
-}
-
 block-row.segmented.tracks-bar-part {
     @include bare-blocks;
 

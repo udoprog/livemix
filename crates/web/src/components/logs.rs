@@ -1,6 +1,7 @@
 //! What the server has been saying about itself, without going and finding a
 //! file.
 
+use crate::components::Well;
 use std::collections::VecDeque;
 
 use wasm_bindgen::JsValue;
@@ -363,7 +364,7 @@ impl Component for Logs {
 
                 <div
                     ref={self.list.clone()}
-                    class="logs-list"
+                    class={Well::new().scroll().classes()}
                     data-test="logs-list"
                     onscroll={link.callback(|_: Event| Msg::Scrolled)}
                 >

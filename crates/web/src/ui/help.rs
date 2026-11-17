@@ -47,6 +47,14 @@ impl Kind {
         }
     }
 
+    fn bubble(self) -> &'static str {
+        match self {
+            Kind::Help => "form-help-bubble",
+            Kind::Mistake => "form-mistake-bubble",
+            Kind::Conflict => "form-conflict-bubble",
+        }
+    }
+
     fn icon(self) -> &'static str {
         match self {
             Kind::Help => "question-mark-circle",
@@ -126,7 +134,7 @@ impl Mark {
 
         let bubble = html! {
             <span
-                class={classes!("form-help-bubble", format!("{}-bubble", kind.class()))}
+                class={classes!("form-help-bubble", kind.bubble())}
                 ref={self.bubble.clone()}
             >
                 {text.clone()}
