@@ -3041,15 +3041,21 @@ folder-going-removed = Also removed: { $what }.
 folder-going-removed-named = Also removed: { $what }: { $names }.
 folder-going-deleted = Also deleted: { $what }.
 folder-going-deleted-named = Also deleted: { $what }: { $names }.
-folder-remove-trash-cost = The recordings go to Trash, where their audio files stay until you delete them, and they can be restored from there.
-folder-delete-cost = Their audio is deleted for good and cannot be brought back.
+folder-remove-trash-cost = { $count ->
+        [one] The recording goes to Trash, where its audio file stays until you delete it, and it can be restored from there.
+       *[other] The recordings go to Trash, where their audio files stay until you delete them, and they can be restored from there.
+    }
+folder-delete-cost = { $count ->
+        [one] Its audio is deleted for good and cannot be brought back.
+       *[other] Their audio is deleted for good and cannot be brought back.
+    }
 folder-remove-takes = { $count ->
-        [one] 1 take on the lanes still plays them. It will show as broken until the recordings are restored from Trash.
-       *[other] { $count } takes on the lanes still play them. They will show as broken until the recordings are restored from Trash.
+        [one] 1 take on the lanes still plays this audio. It will show as broken until it is restored from Trash.
+       *[other] { $count } takes on the lanes still play this audio. They will show as broken until it is restored from Trash.
     }
 folder-delete-takes = { $count ->
-        [one] 1 take on the lanes still plays them. It will show as broken for good.
-       *[other] { $count } takes on the lanes still play them. They will show as broken for good.
+        [one] 1 take on the lanes still plays this audio. It will show as broken for good.
+       *[other] { $count } takes on the lanes still play this audio. They will show as broken for good.
     }
 folder-rename-hint = Give this folder another name.
 folder-move-to = Move to { $folder }

@@ -54,14 +54,14 @@ fn a_folder_warning_names_every_folder_and_recording_inside_it() {
         going.cost(&l10n, FolderContents::Trash),
         "Also removed: 2 folders and 2 recordings: Kick, Snare. The recordings go to Trash, \
          where their audio files stay until you delete them, and they can be restored from \
-         there. 3 takes on the lanes still play them. They will show as broken until the \
-         recordings are restored from Trash."
+         there. 3 takes on the lanes still play this audio. They will show as broken until it \
+         is restored from Trash."
     );
     assert_eq!(
         going.cost(&l10n, FolderContents::Delete),
         "Also deleted: 2 folders and 2 recordings: Kick, Snare. Their audio is deleted for \
-         good and cannot be brought back. 3 takes on the lanes still play them. They will \
-         show as broken for good."
+         good and cannot be brought back. 3 takes on the lanes still play this audio. They \
+         will show as broken for good."
     );
 }
 
@@ -87,6 +87,18 @@ fn a_long_list_is_cut_short_and_an_empty_folder_says_nothing_else_goes() {
     assert_eq!(
         only_folders.cost(&l10n, FolderContents::Trash),
         "Also removed: 1 folder."
+    );
+    let one = [recording(9, "Bass", "Old", 1)];
+    assert_eq!(
+        Going::of_folders(&l10n, &["Old"], &all, &one).cost(&l10n, FolderContents::Trash),
+        "Also removed: 1 recording: Bass. The recording goes to Trash, where its audio file \
+         stays until you delete it, and it can be restored from there. 1 take on the lanes \
+         still plays this audio. It will show as broken until it is restored from Trash."
+    );
+    assert_eq!(
+        Going::of_folders(&l10n, &["Old"], &all, &one).cost(&l10n, FolderContents::Delete),
+        "Also deleted: 1 recording: Bass. Its audio is deleted for good and cannot be brought \
+         back. 1 take on the lanes still plays this audio. It will show as broken for good."
     );
     assert_eq!(
         Going::of_folders(&l10n, &["Empty"], &all, &recordings).cost(&l10n, FolderContents::Trash),

@@ -147,11 +147,14 @@ impl Going {
 
         if !self.names.is_empty() {
             cost.push(' ');
-            cost.push_str(&l10n.text(if delete {
-                "folder-delete-cost"
-            } else {
-                "folder-remove-trash-cost"
-            }));
+            cost.push_str(&l10n.msg(
+                if delete {
+                    "folder-delete-cost"
+                } else {
+                    "folder-remove-trash-cost"
+                },
+                &args([("count", self.names.len())]),
+            ));
         }
 
         if self.takes > 0 {
