@@ -64,6 +64,10 @@ pub trait DriverExt {
     /// what failed are listed; nothing to do when it is already open.
     async fn open_library_activity(&self) -> Result<()>;
 
+    /// **Press an overlay action of the nth Trash row** the way a user does:
+    /// the actions take no pointer events until the row is hovered.
+    async fn press_removed_action(&self, test: &str, row: usize) -> Result<()>;
+
     /// **Import files into the library**, reached from the File menu the
     /// import command now lives in. Several paths are separated by newlines,
     /// the way a file input takes them.
@@ -357,6 +361,15 @@ impl DriverExt for TestDriver {
         self.press_key(Key::Escape).await?;
         self.wait_count("[data-test='library-import']", 0).await?;
         Ok(())
+    }
+
+    async fn press_removed_action(&self, test: &str, row: usize) -> Result<()> {
+        self.find_nth("[data-test='library-removed-row']", row)
+            .await?
+            .hover()
+            .await?;
+        self.press_nth(By::Css(format!("[data-test='{test}']")), row)
+            .await
     }
 
     async fn open_library_activity(&self) -> Result<()> {

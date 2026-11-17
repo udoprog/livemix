@@ -51,7 +51,7 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
     }
     driver.wait_count(&format!("{ROW}.selected"), 4).await?;
     driver
-        .press_nth("[data-test='library-removed-restore']", 0)
+        .press_removed_action("library-removed-restore", 0)
         .await?;
     driver.open_library_activity().await?;
     driver

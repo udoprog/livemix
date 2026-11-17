@@ -37,12 +37,12 @@ pub async fn a_set_aside_take_returns_to_the_library_without_adding_a_lane(
 
     driver.capture_clipboard().await?;
     driver
-        .press_nth("[data-test='library-removed-copy-path']", 0)
+        .press_removed_action("library-removed-copy-path", 0)
         .await?;
     driver.wait_copied(&path).await?;
 
     driver
-        .press_nth("[data-test='library-removed-restore']", 0)
+        .press_removed_action("library-removed-restore", 0)
         .await?;
     driver.wait_count(REMOVED_ROW, 0).await?;
     driver.wait_count(REMOVED_NONE, 1).await?;
@@ -193,7 +193,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
         .await?;
 
     driver
-        .press_nth("[data-test='library-removed-delete']", 0)
+        .press_removed_action("library-removed-delete", 0)
         .await?;
     driver.wait_count(CONFIRM, 1).await?;
     driver.press_nth(CONFIRM, 0).await?;
@@ -330,6 +330,7 @@ pub async fn trash_confirmation_follows_its_trigger(
             }
             let trigger = driver.find_one_by(&delete(11)).await?;
             trigger.scroll_into_view().await?;
+            driver.find_one_by(&row(11)).await?.hover().await?;
             trigger.click().await?;
             driver.wait_count(CONFIRM, 1).await?;
             let button = trigger.rect().await?;
@@ -358,12 +359,14 @@ pub async fn trash_confirmation_follows_its_trigger(
                 .await?;
         }
     }
+    driver.find_one_by(&row(11)).await?.hover().await?;
     driver.press_nth(&delete(11), 0).await?;
     driver.wait_count(CONFIRM, 1).await?;
     driver
         .in_new_tab("library", async || {
             driver.library_file_command(REMOVED_OPEN).await?;
             driver.wait_count(REMOVED_ROW, 12).await?;
+            driver.find_one_by(&row(11)).await?.hover().await?;
             driver
                 .press_nth(
                     &format!("{} [data-test='library-removed-restore']", row(11)),
@@ -380,6 +383,7 @@ pub async fn trash_confirmation_follows_its_trigger(
         .await
         .context("after concurrent restore")?;
     // The remaining keyed row gets its own anchor after the list changes.
+    driver.find_one_by(&row(10)).await?.hover().await?;
     driver.press_nth(&delete(10), 0).await?;
     driver.wait_count(CONFIRM, 1).await?;
     let button = driver.find_one_by(&delete(10)).await?.rect().await?;
@@ -443,7 +447,7 @@ pub async fn trash_tracks_remote_removal_after_local_restore(
         .extend_click()
         .await?;
     driver
-        .press_nth("[data-test='library-removed-restore']", 1)
+        .press_removed_action("library-removed-restore", 1)
         .await?;
     driver.wait_count(REMOVED_ROW, 0).await?;
     driver
@@ -503,7 +507,7 @@ pub async fn a_recording_removed_without_its_audio_is_in_trash(
         .await?;
 
     driver
-        .press_nth("[data-test='library-removed-restore']", 0)
+        .press_removed_action("library-removed-restore", 0)
         .await?;
     driver.wait_count(REMOVED_NONE, 1).await?;
     driver
@@ -642,7 +646,7 @@ pub async fn a_recording_is_converted_to_flac_and_its_wav_goes_to_trash(
     driver.library_file_command(REMOVED_OPEN).await?;
     driver.wait_count(REMOVED_ROW, 1).await?;
     driver
-        .press_nth("[data-test='library-removed-restore']", 0)
+        .press_removed_action("library-removed-restore", 0)
         .await?;
     driver.wait_count(REMOVED_ROW, 0).await?;
     driver

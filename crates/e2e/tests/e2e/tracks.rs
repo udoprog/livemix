@@ -13200,7 +13200,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
         .wait_count("[data-test='library-removed-row']", 1)
         .await?;
     driver
-        .press_nth("[data-test='library-removed-restore']", 0)
+        .press_removed_action("library-removed-restore", 0)
         .await?;
     driver
         .wait_count("[data-test='library-removed-row']", 0)
