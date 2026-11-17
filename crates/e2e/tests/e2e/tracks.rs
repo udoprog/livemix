@@ -4383,7 +4383,7 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
         "a folder inside the one on screen has no row"
     );
     let root = driver
-        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.projects-panel"))
         .await?;
     for width in [704, 320] {
         driver
@@ -4515,7 +4515,7 @@ pub async fn project_names_come_before_their_columns_when_narrow(
     driver.wait_count(PROJECT_CARD, 2).await?;
 
     let panel = driver
-        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.projects-panel"))
         .await?;
 
     for (width, narrow) in [(704, false), (320, true)] {
@@ -4620,7 +4620,7 @@ pub async fn the_project_path_keeps_its_crumbs_when_narrow(
     driver.wait_count(PATH_PART, 2).await?;
 
     let panel = driver
-        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.projects-panel"))
         .await?;
 
     driver.set_style(&panel, "width", "704px").await?;
@@ -5102,7 +5102,7 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.wait_count(PROJECT_CARD, 0).await?;
     focused("data-test", "projects-parent").await?;
     driver
-        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .find_one_by(&format!("{PROJECTS} .dialog-content"))
         .await?
         .focus()
         .await?;
@@ -5427,7 +5427,7 @@ pub async fn the_remove_take_press_carries_the_danger_class(
 
     driver.find_one_by(EDIT_MENU).await?.click().await?;
     driver
-        .wait_count(&format!("{EDIT_REMOVE}.danger"), 1)
+        .wait_count(&format!("{EDIT_REMOVE}.plinth-danger"), 1)
         .await?;
 
     Ok(())

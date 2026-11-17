@@ -90,7 +90,8 @@
     $button-radius: 3px,
     $button-gap: 0.5em,
     $button-press-shade: var(--press-color),
-    $button-transition: (background-color 80ms ease, color 80ms ease, opacity 80ms ease),
+    $button-transition: (background-color 80ms ease, color 80ms ease),
+    $button-line-height: inherit,
     $button-colours: (
         secondary: (
             fill: var(--raised-color),
