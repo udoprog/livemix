@@ -4,6 +4,7 @@
 use api::Style;
 use yew::prelude::*;
 
+use crate::components::Panel;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 
@@ -28,8 +29,11 @@ pub(crate) fn chip(name: impl Into<AttrValue>, style: Style, test: impl Into<Att
 pub(crate) struct Props {
     /// What the view is narrowed *by*, said ahead of the chips naming it.
     pub(crate) label: AttrValue,
-    /// Where the bar stands: `form-wide` in a form, `filter-bar` where it wants
-    /// its own ground rather than the page's.
+    /// The ground the bar stands on: `pill` in a form, plain where it wants its
+    /// own ground rather than the page's.
+    #[prop_or_default]
+    pub(crate) panel: Panel,
+    /// Where the bar stands: `form-wide` in a form.
     #[prop_or_default]
     pub(crate) class: Classes,
     #[prop_or_default]
@@ -60,7 +64,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
 
     html! {
         <div
-            class={classes!("filter-bar-line", props.class.clone())}
+            class={classes!(props.panel.line().classes(), props.class.clone())}
             data-test={props.test.clone()}
         >
             <span class="phrase">

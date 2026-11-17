@@ -9,7 +9,7 @@ use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     BarHost, Choice, ChoiceBar, ConfigStrip, ExportDesk, Feeding, FilterBar, Flow, Group,
-    ImportDesk, Landing, MixConfig, MixView, MixViewId, RelatedItem, RelatedToolbar, Strip,
+    ImportDesk, Landing, MixConfig, MixView, MixViewId, Panel, RelatedItem, RelatedToolbar, Strip,
     StripKey, StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
@@ -1089,7 +1089,7 @@ impl Mix {
         };
 
         html! {
-            <div class="filter-bar" data-test="mix-bar">
+            <div class={Panel::new().classes()} data-test="mix-bar">
                 {showing_row}
             </div>
         }

@@ -1166,7 +1166,7 @@ impl Plugins {
 
         let heads = (0..widths.1).map(|to| {
             html! {
-                <span class="plugin-chain-head" key={format!("to:{to}")}>
+                <span key={format!("to:{to}")}>
                     {channel_side(to, widths.1)}
                 </span>
             }
@@ -1174,7 +1174,7 @@ impl Plugins {
 
         let rows = (0..widths.0).flat_map(move |from| {
             let head = html! {
-                <span class="plugin-chain-head" key={format!("from:{from}")}>
+                <span key={format!("from:{from}")}>
                     {channel_side(from, widths.0)}
                 </span>
             };
@@ -1541,7 +1541,7 @@ impl Plugins {
                     {add}
                 </row>
 
-                <header class="eq-section-head form-wide">
+                <row class="center gap-sm form-wide">
                     <button
                         class="plugin-power"
                         onclick={ontoggle}
@@ -1549,9 +1549,9 @@ impl Plugins {
                     >
                         <icon name="power" />
                     </button>
-                    <h6 class="eq-section-title">{selected.title(plugin, &self.l10n)}</h6>
+                    <h6 class="eq-section-title fill">{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
-                </header>
+                </row>
                 { for controls }
                 { self.control(ctx, plugin, output, label_of(output.key)) }
             </>

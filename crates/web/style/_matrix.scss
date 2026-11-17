@@ -12,14 +12,6 @@
     gap: $padding;
 }
 
-.matrix-filter-group {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: $padding-sm;
-}
-
 .matrix-filter-group-name {
     @include section-label;
 
@@ -158,14 +150,6 @@ line-meter.run-meter-line {
     width: 0;
     min-width: 100%;
     padding-inline-end: calc(1em + #{$padding * 2});
-}
-
-.filter-bar.matrix-filter-bar {
-    gap: $padding;
-    font-size: $font-size-menu;
-    margin-inline: auto;
-    background: transparent;
-    box-shadow: none;
 }
 
 .matrix-filter-set {

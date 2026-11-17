@@ -775,7 +775,6 @@ impl Rules {
         Some(html! {
             <FilterBar
                 label={self.l10n.text(label)}
-                class="filter-bar"
                 test="rules-showing-bar"
                 label_test="rules-showing-text"
                 clear_test="rules-showing-clear"

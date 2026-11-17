@@ -50,7 +50,7 @@ pub(crate) use self::layout::{col, col_with, row_with};
 
 mod primitives;
 pub(crate) use self::primitives::{
-    ActionRow, SectionHead, SelectionBar, ToolBand, ToolBandPart, Well,
+    ActionRow, Panel, SectionHead, SelectionBar, ToolBand, ToolBandPart, Well,
 };
 
 mod fader;

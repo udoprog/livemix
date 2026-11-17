@@ -14,9 +14,9 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
-    RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers, nodes,
-    plugin_icon,
+    BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, Panel,
+    PluginOutsWatch, RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers,
+    nodes, plugin_icon,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -3667,8 +3667,8 @@ impl Routing {
         };
 
         html! {
-            <div
-                class="matrix-filter-group"
+            <row
+                class="wrap center gap-sm"
                 data-test="routing-filters"
                 data-axis={axis.test()}
             >
@@ -3697,7 +3697,7 @@ impl Routing {
                 {narrowed_effect}
                 {narrowed_chain}
                 {clear}
-            </div>
+            </row>
         }
     }
 
@@ -3708,7 +3708,7 @@ impl Routing {
     /// inset and is left-aligned with it.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class="filter-bar matrix-filter-bar" data-test="routing-filter-bar">
+            <section class={Panel::new().bare().centered().menu().classes()} data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

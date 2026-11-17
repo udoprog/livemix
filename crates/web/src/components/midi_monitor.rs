@@ -584,7 +584,6 @@ impl Component for MidiMonitor {
 
                 if let Some(only) = self.only {
                     <FilterBar
-                        class="filter-bar"
                         label={self.l10n.text("midi-filtered")}
                         test="midi-monitor-filter"
                         label_test="midi-monitor-filter-text"

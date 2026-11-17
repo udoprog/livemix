@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 @use 'theme';
@@ -34,6 +35,54 @@ block-row.segmented.tool-band-part {
     .tool-band-part.ruled {
         padding-inline-start: $padding-lg;
         box-shadow: inset $ring-width 0 0 0 $border-color;
+    }
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: $padding;
+
+    width: max-content;
+    max-width: 100%;
+    margin-block-end: $padding-lg;
+    padding: $padding-lg;
+
+    border-radius: $border-radius-lg;
+    background-color: theme.sink($background-color, 10%);
+
+    @include ring(theme.fade($border-color, 40%));
+
+    font-size: $font-size-form;
+
+    &.line {
+        flex-direction: row;
+        align-items: center;
+        padding: $padding-sm $padding;
+    }
+
+    &.pill {
+        width: auto;
+        margin-block-end: $padding;
+        padding: 3px 3px 3px $padding-lg;
+        border-radius: $border-radius-xl;
+        background: theme.alpha($primary-color, 14%);
+        box-shadow: none;
+        color: theme.lift($primary-color, 30%);
+        font-size: $font-size-menu;
+    }
+
+    &.bare {
+        background: transparent;
+        box-shadow: none;
+    }
+
+    &.centered {
+        margin-inline: auto;
+    }
+
+    &.menu {
+        font-size: $font-size-menu;
     }
 }
 

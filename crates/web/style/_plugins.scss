@@ -123,13 +123,10 @@ block-row.choice-track.plugin-families {
     align-self: flex-start;
     align-items: center;
     justify-items: center;
+    column-gap: $padding-xs * 2;
     margin-left: $field-width-sm;
     color: $hint-color;
     font-size: $font-size-caption;
-}
-
-.plugin-chain-head {
-    padding: 0 $padding-xs;
 }
 
 .plugin-chain-corner {
@@ -253,13 +250,6 @@ block-row.choice-track.plugin-families {
     border-radius: $border-radius-lg;
 
     @include ghost-add;
-}
-
-.eq-section-head {
-    display: grid;
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-    align-items: center;
-    gap: $padding-sm;
 }
 
 .eq-section-title {
