@@ -32,7 +32,7 @@ use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
 use crate::components::{
     BarHost, Confirm, Dialog, LibraryActivity, RelatedItem, RelatedToolbar, Sort, SortHeader,
-    SortInset, track_name, when, when_short,
+    SortLead, track_name, when, when_short,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -3704,7 +3704,7 @@ impl Component for Library {
                     if !self.showing_removed && !self.recordings.is_empty() {
                         <SortHeader
                             test="library"
-                            inset={SortInset::Library}
+                            lead={SortLead::PressNested}
                             sort={self.order}
                             modified={self.l10n.text("library-column-modified")}
                             size={self.l10n.text("library-column-length")}

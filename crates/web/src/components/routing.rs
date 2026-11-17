@@ -2934,8 +2934,8 @@ impl Routing {
             >
                 <div class={classes!(
                     "actions",
-                    "matrix-actions",
-                    stacked.then_some("matrix-actions-col"),
+                    "centered",
+                    stacked.then_some("stacked"),
                 )}>
                     {self.opener(ctx, run.channels)}
                     if let Some(second) = run.second {

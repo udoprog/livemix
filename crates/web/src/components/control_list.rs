@@ -605,6 +605,7 @@ impl Component for ControlList {
             <column class="control-list-page">
                 <div class={ToolBand::new().search().classes()}>
                     <TextInput
+                        class="fill"
                         value={self.search.clone()}
                         placeholder={self.l10n.text("controls-search")}
                         title={self.l10n.text("controls-search-hint")}

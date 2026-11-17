@@ -43,8 +43,8 @@
 .project-glyph {
     --icon-color: #{$primary-color};
 
-    width: 14px;
-    height: 14px;
+    width: $glyph-size;
+    height: $glyph-size;
     flex-shrink: 0;
 }
 

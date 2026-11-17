@@ -27,8 +27,7 @@ impl ToolBand {
         }
     }
 
-    /// Standing over a list as its filter, with the search field taking the
-    /// room left.
+    /// Standing over a list as its filter, in form type.
     pub(crate) const fn search(self) -> Self {
         Self {
             search: true,

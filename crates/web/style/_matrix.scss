@@ -324,10 +324,6 @@ icon.matrix-filter-effect-icon {
     }
 }
 
-.matrix-actions {
-    justify-content: center;
-}
-
 .matrix-acts {
     align-items: center;
 
@@ -341,10 +337,6 @@ icon.matrix-filter-effect-icon {
 .matrix-acts-col {
     padding-inline-end: 0;
     padding-block-end: $padding-sm;
-}
-
-.actions.matrix-actions-col {
-    flex-direction: column;
 }
 
 .matrix-cell > chain-slot {

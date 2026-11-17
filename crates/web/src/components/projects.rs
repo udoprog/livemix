@@ -25,7 +25,7 @@ use crate::components::folders::{
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
-use crate::components::{Confirm, Sort, SortHeader, SortInset, when, when_short};
+use crate::components::{Confirm, Sort, SortHeader, SortLead, SortTrail, when, when_short};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::file_io;
@@ -1477,7 +1477,8 @@ impl Component for Projects {
                         if !self.failed && !self.projects.is_empty() {
                             <SortHeader
                                 test="projects"
-                                inset={SortInset::Projects}
+                                lead={SortLead::Glyph}
+                                trail={SortTrail::Press}
                                 sort={self.order}
                                 modified={self.l10n.text("projects-column-modified")}
                                 size={self.l10n.text("projects-column-lanes")}

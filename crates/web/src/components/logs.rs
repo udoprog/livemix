@@ -348,6 +348,7 @@ impl Component for Logs {
 
                 <div class={ToolBand::new().search().classes()}>
                     <TextInput
+                        class="fill"
                         value={self.search.clone()}
                         placeholder={self.l10n.text("logs-search")}
                         title={self.l10n.text("logs-search-hint")}

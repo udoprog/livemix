@@ -38,6 +38,14 @@
 
     align-items: center;
     flex: 0 0 auto;
+
+    &.centered {
+        justify-content: center;
+    }
+
+    &.stacked {
+        flex-direction: column;
+    }
 }
 
 .btn {

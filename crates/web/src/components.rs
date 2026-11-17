@@ -338,7 +338,7 @@ mod shortcuts;
 pub(crate) use self::shortcuts::Shortcuts;
 
 mod sort_order;
-pub(crate) use self::sort_order::{Sort, SortHeader, SortInset};
+pub(crate) use self::sort_order::{Sort, SortHeader, SortLead, SortTrail};
 
 mod note;
 pub(crate) use self::note::Note;

@@ -188,26 +188,50 @@ pub(crate) struct SortHeaderProps {
     pub(crate) size: AttrValue,
     pub(crate) onsort: Callback<Sort>,
     #[prop_or_default]
-    pub(crate) inset: SortInset,
+    pub(crate) lead: SortLead,
+    #[prop_or_default]
+    pub(crate) trail: SortTrail,
 }
 
-/// How far the headings are set in to stand over the list's columns.
+/// What a list's rows hold ahead of their names, which the heading must
+/// clear to stand over them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SortInset {
+pub(crate) enum SortLead {
     #[default]
-    Flush,
-    Library,
-    Projects,
-    Removed,
+    None,
+    Press,
+    PressNested,
+    Glyph,
+    Text,
 }
 
-impl SortInset {
+impl SortLead {
     fn class(self) -> Option<&'static str> {
         match self {
-            Self::Flush => None,
-            Self::Library => Some("inset-library"),
-            Self::Projects => Some("inset-projects"),
-            Self::Removed => Some("inset-removed"),
+            Self::None => None,
+            Self::Press => Some("lead-press"),
+            Self::PressNested => Some("lead-press-nested"),
+            Self::Glyph => Some("lead-glyph"),
+            Self::Text => Some("lead-text"),
+        }
+    }
+}
+
+/// What a list's rows hold after their last column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SortTrail {
+    #[default]
+    None,
+    Press,
+    Text,
+}
+
+impl SortTrail {
+    fn class(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Press => Some("trail-press"),
+            Self::Text => Some("trail-text"),
         }
     }
 }
@@ -255,7 +279,7 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
     };
 
     html! {
-        <div class={classes!("sort-header", props.inset.class())} data-test={format!("{}-sort-header", props.test)}>
+        <div class={classes!("sort-header", props.lead.class(), props.trail.class())} data-test={format!("{}-sort-header", props.test)}>
             {heading(SortColumn::Name, l10n.text("sort-column-name").into())}
             {heading(SortColumn::Modified, props.modified.clone())}
             {heading(SortColumn::Size, props.size.clone())}
@@ -265,14 +289,16 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use super::{Sort, SortColumn, SortInset};
+    use super::{Sort, SortColumn, SortLead, SortTrail};
 
     #[test]
-    fn inset_classes() {
-        assert_eq!(SortInset::Flush.class(), None);
-        assert_eq!(SortInset::Library.class(), Some("inset-library"));
-        assert_eq!(SortInset::Projects.class(), Some("inset-projects"));
-        assert_eq!(SortInset::Removed.class(), Some("inset-removed"));
+    fn lead_and_trail_classes() {
+        assert_eq!(SortLead::None.class(), None);
+        assert_eq!(SortLead::PressNested.class(), Some("lead-press-nested"));
+        assert_eq!(SortLead::Glyph.class(), Some("lead-glyph"));
+        assert_eq!(SortTrail::None.class(), None);
+        assert_eq!(SortTrail::Press.class(), Some("trail-press"));
+        assert_eq!(SortTrail::Text.class(), Some("trail-text"));
     }
 
     fn sorted(column: SortColumn, descending: bool) -> Vec<&'static str> {
@@ -291,8 +317,6 @@ mod tests {
         items.into_iter().map(|item| item.0).collect()
     }
 
-    /// **Each order puts a list where it says**, names compared without
-    /// regard to case and a tie broken by the name, then by the newest.
     #[test]
     fn each_order_puts_the_list_where_it_says() {
         use SortColumn::*;
