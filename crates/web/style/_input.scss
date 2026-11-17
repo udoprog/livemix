@@ -680,39 +680,6 @@ inline-toggle {
     }
 }
 
-.switch-track {
-    position: relative;
-    flex: 0 0 auto;
-    width: $switch-track-width;
-    height: $switch-track-height;
-    border-radius: $switch-track-height * 0.5;
-    background: $sunken-color;
-
-    @include ring($border-color);
-
-    &::after {
-        content: '';
-        position: absolute;
-        top: ($switch-track-height - $switch-knob) * 0.5;
-        left: ($switch-track-height - $switch-knob) * 0.5;
-        width: $switch-knob;
-        height: $switch-knob;
-        border-radius: 50%;
-        background: $hint-color;
-        transition: transform $transition-fast;
-    }
-
-    .form-switch.active > & {
-        background: $primary-color;
-        box-shadow: none;
-
-        &::after {
-            background: $light-color;
-            transform: translateX($switch-track-width - $switch-track-height);
-        }
-    }
-}
-
 .form-switch-check {
     padding-inline: $padding-sm;
 
