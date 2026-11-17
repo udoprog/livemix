@@ -250,7 +250,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 <row class="center wrap fill gap-sm">
                     <span class={classes!("member-token", class)}>{name}</span>
                 </row>
-                <icon name="x-mark" />
+                <icon class="menu-glyph" name="x-mark" />
             </MenuItem>
         }
     });
