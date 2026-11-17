@@ -207,6 +207,17 @@ toggle.quiet {
     &.danger {
         color: $danger-color;
     }
+
+    &.pill {
+        padding: 1px ($padding + $padding-xs);
+        border-radius: 10px;
+        font-size: $font-size-caption;
+        font-weight: 500;
+
+        &.success { background: theme.alpha($success-color, 14%); }
+        &.warning { background: theme.alpha($warning-color, 16%); }
+        &.danger { background: theme.alpha($danger-color, 16%); }
+    }
 }
 
 .text {

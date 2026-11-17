@@ -431,7 +431,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     // A rebuild is there while the desk runs it, across a reload.
     let gate = session.storage().hold_reads(&path, length / 3);
     let row = driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .rect()
         .await?;
@@ -446,7 +446,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     // A line arriving in the menu leaves the rows where they were: a press
     // aimed at one a moment ago still lands on it.
     let moved = driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .rect()
         .await?;
@@ -485,7 +485,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .write(&path, b"RIFF\x04\0\0\0WAVE")
         .context("breaking the recording's file")?;
     let row = driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .rect()
         .await?;
@@ -497,7 +497,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     driver.open_library_activity().await?;
     driver.wait_count(FAILED, 1).await?;
     let moved = driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .rect()
         .await?;
@@ -1267,7 +1267,7 @@ pub async fn a_library_recording_shows_check_history(
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
-    let row = driver.find_nth(".library-card-heading", 0).await?;
+    let row = driver.find_nth("[data-test='library-row-heading']", 0).await?;
     driver.delay_websocket_sends(1_500).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
@@ -2372,7 +2372,7 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
-    let row = driver.find_nth(".library-card-heading", 0).await?;
+    let row = driver.find_nth("[data-test='library-row-heading']", 0).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
     let copy = driver

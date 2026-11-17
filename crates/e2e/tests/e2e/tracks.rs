@@ -2051,7 +2051,7 @@ pub async fn a_missing_recording_relinked_to_a_shorter_file_shortens_its_take(
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .context_click()
         .await?;
@@ -12918,7 +12918,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     // same shared store: the library's check button used to leave nothing
     // but a tooltip on the check button itself.
     driver
-        .find_one_by(".library-card-heading")
+        .find_one_by("[data-test='library-row-heading']")
         .await?
         .context_click()
         .await?;

@@ -34,6 +34,16 @@ icon.danger {
     }
 }
 
+icon.inline {
+    width: 0.9rem;
+    height: 0.9rem;
+    margin-inline-end: $padding-sm;
+}
+
+icon.hint {
+    --icon-color: #{$hint-color};
+}
+
 icon.warning {
     --icon-color: #{$warning-color};
 }

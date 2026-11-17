@@ -440,8 +440,8 @@ impl Component for LibraryRemoved {
         });
 
         html! {
-            <section class="library-removed" data-test="library-removed">
-                <div class="library-removed-heading">
+            <column class="gap-sm library-removed" data-test="library-removed">
+                <div class="browse-head trailing">
                     <button type="button" class="btn quiet row-press" data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
                         <icon name="arrow-left" />
                     </button>
@@ -473,7 +473,7 @@ impl Component for LibraryRemoved {
                     />
                     <div class="library-removed-list">{for rows}</div>
                 }
-            </section>
+            </column>
         }
     }
 }

@@ -20,9 +20,6 @@
 }
 
 .library-import-alert {
-    display: flex;
-    align-items: center;
-    gap: $padding;
     padding: $padding-lg;
     border-bottom: 1px solid $border-color;
 
@@ -59,36 +56,24 @@
     @include browse-row($merged: '.library-card');
 }
 
-.library-card-heading {
-    display: flex;
-    align-items: center;
-    gap: $padding + $padding-xs;
-    min-height: $browse-row-height;
-    padding: 0 $window-inset;
+.btn.library-play {
+    flex: 0 0 $row-press-height;
+    width: $row-press-height;
+    height: $row-press-height;
+    min-height: $row-press-height;
+    padding: 0;
+    border-radius: 50%;
+    background: $raised-color;
+    box-shadow: none;
 
-    > .btn icon {
+    --icon-color: #{$text-color};
+
+    &:not(.disabled):hover {
+        background: $raised-high-color;
+    }
+
+    > icon {
         height: 13px;
-    }
-
-    > .btn.btn-danger icon {
-        --icon-color: #{$warning-color};
-    }
-
-    > .btn.library-play {
-        flex: 0 0 $row-press-height;
-        width: $row-press-height;
-        height: $row-press-height;
-        min-height: $row-press-height;
-        padding: 0;
-        border-radius: 50%;
-        background: $raised-color;
-        box-shadow: none;
-
-        --icon-color: #{$text-color};
-
-        &:not(.disabled):hover {
-            background: $raised-high-color;
-        }
     }
 }
 
@@ -108,28 +93,22 @@
 }
 .library-card-meta, .library-card-usage { color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; overflow-wrap: anywhere; }
 .library-relink { display: grid; gap: $padding; }
-.library-relink-field { display: grid; gap: $padding-sm; min-width: 0; }
-.library-relink-field > span { color: $hint-color; font-size: $font-size-detail; }
-.library-relink-field input { width: 100%; min-width: 0; }
+.library-relink-field { display: grid; gap: $padding-sm; }
 .library-relink-problem { margin: 0; color: $danger-color; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-relink-warning { display: grid; gap: $padding-sm; justify-items: start; }
 .library-relink-warning > span { color: $warning-color; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-empty { margin: 0; padding: $padding-xl; @include empty-note; }
-.library-loading { display: flex; align-items: center; gap: $padding; }
-.library-loading > icon { --icon-color: #{$hint-color}; width: 1rem; height: 1rem; flex-shrink: 0; }
 .library-empty-state { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 3rem $padding-xl; @include empty-note; }
 .library-empty-state > icon { width: 2rem; height: 2rem; margin-bottom: $padding; color: $primary-color; }
 .library-empty-state > strong { color: $heading-color; }
-.library-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: $padding-lg; }
 .library-check-summary { flex-basis: 100%; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-repair-loss { flex-basis: 100%; display: grid; gap: $padding-sm; justify-items: start; }
 .library-repair-loss-summary { font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-repair-loss-details { font-size: $font-size-detail; color: $hint-color; }
 .library-repair-loss-details summary { cursor: pointer; color: $primary-color; }
 .library-repair-loss-details ul { margin: $padding-sm 0 0; padding-inline-start: 1.25rem; }
-.recording-progress { display: flex; align-items: center; gap: $padding-lg; padding: $padding-sm $padding-lg; font-size: $font-size-detail; min-width: 0; flex-wrap: wrap; }
-.recording-progress progress { flex: 1 1 5rem; min-width: 3rem; height: 0.4rem; }
-.recording-progress > icon, .library-history-entry .status-label > icon { width: 0.9rem; height: 0.9rem; margin-inline-end: $padding-sm; }
+.recording-progress { padding: $padding-sm $padding-lg; font-size: $font-size-detail; }
+.recording-progress-bar { flex: 1 1 5rem; min-width: 3rem; height: 0.4rem; }
 .library-history {
     display: flex;
     flex-direction: column;
@@ -144,24 +123,13 @@
     gap: $padding-xs $padding-lg;
     padding-block: 9px;
     font-size: $font-size-menu;
-
-    .status-label {
-        padding: 1px ($padding + $padding-xs);
-        border-radius: 10px;
-        font-size: $font-size-caption;
-        font-weight: 500;
-
-        &.success { background: theme.alpha($success-color, 14%); }
-        &.warning { background: theme.alpha($warning-color, 16%); }
-        &.danger { background: theme.alpha($danger-color, 16%); }
-    }
 }
 .library-history-entry + .library-history-entry { box-shadow: inset 0 $ring-width 0 0 theme.alpha($border-color, 60%); }
 .library-history-time, .library-history-detail { color: $hint-color; font-size: $font-size-detail; }
 .library-history-time { font-variant-numeric: tabular-nums; }
 .library-history-action { color: $text-color; font-weight: 500; }
 .library-history-detail { grid-column: 2 / -1; line-height: $line-height-prose; overflow-wrap: anywhere; max-height: 6rem; overflow-y: auto; }
-.library-history-pagination { display: flex; align-items: center; justify-content: center; gap: $padding; padding-block: $padding-lg; }
+.library-history-pagination { justify-content: center; padding-block: $padding-lg; }
 .library-history-prev, .library-history-next { min-height: 1.8rem; padding-inline: $padding-sm; }
 .library-history-range { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
 .library-import-pending { display: flex; flex-wrap: wrap; align-items: center; gap: $padding; padding: $padding-lg; }
@@ -216,14 +184,6 @@
     progress { width: 100%; height: 0.4rem; }
 }
 
-.library-activity-text {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: $padding-xs;
-    min-width: 0;
-}
-
 .library-failure-list {
     flex: 1;
     min-height: 0;
@@ -241,14 +201,7 @@
 .library-activity-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: $hint-color; font-size: $font-size-detail; }
 .library-activity-reason { flex: 0 0 auto; color: $danger-color; font-size: $font-size-detail; white-space: normal; }
 
-.library-removed { display: flex; flex-direction: column; gap: $padding-sm; min-width: 0; font-size: $font-size-menu; }
-.library-removed-heading {
-    display: flex;
-    align-items: center;
-    gap: $padding + $padding-xs;
-    min-height: $browse-row-height;
-    padding: 0 $padding-sm 0 $window-inset;
-}
+.library-removed { font-size: $font-size-menu; }
 .library-removed-glyph { --icon-color: #{$hint-color}; width: 15px; height: 15px; flex-shrink: 0; }
 .library-removed-title { flex: 1; min-width: 0; font-weight: 600; }
 .library-removed-hint { margin: 0; padding: 0 $padding-lg $padding-sm; color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; }

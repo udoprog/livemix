@@ -311,7 +311,7 @@ impl Component for LibraryActivity {
                         } else {
                             <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
                         }
-                        <div class="library-activity-text">
+                        <column class="gap-sm fill" data-test="library-activity-text">
                             <span class="library-activity-file">{entry.label}</span>
                             if let Some(subject) = entry.subject {
                                 <span class="library-activity-subject">{subject}</span>
@@ -322,7 +322,7 @@ impl Component for LibraryActivity {
                             if !failed {
                                 <progress max="100" value={entry.progress.map(|progress| format!("{progress:.0}"))} aria-label={self.l10n.text("library-activity-progress")} />
                             }
-                        </div>
+                        </column>
                     </MenuItem>
                 }
             });

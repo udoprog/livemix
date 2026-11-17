@@ -764,10 +764,10 @@ impl Library {
                 <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
                 <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
                 if let Some(outcome) = &entry.outcome {
-                    <span class={classes!("status-label", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
+                    <span class={classes!("status-label", "pill", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
                 } else {
-                    <span class="status-label" data-test="library-history-pending">
-                        {operation_icon("arrow-path", true)}
+                    <span class="status-label pill" data-test="library-history-pending">
+                        <icon name="arrow-path" class="inline library-spinner" aria-hidden="true" />
                         {self.l10n.text("library-history-running")}
                     </span>
                     <div class="library-history-detail"><RecordingProgress recording_id={id} compact=true /></div>
@@ -1122,7 +1122,7 @@ impl Library {
         html! {
             <form class="library-relink" data-test="library-relink" onsubmit={link.callback(move |event: SubmitEvent| { event.prevent_default(); Msg::Relink(id) })}>
                 <label class="library-relink-field">
-                    <span>{self.l10n.text("library-relink-path")}</span>
+                    <span class="library-card-meta">{self.l10n.text("library-relink-path")}</span>
                     <input class="input-text" type="text" data-test="library-relink-path" placeholder={self.l10n.text("library-relink-placeholder")} value={relink.path.clone()} oninput={link.callback(|event: InputEvent| Msg::SetRelinkPath(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={link.batch_callback(|event: KeyboardEvent| {
                         if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRelink(None)) } else { None }
                     })} />
@@ -1418,7 +1418,7 @@ impl Library {
 
         html! {
             <article ref={more_anchor.clone()} class={classes!("library-card", selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
-                <div class="library-card-heading">
+                <div class="browse-head" data-test="library-row-heading">
                     {self.selection.mark(id)}
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
@@ -1590,19 +1590,19 @@ impl Library {
                         {self.relink_form(ctx, relink)}
                     }
                     if recording.too_loud {
-                        <section class="library-check-result" data-test="library-too-loud" role="status">
+                        <row class="center wrap gap-lg" data-test="library-too-loud" role="status">
                             <span class="status-label warning">{self.l10n.text("library-too-loud-label")}</span>
                             <span class="library-check-summary">{self.l10n.text("library-too-loud")}</span>
-                        </section>
+                        </row>
                     }
                     if recording.clipped {
-                        <section class="library-check-result" data-test="library-clipped" role="status">
+                        <row class="center wrap gap-lg" data-test="library-clipped" role="status">
                             <span class="status-label warning">{self.l10n.text("library-clipped-label")}</span>
                             <span class="library-check-summary">{self.l10n.text("library-clipped")}</span>
-                        </section>
+                        </row>
                     }
                     if let Some(check) = check {
-                        <section class="library-check-result" data-test="library-check-result" role="status">
+                        <row class="center wrap gap-lg" data-test="library-check-result" role="status">
                             <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
                                 {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
                             </span>
@@ -1636,7 +1636,7 @@ impl Library {
                                     </button>
                                 </div>
                             }
-                        </section>
+                        </row>
                     }
                     <section class="library-history" data-test="library-history">
                         <strong class="section-label">{self.l10n.text("library-history")}</strong>
@@ -1649,7 +1649,7 @@ impl Library {
                                 }
                                 {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
                                 if history_pages > 1 {
-                                    <div class="library-history-pagination" data-test="library-history-pagination">
+                                    <row class="center library-history-pagination" data-test="library-history-pagination">
                                         <button type="button" class="btn library-history-prev" data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
                                             <icon name="chevron-left" aria-hidden="true" />
                                         </button>
@@ -1657,7 +1657,7 @@ impl Library {
                                         <button type="button" class="btn library-history-next" data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
                                             <icon name="chevron-right" aria-hidden="true" />
                                         </button>
-                                    </div>
+                                    </row>
                                 }
                             } else if !history_loading {
                                 <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
@@ -3692,15 +3692,15 @@ impl Component for Library {
                         (!on_item).then_some(Msg::ClearPicks)
                     })}>
                     if let Some(problem) = &self.import_problem {
-                        <div class="library-import-alert">
+                        <row class="center library-import-alert">
                             <ProblemMark message={problem.clone()} test="library-import-problem" />
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
-                        </div>
+                        </row>
                     }
                     if let Some(problem) = &self.move_problem {
-                        <div class="library-import-alert" role="alert" data-test="library-move-problem">
+                        <row class="center library-import-alert" role="alert" data-test="library-move-problem">
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
-                        </div>
+                        </row>
                     }
                     if !self.showing_removed && !self.recordings.is_empty() {
                         <SortHeader
@@ -3721,10 +3721,10 @@ impl Component for Library {
                         } else if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
-                            <p class="library-empty library-loading" role="status" data-test="library-loading">
-                                <icon name="arrow-path" class="library-spinner" aria-hidden="true" />
+                            <row class="center library-empty" role="status" data-test="library-loading">
+                                <icon name="arrow-path" class="hint library-spinner" aria-hidden="true" />
                                 {self.l10n.text("library-loading")}
-                            </p>
+                            </row>
                         } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() && !self.creating_folder {
                             <div class="library-empty-state" data-test="library-none">
                                 <icon name="musical-note" />

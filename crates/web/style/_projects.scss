@@ -24,15 +24,6 @@
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
-.project-row-heading {
-    display: flex;
-    align-items: center;
-    gap: $padding + $padding-xs;
-    min-height: $browse-row-height;
-    padding: 0 $window-inset;
-
-    > form { flex: 1; min-width: 0; padding: 0; border-bottom: none; }
-}
 
 .project-glyph {
     --icon-color: #{$primary-color};
@@ -59,15 +50,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.btn.quiet.project-open {
-    opacity: 0;
-}
-
-.project-row-heading:hover > .project-open,
-.project-row-heading:focus-within > .project-open {
-    opacity: 1;
 }
 
 .error-card.projects-import-problem {

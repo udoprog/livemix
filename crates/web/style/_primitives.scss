@@ -86,6 +86,27 @@ block-row.segmented.tool-band-part {
     pointer-events: var(--overlay-events, none);
 }
 
+.browse-head {
+    display: flex;
+    align-items: center;
+    gap: $padding + $padding-xs;
+    min-height: $browse-row-height;
+    padding: 0 $window-inset;
+
+    &.trailing {
+        padding-inline-end: $padding-sm;
+    }
+
+    > .reveal {
+        opacity: 0;
+    }
+
+    &:hover > .reveal,
+    &:focus-within > .reveal {
+        opacity: 1;
+    }
+}
+
 .well {
     @include well;
 

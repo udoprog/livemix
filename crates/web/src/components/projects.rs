@@ -559,7 +559,7 @@ impl Projects {
 
         html! {
             <article ref={menu_anchor.clone()} class={classes!("project-row", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
-                <div class="project-row-heading">
+                <div class="browse-head">
                     if self.selection.picked().len() > 1 {
                         {self.selection.mark(id)}
                     } else {
@@ -588,7 +588,7 @@ impl Projects {
                         }
                         <span class="sort-cell sort-cell-modified" data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
                         <span class="sort-cell sort-cell-size" data-test="project-lanes" title={detail}>{project.tracks}</span>
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "row-press", "project-open", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
+                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "row-press", "reveal", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
                     }
