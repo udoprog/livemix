@@ -361,6 +361,7 @@ bullet {
 }
 
 menu-item.menu-form {
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: $padding;
     padding: $padding-sm $padding;
