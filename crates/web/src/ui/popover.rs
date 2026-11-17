@@ -1,7 +1,7 @@
 //! Placing a fixed-position popover against whatever opened it, by plinth's
 //! placement.
 
-use plinth::{PopoverAlign, Rect, Side};
+use plinth::{Fit, PopoverAlign, Rect, Side};
 use web_sys::HtmlElement;
 
 use crate::error::{CustomContext, Error, Message};
@@ -9,7 +9,8 @@ use crate::error::{CustomContext, Error, Message};
 /// A window, which is what holds a popover raised from inside one.
 const WINDOW: &str = ".window";
 
-/// Position `popover` just below `anchor`, kept inside the viewport.
+/// Position `popover` just below `anchor`, kept inside the viewport: above it
+/// when only that fits, and slid over it when neither side does.
 pub(crate) fn place(anchor: &HtmlElement, popover: &HtmlElement) -> Result<(), Error> {
     place_within(anchor, popover, None)
 }
@@ -90,16 +91,19 @@ fn place_within(
 
     set("--pop-max-width", (bounds.width - 16.0).max(0.0))?;
 
+    // Its natural height with its borders, whatever max-height cuts it to.
+    let edges = popover.offset_height() - popover.client_height();
     let size = (
         f64::from(popover.offset_width()),
-        f64::from(popover.scroll_height()),
+        f64::from(popover.scroll_height() + edges),
     );
-    let placed = plinth::place(
+    let placed = plinth::place_fit(
         rect_of(anchor),
         size,
         bounds,
         Side::Below,
         PopoverAlign::Start,
+        Fit::Slide,
     );
 
     set("--popover-left", placed.left)?;
