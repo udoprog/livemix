@@ -151,39 +151,3 @@ fn border_box(entry: &ResizeObserverEntry) -> Option<(f64, f64)> {
     let rect = entry.content_rect();
     Some((rect.width(), rect.height()))
 }
-
-/// How wide one element is, for a function component that lays itself out
-/// against its own width. The watch lives as long as the component holding the
-/// hook, and reports `0.0` until the first measurement arrives.
-///
-/// The last reading is kept beside the watch rather than read back off the
-/// state handle: the callback is installed once, on the first render, so the
-/// handle it captured answers with that render's width forever after.
-#[hook]
-pub(crate) fn use_width(node: &NodeRef) -> f64 {
-    let width = use_state(|| 0.0f64);
-    let watch = use_mut_ref(SizeWatch::new);
-    let last = use_mut_ref(|| f64::NAN);
-
-    {
-        let width = width.clone();
-        let node = node.clone();
-        let watch = watch.clone();
-
-        use_effect(move || {
-            watch.borrow_mut().measure(
-                &node,
-                Callback::from(move |measured: f64| {
-                    if *last.borrow() == measured {
-                        return;
-                    }
-
-                    *last.borrow_mut() = measured;
-                    width.set(measured);
-                }),
-            );
-        });
-    }
-
-    *width
-}

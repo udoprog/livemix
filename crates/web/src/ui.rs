@@ -48,7 +48,7 @@ mod session_selector;
 pub(crate) use self::session_selector::SessionSelector;
 
 mod size;
-pub(crate) use self::size::{SizeWatch, device_pixel_ratio, use_width};
+pub(crate) use self::size::{SizeWatch, device_pixel_ratio};
 
 mod ticker;
 pub(crate) use self::ticker::{Ticker, now_ms};

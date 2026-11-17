@@ -5,6 +5,7 @@
 use std::cell::Cell;
 
 use api::TutorialConfig;
+use plinth::use_width;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
@@ -13,7 +14,7 @@ use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::Phrases;
 use crate::state::Global;
-use crate::ui::{PortalHost, markdown, use_width};
+use crate::ui::{PortalHost, markdown};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
