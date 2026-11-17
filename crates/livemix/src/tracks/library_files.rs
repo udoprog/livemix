@@ -36,9 +36,10 @@ impl Work {
 
     /// Run one operation that changes the takes folder.
     ///
-    /// Every caller of [`place`], [`create_folder`], [`rename_folder`],
-    /// [`remove_folder`], or [`super::migrate::run`] uses this admission point
-    /// before it sends the synchronous operation to Tokio's blocking pool.
+    /// Every caller of [`place`], [`create_folder`], [`rename_folder`], or
+    /// [`super::migrate::run`] uses this admission point before it sends the
+    /// synchronous operation to Tokio's blocking pool. Removing a folder holds
+    /// [`Self::lock`] instead, across the recordings it removes.
     pub(crate) fn run<F, R>(
         &self,
         name: &'static str,
@@ -305,40 +306,66 @@ pub(crate) fn rename_folder(
     Ok(())
 }
 
-/// **Remove an empty folder.** A folder that holds a recording or another
-/// folder is kept and refused as [`LibraryRefusal::NotEmpty`], so removing
-/// one never moves or loses anything. A recording in Trash that was filed
-/// here is not in it any more; restoring it makes the folder again.
-pub(crate) fn remove_folder(
+/// **The recordings filed anywhere under `folder` of `owner`'s Library**,
+/// which removing the folder takes with it. Refused as
+/// [`LibraryRefusal::Missing`] for a folder that is not there.
+pub(crate) fn folder_recordings(
     state: &SharedState<'_>,
     owner: Option<ProjectId>,
     folder: &str,
-) -> Result<(), LibraryRefusal> {
+) -> Result<Vec<RecordingId>, LibraryRefusal> {
     if folder.is_empty() {
         return Err(LibraryRefusal::Missing);
     }
 
     check_folder(folder)?;
 
-    let inside = format!("{folder}/");
-    let folders = state.listed_library_folders(owner);
-
-    if !folders.iter().any(|f| f == folder) {
+    if !state
+        .listed_library_folders(owner)
+        .iter()
+        .any(|f| f == folder)
+    {
         return Err(LibraryRefusal::Missing);
     }
 
-    let holds_recordings = state.recordings().lock().values().any(|recording| {
-        recording.project == owner
-            && !recording.removed
-            && !recording.file.is_empty()
-            && (recording.folder == folder || recording.folder.starts_with(&inside))
-    });
+    let inside = format!("{folder}/");
 
-    if holds_recordings || folders.iter().any(|f| f.starts_with(&inside)) {
+    Ok(state
+        .recordings()
+        .lock()
+        .values()
+        .filter(|recording| {
+            recording.project == owner
+                && !recording.removed
+                && !recording.file.is_empty()
+                && (recording.folder == folder || recording.folder.starts_with(&inside))
+        })
+        .map(|recording| recording.id)
+        .collect())
+}
+
+/// **Remove a folder and every folder inside it.** One still holding a
+/// recording is kept and refused as [`LibraryRefusal::NotEmpty`]: the
+/// recordings go first, to Trash or for good (see
+/// `crate::web::remove_library_folder`). A recording in Trash that was filed
+/// here is not in it any more; restoring it makes the folder again.
+pub(crate) fn remove_folder(
+    state: &SharedState<'_>,
+    owner: Option<ProjectId>,
+    folder: &str,
+) -> Result<(), LibraryRefusal> {
+    if !folder_recordings(state, owner, folder)?.is_empty() {
         return Err(LibraryRefusal::NotEmpty);
     }
 
-    state.forget_library_folder(owner, folder);
+    let inside = format!("{folder}/");
+
+    for kept in state.listed_library_folders(owner) {
+        if kept == folder || kept.starts_with(&inside) {
+            state.forget_library_folder(owner, &kept);
+        }
+    }
+
     Ok(())
 }
 

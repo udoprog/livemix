@@ -369,6 +369,14 @@ async fn delete_recording(
     recording_id: api::RecordingId,
 ) -> Option<api::ActionRefusal> {
     let _working = shared.library_work().lock().await;
+    delete_recording_locked(shared, recording_id).await
+}
+
+/// [`delete_recording`] for a caller already holding the Library's work.
+async fn delete_recording_locked(
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> Option<api::ActionRefusal> {
     let Some(recording) = shared.recording(recording_id) else {
         return Some(api::ActionRefusal::Missing);
     };
@@ -405,6 +413,53 @@ async fn delete_recording(
             Some(api::ActionRefusal::Failed)
         }
     }
+}
+
+/// **Remove a folder of the open project's Library with all it holds**, as
+/// one request: every recording filed under it goes as `contents` says, and
+/// then the folder and every folder inside it. Nothing is changed while any
+/// of those recordings is being recorded. A recording that cannot go stops
+/// there, keeping the folders that still hold something.
+async fn remove_library_folder(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    folder: &str,
+    contents: api::FolderContents,
+) -> Option<api::LibraryRefusal> {
+    use crate::tracks::library_files;
+
+    let _working = shared.library_work().lock().await;
+    let owner = shared.open_project_id();
+
+    let recordings = match library_files::folder_recordings(shared, owner, folder) {
+        Ok(recordings) => recordings,
+        Err(refusal) => return Some(refusal),
+    };
+
+    if recordings.iter().any(|&id| recording_is_live(shared, id)) {
+        return Some(api::LibraryRefusal::Busy);
+    }
+
+    for id in recordings {
+        let refusal = match contents {
+            api::FolderContents::Trash => remove_with_history(shared, cache, id).await.refusal,
+            api::FolderContents::Delete => delete_recording_locked(shared, id).await,
+        };
+
+        if let Some(refusal) = refusal {
+            tracing::warn!(?refusal, ?id, ?contents, "Removing a Library folder");
+
+            return Some(match refusal {
+                api::ActionRefusal::Recording | api::ActionRefusal::Busy => {
+                    api::LibraryRefusal::Busy
+                }
+                api::ActionRefusal::Missing => api::LibraryRefusal::Missing,
+                _ => api::LibraryRefusal::Failed,
+            });
+        }
+    }
+
+    library_files::remove_folder(shared, owner, folder).err()
 }
 
 #[cfg(test)]
@@ -518,6 +573,9 @@ mod convert_tests;
 
 #[cfg(test)]
 mod delete_tests;
+
+#[cfg(test)]
+mod folder_tests;
 
 #[cfg(test)]
 mod restore_tests;
@@ -4318,24 +4376,17 @@ impl ws::Handler for MyHandler {
                 };
 
                 let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
                 let folder = request.folder.to_owned();
+                let contents = request.contents;
 
-                let refusal = self
-                    .client
-                    .server()
-                    .shared()
-                    .library_work()
-                    .run("remove-library-folder", move || {
-                        let shared = server.shared();
-                        crate::tracks::library_files::remove_folder(
-                            &shared,
-                            shared.open_project_id(),
-                            &folder,
-                        )
-                    })
-                    .await
-                    .unwrap_or(Err(api::LibraryRefusal::Failed))
-                    .err();
+                let refusal = tokio::spawn(async move {
+                    remove_library_folder(&server.shared_from(origin), &peaks, &folder, contents)
+                        .await
+                })
+                .await
+                .unwrap_or(Some(api::LibraryRefusal::Failed));
 
                 outgoing.write(api::LibraryFolderResponse { refusal });
             }

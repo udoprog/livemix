@@ -3734,10 +3734,25 @@ pub struct RenameLibraryFolderRequest {
     pub name: String,
 }
 
-/// Remove the empty folder at `folder`. Nothing is deleted.
+/// What becomes of the recordings in a Library folder being removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum FolderContents {
+    /// Each goes to Trash, as [`RemoveRecordingRequest`] sends one.
+    Trash,
+    /// Each has its audio deleted for good, as [`DeleteRecordingRequest`]
+    /// deletes one.
+    Delete,
+}
+
+/// **Remove the folder at `folder` of the open project's Library**, with
+/// every folder inside it and every recording filed anywhere under it, those
+/// going as `contents` says. Refused as [`LibraryRefusal::Busy`], with
+/// nothing changed, while any of them is being recorded.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveLibraryFolderRequest {
     pub folder: String,
+    pub contents: FolderContents,
 }
 
 /// Whether a folder change was made, and why not when it was not.

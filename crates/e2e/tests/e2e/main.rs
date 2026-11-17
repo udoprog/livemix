@@ -809,6 +809,7 @@ e2e::harness! {
         trash_from_file_keeps_single_delete_and_empty_actions,
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
+        a_folder_with_recordings_is_removed_or_deleted_from_its_menu,
         a_recording_removed_without_its_audio_is_in_trash,
         trash_names_a_recording_as_the_library_does,
         trash_sorts_by_its_column_headings,

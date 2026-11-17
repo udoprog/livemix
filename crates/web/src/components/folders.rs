@@ -760,46 +760,72 @@ pub(crate) struct FolderMenuProps {
     pub(crate) test: AttrValue,
     pub(crate) folder: AttrValue,
     pub(crate) at: (f64, f64),
-    /// Whether nothing is filed in the folder, which is the only way it can
-    /// be removed.
+    /// Whether nothing is filed in the folder, which without `remove_cost` is
+    /// the only way it can be removed.
     pub(crate) empty: bool,
+    /// What removing the folder takes with it, as the host words it. With it
+    /// the folder can be removed whatever it holds.
+    #[prop_or_default]
+    pub(crate) remove_cost: Option<AttrValue>,
+    /// What deleting the folder and its audio from the disk costs, and the
+    /// press that does it; none where there is nothing to delete.
+    #[prop_or_default]
+    pub(crate) delete: Option<(AttrValue, Callback<()>)>,
     pub(crate) onrename: Callback<()>,
     pub(crate) onremove: Callback<()>,
     pub(crate) onclose: Callback<()>,
 }
 
-/// **What can be done to one folder.** Only an empty folder can be removed,
-/// so removing one never moves or loses what is filed; it still asks first,
-/// as every removal does.
+#[derive(Clone, Copy, PartialEq)]
+enum Confirming {
+    Remove,
+    Delete,
+}
+
+/// **What can be done to one folder.** Where the host says what removing it
+/// takes with it, it can be removed whatever it holds, and its audio deleted
+/// from the disk; otherwise only an empty folder can be removed, so removing
+/// one never moves or loses what is filed. Either way it asks first, saying
+/// exactly what goes.
 #[function_component]
 pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
     let l10n = use_ctx::<Phrases>();
     let test = &props.test;
-    let confirming = use_state(|| false);
+    let confirming = use_state(|| None::<Confirming>);
     let remove_anchor = use_node_ref();
+    let delete_anchor = use_node_ref();
 
     let onrename = {
         let onrename = props.onrename.clone();
         Callback::from(move |_: MouseEvent| onrename.emit(()))
     };
 
-    let onarm = {
+    let arm = |what: Confirming| {
         let confirming = confirming.clone();
-        Callback::from(move |_: MouseEvent| confirming.set(true))
+        Callback::from(move |_: MouseEvent| confirming.set(Some(what)))
     };
-
-    let onconfirm = props.onremove.clone();
 
     let oncancel = {
         let confirming = confirming.clone();
-        Callback::from(move |()| confirming.set(false))
+        Callback::from(move |()| confirming.set(None))
     };
 
-    let remove_hint = if props.empty {
+    let removable = props.empty || props.remove_cost.is_some();
+
+    let remove_hint = if props.remove_cost.is_some() {
+        l10n.text("folder-remove-all-hint")
+    } else if props.empty {
         l10n.text("folder-remove-hint")
     } else {
         l10n.text("folder-remove-not-empty")
     };
+
+    let remove_cost = props
+        .remove_cost
+        .clone()
+        .unwrap_or_else(|| l10n.text("folder-remove-cost").into());
+
+    let folder = || args([("folder", props.folder.to_string())]);
 
     html! {
         <>
@@ -807,20 +833,37 @@ pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
                 <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} title={l10n.text("folder-rename-hint")} onclick={onrename}>
                     <icon name="pencil" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-rename")}
                 </MenuItem>
-                <MenuItem node_ref={remove_anchor.clone()} danger=true opens=true disabled={!props.empty} test={AttrValue::from(format!("{test}-remove-folder"))} title={remove_hint} onclick={onarm}>
+                <MenuItem node_ref={remove_anchor.clone()} danger=true opens=true disabled={!removable} test={AttrValue::from(format!("{test}-remove-folder"))} title={remove_hint} onclick={arm(Confirming::Remove)}>
                     <icon name="folder-minus" class="menu-glyph danger" aria-hidden="true" />{l10n.text("folder-remove")}
                 </MenuItem>
+                if props.delete.is_some() {
+                    <MenuItem node_ref={delete_anchor.clone()} danger=true opens=true test={AttrValue::from(format!("{test}-delete-folder"))} title={l10n.text("folder-delete-hint")} onclick={arm(Confirming::Delete)}>
+                        <icon name="x-circle" class="menu-glyph danger" aria-hidden="true" />{l10n.text("folder-delete")}
+                    </MenuItem>
+                }
             </ContextMenu>
-            if *confirming && props.empty {
+            if *confirming == Some(Confirming::Remove) && removable {
                 <Confirm
                     icon="folder-minus"
-                    prompt={l10n.msg("folder-remove-prompt", &args([("folder", props.folder.to_string())]))}
-                    cost={l10n.text("folder-remove-cost")}
+                    prompt={l10n.msg("folder-remove-prompt", &folder())}
+                    cost={remove_cost}
                     action={l10n.text("folder-remove")}
                     anchor={remove_anchor}
-                    {onconfirm}
-                    {oncancel}
+                    onconfirm={props.onremove.clone()}
+                    oncancel={oncancel.clone()}
                     test={AttrValue::from(format!("{test}-remove-folder-confirm"))}
+                />
+            }
+            if let (Some(Confirming::Delete), Some((cost, ondelete))) = (*confirming, props.delete.clone()) {
+                <Confirm
+                    icon="x-circle"
+                    prompt={l10n.msg("folder-delete-prompt", &folder())}
+                    {cost}
+                    action={l10n.text("folder-delete")}
+                    anchor={delete_anchor}
+                    onconfirm={ondelete}
+                    {oncancel}
+                    test={AttrValue::from(format!("{test}-delete-folder-confirm"))}
                 />
             }
         </>

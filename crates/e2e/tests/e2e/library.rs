@@ -1267,7 +1267,9 @@ pub async fn a_library_recording_shows_check_history(
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
-    let row = driver.find_nth("[data-test='library-row-heading']", 0).await?;
+    let row = driver
+        .find_nth("[data-test='library-row-heading']", 0)
+        .await?;
     driver.delay_websocket_sends(1_500).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
@@ -1494,9 +1496,12 @@ pub async fn library_logical_folders_can_be_managed(
         .await?;
     driver
         .wait_count(
-            "[data-test='library-remove-folder'][aria-disabled='true']",
+            "[data-test='library-remove-folder']:not([aria-disabled='true'])",
             1,
         )
+        .await?;
+    driver
+        .wait_count("[data-test='library-delete-folder']", 1)
         .await?;
     driver.close_menu().await?;
 
@@ -2372,7 +2377,9 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
-    let row = driver.find_nth("[data-test='library-row-heading']", 0).await?;
+    let row = driver
+        .find_nth("[data-test='library-row-heading']", 0)
+        .await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
     let copy = driver

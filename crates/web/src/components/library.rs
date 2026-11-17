@@ -5,6 +5,7 @@
 //! Loaded on open or refresh. File history is requested when needed;
 //! playback and operation failures share the desk's live feedback.
 
+use crate::components::library_removal::Going;
 use crate::components::{ActionRow, SelectionBar};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -138,7 +139,7 @@ pub(crate) enum Msg {
     CancelCreateFolder,
     CreateFolder,
     RenameFolder(String, String),
-    RemoveFolder(String),
+    RemoveFolder(String, api::FolderContents),
     /// Name a new folder in place, inside the folder given.
     BeginAddFolder(String),
     /// Show the Removed view, or the recordings again.
@@ -2083,14 +2084,26 @@ impl Library {
         };
         let rename = folder.clone();
         let remove = folder.clone();
+        let delete = folder.clone();
+        let going = Going::of_folders(
+            &self.l10n,
+            &[folder.as_str()],
+            &self.folders(),
+            &self.recordings,
+        );
+        let ondelete = ctx
+            .link()
+            .callback(move |()| Msg::RemoveFolder(delete.clone(), api::FolderContents::Delete));
         html! {
             <FolderMenu
                 test="library"
                 folder={folder.clone()}
                 at={*at}
                 empty={self.folder_is_empty(folder)}
+                remove_cost={Some(AttrValue::from(going.cost(&self.l10n, api::FolderContents::Trash)))}
+                delete={going.has_recordings().then(|| (AttrValue::from(going.cost(&self.l10n, api::FolderContents::Delete)), ondelete))}
                 onrename={ctx.link().callback(move |()| Msg::EditFolder(rename.clone()))}
-                onremove={ctx.link().callback(move |()| Msg::RemoveFolder(remove.clone()))}
+                onremove={ctx.link().callback(move |()| Msg::RemoveFolder(remove.clone(), api::FolderContents::Trash))}
                 onclose={ctx.link().callback(|()| Msg::FolderMenu(None))}
             />
         }
@@ -3131,7 +3144,7 @@ impl Component for Library {
                 }
                 true
             }
-            Msg::RemoveFolder(folder) => {
+            Msg::RemoveFolder(folder, contents) => {
                 self.folder_menu = None;
                 let folder = folder.trim().to_string();
                 if folder.is_empty() {
@@ -3142,14 +3155,17 @@ impl Component for Library {
                     .map_or(String::new(), |(parent, _)| parent.to_owned());
                 self.global.remove_library_folder(
                     folder.clone(),
+                    contents,
                     ctx.link()
                         .callback(|refusal: Option<api::LibraryRefusal>| match refusal {
                             Some(refusal) => Msg::MoveRefused(refusal),
                             None => Msg::Reread,
                         }),
                 );
-                self.created_folders.retain(|existing| existing != &folder);
-                if self.filter == folder {
+                let inside = format!("{folder}/");
+                self.created_folders
+                    .retain(|existing| existing != &folder && !existing.starts_with(&inside));
+                if self.filter == folder || self.filter.starts_with(&inside) {
                     self.open_folder(parent);
                 }
                 true

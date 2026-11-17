@@ -145,6 +145,7 @@ pub(crate) mod library_activity;
 pub(crate) use self::library_activity::LibraryActivity;
 
 mod library_names;
+mod library_removal;
 pub(crate) use self::library_names::synced_recording_name;
 
 mod library_import;

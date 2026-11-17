@@ -7880,13 +7880,15 @@ impl Global {
         self.library_folder_request(api::RenameLibraryFolderRequest { folder, name }, done);
     }
 
-    /// Remove a folder, moving what it holds up a level.
+    /// Remove a folder with everything in it, its recordings going as
+    /// `contents` says.
     pub(crate) fn remove_library_folder(
         &self,
         folder: String,
+        contents: api::FolderContents,
         done: Callback<Option<api::LibraryRefusal>>,
     ) {
-        self.library_folder_request(api::RemoveLibraryFolderRequest { folder }, done);
+        self.library_folder_request(api::RemoveLibraryFolderRequest { folder, contents }, done);
     }
 
     fn library_folder_request<T>(&self, body: T, done: Callback<Option<api::LibraryRefusal>>)

@@ -3023,6 +3023,34 @@ folder-remove-hint = Remove this empty folder.
 folder-remove-not-empty = Only an empty folder can be removed. Move out what is in it first.
 folder-remove-prompt = Remove the folder { $folder }?
 folder-remove-cost = The folder is empty, so nothing else is removed.
+folder-remove-all-hint = Remove this folder with everything in it. Its recordings go to Trash.
+folder-delete = Delete from disk
+folder-delete-hint = Delete this folder and the audio of every recording in it from the disk for good.
+folder-delete-prompt = Delete the folder { $folder } from the disk?
+folder-going-folders = { $count ->
+        [one] 1 folder
+       *[other] { $count } folders
+    }
+folder-going-recordings = { $count ->
+        [one] 1 recording
+       *[other] { $count } recordings
+    }
+folder-going-both = { $folders } and { $recordings }
+folder-going-more = { $names } and { $count } more
+folder-going-removed = Also removed: { $what }.
+folder-going-removed-named = Also removed: { $what }: { $names }.
+folder-going-deleted = Also deleted: { $what }.
+folder-going-deleted-named = Also deleted: { $what }: { $names }.
+folder-remove-trash-cost = The recordings go to Trash, where their audio files stay until you delete them, and they can be restored from there.
+folder-delete-cost = Their audio is deleted for good and cannot be brought back.
+folder-remove-takes = { $count ->
+        [one] 1 take on the lanes still plays them. It will show as broken until the recordings are restored from Trash.
+       *[other] { $count } takes on the lanes still play them. They will show as broken until the recordings are restored from Trash.
+    }
+folder-delete-takes = { $count ->
+        [one] 1 take on the lanes still plays them. It will show as broken for good.
+       *[other] { $count } takes on the lanes still play them. They will show as broken for good.
+    }
 folder-rename-hint = Give this folder another name.
 folder-move-to = Move to { $folder }
 selection-count = { $count } selected
