@@ -1,7 +1,7 @@
 //! What the server has been saying about itself, without going and finding a
 //! file.
 
-use crate::components::Well;
+use crate::components::{ToolBand, Well};
 use std::collections::VecDeque;
 
 use wasm_bindgen::JsValue;
@@ -346,7 +346,7 @@ impl Component for Logs {
             <column class="logs-page">
                 {self.command_bar(ctx, level)}
 
-                <div class="logs-bar">
+                <div class={ToolBand::new().search().classes()}>
                     <TextInput
                         value={self.search.clone()}
                         placeholder={self.l10n.text("logs-search")}

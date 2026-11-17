@@ -12,19 +12,6 @@
     min-height: 0;
 }
 
-block-row.segmented.tracks-bar-part {
-    @include bare-blocks;
-
-    > block {
-        @include control-min-width;
-    }
-}
-
-.tracks-bar-part + .tracks-bar-part {
-    padding-inline-start: $padding-lg;
-    box-shadow: inset $ring-width 0 0 0 $border-color;
-}
-
 .tracks-zoom {
     margin-left: auto;
 

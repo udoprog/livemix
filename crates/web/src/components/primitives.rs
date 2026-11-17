@@ -8,20 +8,60 @@ use yew::prelude::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ToolBand {
     chrome: bool,
+    search: bool,
 }
 
 impl ToolBand {
     pub(crate) const fn new() -> Self {
-        Self { chrome: false }
+        Self {
+            chrome: false,
+            search: false,
+        }
     }
 
     /// Standing on the window chrome tint with a rule under it.
     pub(crate) const fn chrome(self) -> Self {
-        Self { chrome: true }
+        Self {
+            chrome: true,
+            ..self
+        }
+    }
+
+    /// Standing over a list as its filter, with the search field taking the
+    /// room left.
+    pub(crate) const fn search(self) -> Self {
+        Self {
+            search: true,
+            ..self
+        }
     }
 
     pub(crate) fn classes(self) -> Classes {
-        classes!("tool-band", self.chrome.then_some("chrome"))
+        classes!(
+            "tool-band",
+            self.chrome.then_some("chrome"),
+            self.search.then_some("search")
+        )
+    }
+}
+
+/// One group of controls in a [`ToolBand`], ruled off from the group before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ToolBandPart {
+    ruled: bool,
+}
+
+impl ToolBandPart {
+    pub(crate) const fn new() -> Self {
+        Self { ruled: false }
+    }
+
+    pub(crate) const fn ruled(self) -> Self {
+        Self { ruled: true }
+    }
+
+    pub(crate) fn classes(self) -> Classes {
+        classes!("tool-band-part", self.ruled.then_some("ruled"))
     }
 }
 
@@ -109,6 +149,19 @@ mod tests {
         assert_eq!(
             ToolBand::new().chrome().classes().to_string(),
             "tool-band chrome"
+        );
+        assert_eq!(
+            ToolBand::new().search().classes().to_string(),
+            "tool-band search"
+        );
+    }
+
+    #[test]
+    fn tool_band_part_modifiers() {
+        assert_eq!(ToolBandPart::new().classes().to_string(), "tool-band-part");
+        assert_eq!(
+            ToolBandPart::new().ruled().classes().to_string(),
+            "tool-band-part ruled"
         );
     }
 

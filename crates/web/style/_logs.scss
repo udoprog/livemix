@@ -6,14 +6,6 @@
     min-height: 0;
 }
 
-.logs-bar {
-    @include toolbar;
-
-    > .joined {
-        flex: 1 1 auto;
-    }
-}
-
 .log-line {
     padding: $padding-xs $window-inset;
     line-height: 1.5;

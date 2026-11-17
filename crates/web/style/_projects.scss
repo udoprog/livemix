@@ -67,11 +67,6 @@
     white-space: nowrap;
 }
 
-.projects-sort-header {
-    --sort-lead: #{14px + $padding + $padding-xs};
-    --sort-trail: #{$row-press-height + $padding + $padding-xs};
-}
-
 .btn.quiet.project-open {
     opacity: 0;
 }

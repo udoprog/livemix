@@ -6,16 +6,6 @@
     min-height: 0;
 }
 
-.control-list-bar {
-    @include toolbar;
-
-    font-size: $font-size-form;
-
-    > .joined {
-        flex: 1 1 auto;
-    }
-}
-
 .value-select.control-list-family {
     flex: 0 0 12em;
 }

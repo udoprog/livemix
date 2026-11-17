@@ -15,6 +15,29 @@
         background: $window-chrome-color;
         box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
     }
+
+    &.search {
+        font-size: $font-size-form;
+
+        > .joined {
+            flex: 1 1 auto;
+        }
+    }
+}
+
+block-row.segmented.tool-band-part {
+    @include bare-blocks;
+
+    > block {
+        @include control-min-width;
+    }
+}
+
+@media (min-width: 40rem) {
+    .tool-band-part.ruled {
+        padding-inline-start: $padding-lg;
+        box-shadow: inset $ring-width 0 0 0 $border-color;
+    }
 }
 
 .section-head {

@@ -99,7 +99,6 @@
 }
 
 
-.library-sort-header { --sort-lead: #{$row-press-height + $padding + $padding-xs + $padding-sm}; }
 .library-recording-name { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-recording-playback[draggable=true] { cursor: grab; }
 .library-details-panel {
@@ -330,4 +329,3 @@
     text-align: start;
     cursor: pointer;
 }
-.library-removed-sort-header { --sort-lead: #{$padding-lg - $window-inset}; --sort-trail: #{$padding-sm - $window-inset}; }

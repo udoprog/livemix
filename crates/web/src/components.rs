@@ -49,7 +49,7 @@ mod layout;
 pub(crate) use self::layout::{col, col_with, row_with};
 
 mod primitives;
-pub(crate) use self::primitives::{ActionRow, SectionHead, ToolBand, Well};
+pub(crate) use self::primitives::{ActionRow, SectionHead, ToolBand, ToolBandPart, Well};
 
 mod fader;
 pub(crate) use self::fader::{Fader, Scale};
@@ -338,7 +338,7 @@ mod shortcuts;
 pub(crate) use self::shortcuts::Shortcuts;
 
 mod sort_order;
-pub(crate) use self::sort_order::{Sort, SortHeader};
+pub(crate) use self::sort_order::{Sort, SortHeader, SortInset};
 
 mod note;
 pub(crate) use self::note::Note;

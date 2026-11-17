@@ -15,7 +15,7 @@ use crate::Global;
 use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::{when, when_short};
 use crate::components::settings::size;
-use crate::components::{Confirm, Sort, SortHeader};
+use crate::components::{Confirm, Sort, SortHeader, SortInset};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
@@ -464,7 +464,7 @@ impl Component for LibraryRemoved {
                 } else {
                     <SortHeader
                         test="library-removed"
-                        class="library-removed-sort-header"
+                        inset={SortInset::Removed}
                         sort={self.order}
                         modified={self.l10n.text("retired-column-removed")}
                         size={self.l10n.text("retired-column-size")}

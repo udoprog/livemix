@@ -6,7 +6,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::address_field::strip_look;
-use crate::components::{Choice, ControlAddress, ControlAddressExt, Select, Swatch, TextInput};
+use crate::components::{
+    Choice, ControlAddress, ControlAddressExt, Select, Swatch, TextInput, ToolBand,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
@@ -601,7 +603,7 @@ impl Component for ControlList {
 
         html! {
             <column class="control-list-page">
-                <div class="control-list-bar">
+                <div class={ToolBand::new().search().classes()}>
                     <TextInput
                         value={self.search.clone()}
                         placeholder={self.l10n.text("controls-search")}

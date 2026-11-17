@@ -188,7 +188,28 @@ pub(crate) struct SortHeaderProps {
     pub(crate) size: AttrValue,
     pub(crate) onsort: Callback<Sort>,
     #[prop_or_default]
-    pub(crate) class: Classes,
+    pub(crate) inset: SortInset,
+}
+
+/// How far the headings are set in to stand over the list's columns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SortInset {
+    #[default]
+    Flush,
+    Library,
+    Projects,
+    Removed,
+}
+
+impl SortInset {
+    fn class(self) -> Option<&'static str> {
+        match self {
+            Self::Flush => None,
+            Self::Library => Some("inset-library"),
+            Self::Projects => Some("inset-projects"),
+            Self::Removed => Some("inset-removed"),
+        }
+    }
 }
 
 /// **The headings over a browsing list's columns**. A press on one orders
@@ -234,7 +255,7 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
     };
 
     html! {
-        <div class={classes!("sort-header", props.class.clone())} data-test={format!("{}-sort-header", props.test)}>
+        <div class={classes!("sort-header", props.inset.class())} data-test={format!("{}-sort-header", props.test)}>
             {heading(SortColumn::Name, l10n.text("sort-column-name").into())}
             {heading(SortColumn::Modified, props.modified.clone())}
             {heading(SortColumn::Size, props.size.clone())}
@@ -244,7 +265,15 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use super::{Sort, SortColumn};
+    use super::{Sort, SortColumn, SortInset};
+
+    #[test]
+    fn inset_classes() {
+        assert_eq!(SortInset::Flush.class(), None);
+        assert_eq!(SortInset::Library.class(), Some("inset-library"));
+        assert_eq!(SortInset::Projects.class(), Some("inset-projects"));
+        assert_eq!(SortInset::Removed.class(), Some("inset-removed"));
+    }
 
     fn sorted(column: SortColumn, descending: bool) -> Vec<&'static str> {
         let mut items = vec![
