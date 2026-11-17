@@ -230,32 +230,6 @@
         --overlay-tint: #{$row-selected-color};
     }
 }
-.library-import-row {
-    display: flex;
-    align-items: center;
-    gap: $padding + $padding-xs;
-    width: 100%;
-    min-width: 0;
-    min-height: $browse-row-height;
-    padding: 0 $padding-lg;
-    border: 0;
-    border-radius: $border-radius-xl;
-    background: transparent;
-    color: $text-color;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-
-    @include browse-row;
-
-    &:focus-visible {
-        outline: 2px solid $primary-color;
-        outline-offset: -2px;
-    }
-}
-.library-import-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.library-import-folder { min-width: 0; overflow: hidden; color: $hint-color; font-size: $font-size-detail; text-overflow: ellipsis; white-space: nowrap; }
-.library-import-refusal { margin: 0; padding: 0 $padding-lg; color: $danger-color; font-size: $font-size-detail; }
 .library-removed-name {
     display: flex;
     flex-direction: column;

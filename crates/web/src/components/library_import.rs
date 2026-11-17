@@ -10,6 +10,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Note;
 use crate::components::library_names::recording_name;
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -169,31 +170,31 @@ impl Component for LibraryImport {
 
         let body = match (&self.source, &self.recordings, &self.projects) {
             (Some(_), Some(recordings), _) if recordings.is_empty() => html! {
-                <p class="folder-empty" data-test="library-import-from-none">{self.l10n.text("library-import-from-none")}</p>
+                <p class="empty-note" data-test="library-import-from-none">{self.l10n.text("library-import-from-none")}</p>
             },
             (Some(_), Some(recordings), _) => {
                 let mut ordered = recordings.iter().collect::<Vec<_>>();
                 ordered.sort_by_cached_key(|r| recording_name(&self.l10n, r).to_lowercase());
 
                 html! {
-                    <div class="library-import-list" data-test="library-import-recordings">
+                    <column class="gap-none" data-test="library-import-recordings">
                         {for ordered.into_iter().map(|recording| {
                             let id = recording.recording_id;
                             let name = recording_name(&self.l10n, recording);
 
                             html! {
-                                <button key={id.to_string()} type="button" class="library-import-row" data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
+                                <button key={id.to_string()} type="button" class="pick-row" data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
                                     <icon name="musical-note" aria-hidden="true" />
-                                    <span class="library-import-name">{name}</span>
-                                    <span class="library-import-folder">{recording.folder.clone()}</span>
+                                    <span class="pick-row-name">{name}</span>
+                                    <span class="pick-row-detail">{recording.folder.clone()}</span>
                                 </button>
                             }
                         })}
-                    </div>
+                    </column>
                 }
             }
             (Some(_), None, _) | (None, _, None) => html! {
-                <p class="folder-empty" role="status">{self.l10n.text("library-loading")}</p>
+                <p class="empty-note" role="status">{self.l10n.text("library-loading")}</p>
             },
             (None, _, Some(projects)) => {
                 let mut others = projects
@@ -208,41 +209,44 @@ impl Component for LibraryImport {
                 };
 
                 html! {
-                    <div class="library-import-list" data-test="library-import-projects">
-                        <button type="button" class="library-import-row" data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
+                    <column class="gap-none" data-test="library-import-projects">
+                        <button type="button" class="pick-row" data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
                             <icon name="archive-box" aria-hidden="true" />
-                            <span class="library-import-name">{self.l10n.text("library-import-from-unowned")}</span>
+                            <span class="pick-row-name">{self.l10n.text("library-import-from-unowned")}</span>
                         </button>
                         {for others.into_iter().map(|project| {
                             let source = Source { project: Some(project.project_id), title: project.name.clone().into() };
 
                             html! {
-                                <button key={project.project_id.to_string()} type="button" class="library-import-row" data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
+                                <button key={project.project_id.to_string()} type="button" class="pick-row" data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
                                     <icon name="folder-open" aria-hidden="true" />
-                                    <span class="library-import-name">{project.name.clone()}</span>
+                                    <span class="pick-row-name">{project.name.clone()}</span>
                                 </button>
                             }
                         })}
-                    </div>
+                    </column>
                 }
             }
         };
 
         html! {
-            <section class="library-import" data-test="library-import-from-view">
-                <div class="library-import-heading">
+            <column class="gap-sm" data-test="library-import-from-view">
+                <div class="browse-head">
                     <button type="button" class="btn quiet row-press" data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
                     </button>
-                    <icon name="arrow-down-on-square" class="library-import-glyph" aria-hidden="true" />
-                    <strong class="library-import-title">{title}</strong>
+                    <icon name="arrow-down-on-square" aria-hidden="true" />
+                    <strong class="fill">{title}</strong>
                 </div>
-                <p class="library-import-hint">{self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })}</p>
+                <Note class="inset" text={self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })} />
                 if let Some(key) = self.problem {
-                    <p class="library-import-refusal" role="alert" data-test="library-import-from-problem">{self.l10n.text(key)}</p>
+                    <div class="error-card" role="alert" data-test="library-import-from-problem">
+                        <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
+                        <span class="error-card-text">{self.l10n.text(key)}</span>
+                    </div>
                 }
                 {body}
-            </section>
+            </column>
         }
     }
 }
