@@ -184,10 +184,10 @@ impl Component for LibraryImport {
                             let name = recording_name(&self.l10n, recording);
 
                             html! {
-                                <button key={id.to_string()} type="button" class="pick-row" data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
+                                <button key={id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
                                     <icon name="musical-note" class="row-glyph" aria-hidden="true" />
-                                    <span class="pick-row-name">{name}</span>
-                                    <span class="pick-row-detail">{recording.folder.clone()}</span>
+                                    <span class={plinth::class::PICK_ROW_NAME}>{name}</span>
+                                    <span class={plinth::class::PICK_ROW_DETAIL}>{recording.folder.clone()}</span>
                                 </button>
                             }
                         })}
@@ -211,17 +211,17 @@ impl Component for LibraryImport {
 
                 html! {
                     <div class={stack(Gap::None)} data-test="library-import-projects">
-                        <button type="button" class="pick-row" data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
+                        <button type="button" class={plinth::class::PICK_ROW} data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
                             <icon name="archive-box" class="row-glyph" aria-hidden="true" />
-                            <span class="pick-row-name">{self.l10n.text("library-import-from-unowned")}</span>
+                            <span class={plinth::class::PICK_ROW_NAME}>{self.l10n.text("library-import-from-unowned")}</span>
                         </button>
                         {for others.into_iter().map(|project| {
                             let source = Source { project: Some(project.project_id), title: project.name.clone().into() };
 
                             html! {
-                                <button key={project.project_id.to_string()} type="button" class="pick-row" data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
+                                <button key={project.project_id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
                                     <icon name="folder-open" class="row-glyph" aria-hidden="true" />
-                                    <span class="pick-row-name">{project.name.clone()}</span>
+                                    <span class={plinth::class::PICK_ROW_NAME}>{project.name.clone()}</span>
                                 </button>
                             }
                         })}

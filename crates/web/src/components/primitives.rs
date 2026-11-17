@@ -1,7 +1,6 @@
 //! The shared structures above `<row>`/`<column>`: a section head, a
 //! selection bar and a well, each with its modifiers.
 
-use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 /// A group of a band's controls that holds blocks: they stand bare in the
@@ -63,19 +62,11 @@ pub(crate) struct SelectionBar {
 }
 
 impl SelectionBar {
-    pub(crate) fn classes(&self) -> Classes {
-        classes!("selection-bar", self.inset.then_some("inset"))
-    }
-
     pub(crate) fn render(self, onkeydown: Callback<KeyboardEvent>) -> Html {
-        let classes = self.classes();
-
         html! {
-            <div class={classes} data-test={self.test} {onkeydown}>
-                <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
-                    <span class="fill selection-count" data-test={self.count_test} role="status">{self.count}</span>
-                    {self.actions}
-                </div>
+            <div class={plinth::selection_bar(false, self.inset, false)} data-test={self.test} {onkeydown}>
+                <span class={plinth::class::SELECTION_BAR_COUNT} data-test={self.count_test} role="status">{self.count}</span>
+                {self.actions}
             </div>
         }
     }
@@ -116,17 +107,6 @@ mod tests {
             ..SectionHead::default()
         };
         assert_eq!(head.title_classes().to_string(), "section-head-title");
-    }
-
-    #[test]
-    fn selection_bar_modifiers() {
-        let bar = SelectionBar::default();
-        assert_eq!(bar.classes().to_string(), "selection-bar");
-        let bar = SelectionBar {
-            inset: true,
-            ..SelectionBar::default()
-        };
-        assert_eq!(bar.classes().to_string(), "selection-bar inset");
     }
 
     #[test]
