@@ -61,6 +61,8 @@ const HISTORY_PAGE_SIZE: usize = 10;
 /// what a folder here takes. A lane takes a different kind, which only a
 /// recording with audio to place also carries.
 const CARRIES: &str = "application/x-livemix-filed-recording";
+/// Folders carried by a drag, one to a line.
+const CARRIES_FOLDERS: &str = "application/x-livemix-filed-folder";
 
 /// **What an explicit, loss-accepting repair would discard, and the token
 /// that binds accepting it to this exact check** -- `Some` only when the
@@ -149,6 +151,8 @@ pub(crate) enum Msg {
     ArmDeleteSelected,
     /// Pick a folder along with the rest of the selection, or take it away.
     PickFolder(String),
+    /// Move folders, with all they hold, into a folder.
+    MoveFolders(Vec<String>, String),
     /// Remove or delete the selected folders and recordings together.
     RemoveSelection(api::FolderContents),
     CancelSelection,
@@ -455,6 +459,15 @@ const ROWS_STEP: usize = 400;
 /// How long a burst of recording updates is let run before the rows are
 /// brought in line with them, once.
 const SYNC_AFTER_MS: i32 = 50;
+
+/// The folders a drag carried, one to a line.
+fn unfolders(carried: &str) -> Vec<String> {
+    carried
+        .lines()
+        .filter(|folder| !folder.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
 
 fn moved(refusal: Option<api::LibraryRefusal>) -> Msg {
     match refusal {
@@ -1413,9 +1426,15 @@ impl Library {
             (!on_control && playable && !key_busy).then_some(Msg::Play(id))
         });
         let carrying = carried(&self.selection.acting_on(id));
+        let carrying_folders =
+            (selected && !self.folder_picks.is_empty()).then(|| self.folder_picks.join("\n"));
         let ondragstart = Callback::from(move |event: DragEvent| {
             if let Some(data) = event.data_transfer() {
                 _ = data.set_data(CARRIES, &carrying);
+
+                if let Some(folders) = &carrying_folders {
+                    _ = data.set_data(CARRIES_FOLDERS, folders);
+                }
 
                 if placeable {
                     _ = data.set_data(RECORDING, &id.to_string());
@@ -2126,6 +2145,8 @@ impl Library {
                 onfile={link.callback(move |carried: String| {
                     Msg::FileMany(uncarried(&carried), file.clone())
                 })}
+                moves={CARRIES_FOLDERS}
+                onmove={link.callback({ let into = folder.clone(); move |carried: String| Msg::MoveFolders(unfolders(&carried), into.clone()) })}
             >
                 {for adding}
                 {for inside.into_iter().map(|child| {
@@ -2157,6 +2178,9 @@ impl Library {
                             renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}
                             carries={CARRIES}
                             onfile={link.callback(move |carried: String| Msg::FileMany(uncarried(&carried), file.clone()))}
+                            moves={CARRIES_FOLDERS}
+                            onmove={link.callback({ let into = child.clone(); move |carried: String| Msg::MoveFolders(unfolders(&carried), into.clone()) })}
+                            ondrag={Some(self.folder_drag(&child))}
                         >{for adding.then(|| self.folder_editor(ctx))}</Folder>
                     }
                 })}
@@ -2164,6 +2188,29 @@ impl Library {
                 {for recordings.into_iter().take(self.row_limit).map(|recording| self.row(ctx, recording))}
             </Folder>
         }
+    }
+
+    /// What a drag started on the folder `child` carries: the picked folders
+    /// when it is one of them, and the picked recordings with them.
+    fn folder_drag(&self, child: &str) -> Callback<DragEvent> {
+        let folders = if self.folder_picks.iter().any(|p| p == child) {
+            self.folder_picks.join("\n")
+        } else {
+            child.to_owned()
+        };
+        let recordings = (self.folder_picks.iter().any(|p| p == child)
+            && !self.selection.is_empty())
+        .then(|| carried(self.selection.picked()));
+
+        Callback::from(move |event: DragEvent| {
+            if let Some(data) = event.data_transfer() {
+                _ = data.set_data(CARRIES_FOLDERS, &folders);
+
+                if let Some(recordings) = &recordings {
+                    _ = data.set_data(CARRIES, recordings);
+                }
+            }
+        })
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -3097,6 +3144,61 @@ impl Component for Library {
                 if !showing {
                     self.ask(ctx);
                 }
+                true
+            }
+            Msg::MoveFolders(folders, into) => {
+                let inside = |folder: &str, of: &str| {
+                    folder
+                        .strip_prefix(of)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                };
+
+                let roots = folders
+                    .iter()
+                    .filter(|folder| !folders.iter().any(|of| inside(folder, of)))
+                    .collect::<Vec<_>>();
+
+                if roots
+                    .iter()
+                    .any(|root| **root == into || inside(&into, root))
+                {
+                    self.move_problem =
+                        Some(library_refusal(&self.l10n, api::LibraryRefusal::Inside));
+                    return true;
+                }
+
+                let known = self.folders();
+                self.move_problem = None;
+                self.folder_picks.clear();
+
+                for root in roots {
+                    let name = root
+                        .rsplit_once('/')
+                        .map_or(root.as_str(), |(_, name)| name);
+                    let to = if into.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{into}/{name}")
+                    };
+
+                    if to == *root {
+                        continue;
+                    }
+
+                    if known.contains(&to) {
+                        self.move_problem =
+                            Some(library_refusal(&self.l10n, api::LibraryRefusal::Exists));
+                        continue;
+                    }
+
+                    self.settling_folders.insert(into.clone());
+                    self.global.move_library_folder(
+                        root.clone(),
+                        into.clone(),
+                        ctx.link().callback(moved),
+                    );
+                }
+
                 true
             }
             Msg::PickFolder(folder) => {

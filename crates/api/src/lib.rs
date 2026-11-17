@@ -899,6 +899,12 @@ api::define! {
         type Response<'de> = LibraryFolderResponse;
     }
 
+    pub type MoveLibraryFolder;
+    impl Endpoint for MoveLibraryFolder {
+        impl Request for MoveLibraryFolderRequest;
+        type Response<'de> = LibraryFolderResponse;
+    }
+
     pub type RemoveLibraryFolder;
     impl Endpoint for RemoveLibraryFolder {
         impl Request for RemoveLibraryFolderRequest;

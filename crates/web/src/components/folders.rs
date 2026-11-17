@@ -466,6 +466,15 @@ pub(crate) struct FolderProps {
     /// wrote it.
     #[prop_or_default]
     pub(crate) onfile: Callback<String>,
+    /// The kind of drag the host's folders start, which this folder takes
+    /// to move them into it.
+    #[prop_or_default]
+    pub(crate) moves: Option<&'static str>,
+    #[prop_or_default]
+    pub(crate) onmove: Callback<String>,
+    /// Starts carrying the folder, where the host moves folders.
+    #[prop_or_default]
+    pub(crate) ondrag: Option<Callback<DragEvent>>,
     /// The folder's name being edited in its place, standing where the
     /// heading's name and menu are.
     #[prop_or_default]
@@ -499,6 +508,8 @@ struct FolderDrop {
 #[hook]
 fn use_folder_drop(
     kind: Option<&'static str>,
+    moves: Option<&'static str>,
+    onmove: Callback<String>,
     onfile: Callback<String>,
     onimport: Option<Callback<Vec<web_sys::File>>>,
 ) -> FolderDrop {
@@ -510,7 +521,10 @@ fn use_folder_drop(
         let accepts_files = onimport.is_some();
         Callback::from(move |event: DragEvent| {
             let external = accepts_files && carries(&event, "Files");
-            if kind.is_some_and(|kind| carries(&event, kind)) || external {
+            if kind.is_some_and(|kind| carries(&event, kind))
+                || moves.is_some_and(|kind| carries(&event, kind))
+                || external
+            {
                 event.prevent_default();
                 event.stop_propagation();
 
@@ -562,12 +576,21 @@ fn use_folder_drop(
                 }
             }
 
+            if let Some(kind) = moves.filter(|kind| carries(&event, kind)) {
+                event.prevent_default();
+                event.stop_propagation();
+
+                if let Some(carried) = event
+                    .data_transfer()
+                    .and_then(|data| data.get_data(kind).ok())
+                {
+                    onmove.emit(carried);
+                }
+            }
+
             let Some(kind) = kind.filter(|kind| carries(&event, kind)) else {
                 return;
             };
-
-            event.prevent_default();
-            event.stop_propagation();
 
             if let Some(carried) = event
                 .data_transfer()
@@ -613,6 +636,8 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
         ondrop,
     } = use_folder_drop(
         props.carries,
+        None,
+        Callback::noop(),
         onfile,
         props.onimport.clone().map(|onimport| {
             let folder = props.folder.clone();
@@ -643,7 +668,13 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         ondragover,
         ondragleave,
         ondrop,
-    } = use_folder_drop(props.carries, props.onfile.clone(), None);
+    } = use_folder_drop(
+        props.carries,
+        props.moves,
+        props.onmove.clone(),
+        props.onfile.clone(),
+        None,
+    );
 
     let ontoggle = {
         let ontoggle = props.ontoggle.clone();
@@ -661,14 +692,26 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         })
     };
 
+    let onkeyup = props.onpick.clone().map(|_| {
+        Callback::from(move |event: KeyboardEvent| {
+            if event.key() == " " {
+                event.prevent_default();
+            }
+        })
+    });
+
     let onkeydown = {
         let ontoggle = props.ontoggle.clone();
         let onparent = props.onparent.clone();
+        let onpick = props.onpick.clone();
         let expanded = props.expanded;
         Callback::from(move |event: KeyboardEvent| {
             let key = event.key();
 
-            if key == "ArrowLeft" {
+            if let (" ", Some(onpick)) = (key.as_str(), &onpick) {
+                event.prevent_default();
+                onpick.emit(());
+            } else if key == "ArrowLeft" {
                 event.prevent_default();
                 onparent.emit(());
             } else if key == "ArrowRight" && !expanded {
@@ -707,7 +750,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
                     {editor}
                 } else {
-                <button type="button" class="folder-toggle" data-row="" data-test={select} {onkeydown} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
+                <button type="button" class="folder-toggle" data-row="" data-test={select} draggable={props.ondrag.is_some().then_some("true")} ondragstart={props.ondrag.clone()} {onkeydown} {onkeyup} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
                     if props.marked && !unfiled {
                         <span class={classes!("selection-mark", props.picked.then_some("checked"))} data-test={format!("{test}-folder-mark")} aria-hidden="true">
                             if props.picked { <icon name="check" /> }

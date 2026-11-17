@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use api::{LibraryRefusal, RecordingId};
 
-use super::{create_folder, file_import, place, remove_folder, rename_folder, upload_name};
+use super::{
+    create_folder, file_import, move_folder, place, remove_folder, rename_folder, upload_name,
+};
 use crate::shared::Shared;
 use crate::storage::{Memory, Storage};
 use crate::tracks::import::Imported;
@@ -312,4 +314,46 @@ fn an_import_is_named_after_its_file() {
             .listed_library_folders(None)
             .contains(&"Drums".to_owned())
     );
+}
+
+/// **A folder moves into another with what it holds**, and never into itself
+/// or a folder inside it, nor where its name is taken.
+#[test]
+fn a_folder_moves_into_another_but_not_into_itself() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let id = recording(&shared, &memory, 1_000);
+
+    assert_eq!(create_folder(&state, None, "Gig/Set"), Ok(()));
+    assert_eq!(create_folder(&state, None, "Old"), Ok(()));
+    assert_eq!(create_folder(&state, None, "Old/Set"), Ok(()));
+    assert_eq!(place(&state, id, Some("Gig/Set"), None), Ok(true));
+
+    assert_eq!(
+        move_folder(&state, None, "Gig", "Gig"),
+        Err(LibraryRefusal::Inside)
+    );
+    assert_eq!(
+        move_folder(&state, None, "Gig", "Gig/Set"),
+        Err(LibraryRefusal::Inside)
+    );
+    assert_eq!(
+        move_folder(&state, None, "Gig/Set", "Old"),
+        Err(LibraryRefusal::Exists)
+    );
+    assert_eq!(
+        move_folder(&state, None, "Gig", "Nowhere"),
+        Err(LibraryRefusal::Missing)
+    );
+
+    assert_eq!(move_folder(&state, None, "Gig", "Old"), Ok(()));
+    assert_eq!(
+        state.listed_library_folders(None),
+        ["Old", "Old/Gig", "Old/Gig/Set", "Old/Set"]
+    );
+    assert_eq!(state.recording(id).unwrap().library_folder(), "Old/Gig/Set");
+
+    assert_eq!(move_folder(&state, None, "Old/Gig", ""), Ok(()));
+    assert_eq!(state.recording(id).unwrap().library_folder(), "Gig/Set");
 }

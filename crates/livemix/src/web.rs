@@ -4370,6 +4370,35 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::LibraryFolderResponse { refusal });
             }
+            api::Request::MoveLibraryFolder => {
+                let Some(request) = incoming.read::<api::MoveLibraryFolderRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let folder = request.folder.to_owned();
+                let into = request.into.to_owned();
+
+                let refusal = self
+                    .client
+                    .server()
+                    .shared()
+                    .library_work()
+                    .run("move-library-folder", move || {
+                        let shared = server.shared();
+                        crate::tracks::library_files::move_folder(
+                            &shared,
+                            shared.open_project_id(),
+                            &folder,
+                            &into,
+                        )
+                    })
+                    .await
+                    .unwrap_or(Err(api::LibraryRefusal::Failed))
+                    .err();
+
+                outgoing.write(api::LibraryFolderResponse { refusal });
+            }
             api::Request::RemoveLibraryFolder => {
                 let Some(request) = incoming.read::<api::RemoveLibraryFolderRequest>() else {
                     return Ok(());

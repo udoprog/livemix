@@ -47,6 +47,7 @@ pub(crate) fn library_refusal(l10n: &Phrases, refusal: api::LibraryRefusal) -> A
         api::LibraryRefusal::Exists => "library-refusal-exists",
         api::LibraryRefusal::Missing => "library-refusal-missing",
         api::LibraryRefusal::NotEmpty => "library-refusal-not-empty",
+        api::LibraryRefusal::Inside => "library-refusal-inside",
         api::LibraryRefusal::Busy => "library-refusal-busy",
         api::LibraryRefusal::PermissionDenied => "library-refusal-permission",
         api::LibraryRefusal::ReadOnly => "library-refusal-read-only",

@@ -3711,6 +3711,8 @@ pub enum LibraryRefusal {
     Missing,
     /// The folder still holds recordings or folders.
     NotEmpty,
+    /// A folder cannot be moved into itself or a folder inside it.
+    Inside,
     /// The recording is being recorded or played into right now.
     Busy,
     /// The disk refused: this user may not change it.
@@ -3732,6 +3734,14 @@ pub struct CreateLibraryFolderRequest {
 pub struct RenameLibraryFolderRequest {
     pub folder: String,
     pub name: String,
+}
+
+/// Move the folder at `folder`, with all it holds, into the folder `into`
+/// (empty for the top), keeping its name.
+#[derive(Debug, Encode, Decode)]
+pub struct MoveLibraryFolderRequest {
+    pub folder: String,
+    pub into: String,
 }
 
 /// What becomes of the recordings in a Library folder being removed.

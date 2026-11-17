@@ -344,6 +344,51 @@ pub(crate) fn folder_recordings(
         .collect())
 }
 
+/// **Move the folder `folder` into `into`**, keeping its name, with all it
+/// holds. A folder cannot go into itself or a folder inside it, nor where a
+/// folder of its name already is.
+pub(crate) fn move_folder(
+    state: &SharedState<'_>,
+    owner: Option<ProjectId>,
+    folder: &str,
+    into: &str,
+) -> Result<(), LibraryRefusal> {
+    if folder.is_empty() {
+        return Err(LibraryRefusal::Missing);
+    }
+
+    check_folder(folder)?;
+    check_folder(into)?;
+
+    if into == folder || into.starts_with(&format!("{folder}/")) {
+        return Err(LibraryRefusal::Inside);
+    }
+
+    let moved = tree::join(
+        into,
+        folder.rsplit_once('/').map_or(folder, |(_, name)| name),
+    );
+
+    if moved == folder {
+        return Ok(());
+    }
+
+    let folders = state.listed_library_folders(owner);
+
+    if !folders.iter().any(|f| f == folder)
+        || (!into.is_empty() && !folders.iter().any(|f| f == into))
+    {
+        return Err(LibraryRefusal::Missing);
+    }
+
+    if folders.contains(&moved) {
+        return Err(LibraryRefusal::Exists);
+    }
+
+    state.move_library_folder(owner, folder, &moved);
+    Ok(())
+}
+
 /// **Remove a folder and every folder inside it.** One still holding a
 /// recording is kept and refused as [`LibraryRefusal::NotEmpty`]: the
 /// recordings go first, to Trash or for good (see

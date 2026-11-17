@@ -2917,6 +2917,7 @@ library-refusal-too-long = That name is too long.
 library-refusal-exists = Something with that name is already in this folder.
 library-refusal-missing = It is not there any more.
 library-refusal-not-empty = The folder is not empty, so it was kept. Move out what is in it first.
+library-refusal-inside = A folder cannot be moved into itself or a folder inside it.
 library-refusal-busy = It is being recorded right now. Try again when recording stops.
 library-refusal-permission = The disk does not allow changes here.
 library-refusal-read-only = The disk can only be read, so nothing can be changed on it.
