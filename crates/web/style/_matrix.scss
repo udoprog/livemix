@@ -253,7 +253,7 @@ icon.matrix-filter-effect-icon {
     display: contents;
 }
 
-.matrix-row > .matrix-cell:first-child {
+:where(.matrix-row) > :where(.matrix-cell):first-child {
     grid-column-start: 1;
 }
 
