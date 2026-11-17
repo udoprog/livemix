@@ -113,7 +113,7 @@ impl Guard {
             None
         };
         let dev_request = dev.is_some() && dev == origin.as_ref();
-        // Trunk's WebSocket proxy omits the backend port from Host.
+        // The dev server's WebSocket proxy omits the backend port from Host.
         let proxy_host = dev_request
             && (dev == Some(&host)
                 || (host.port == 80

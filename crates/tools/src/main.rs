@@ -139,9 +139,9 @@ fn vendored(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// **The one generator on a hot path.** It is Trunk's pre-build hook, so it runs
+/// **The one generator on a hot path.** It is trug's pre-build hook, so it runs
 /// before every frontend build the browser suite makes and every one a
-/// `trunk serve` makes while a stylesheet is being worked on — where the rest of
+/// `trug serve` makes while a stylesheet is being worked on — where the rest of
 /// these are run by hand, once, when an input changes.
 fn generate_scss(root: &Path) -> Result<()> {
     let flags_dir = vendored(root, FLAGS_DIR)?;
@@ -188,7 +188,7 @@ fn generate_flags(root: &Path) -> Result<()> {
 }
 
 /// Redraw livemix's icon everywhere it is used. The frontend references the
-/// copied asset after its base URL, preserving mounted paths without Trunk
+/// copied asset after its base URL, preserving mounted paths without trug
 /// hashing a second icon copy.
 fn generate_icons(root: &Path) -> Result<()> {
     let svg = icon::svg(systray::Level::Clear);
@@ -490,7 +490,7 @@ fn write_file(output: &Path, body: &str) -> Result<()> {
     write_bytes(output, body.as_bytes())
 }
 
-/// Format generated Rust to avoid regeneration-only diffs. The Trunk pre-build
+/// Format generated Rust to avoid regeneration-only diffs. The trug pre-build
 /// hook generates Sass and does not reach this function.
 fn write_rust_file(output: &Path, body: &str) -> Result<()> {
     write_file(output, &rustfmt(output, body)?)

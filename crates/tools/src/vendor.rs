@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 /// The flag drawn where a locale's own flag is not vendored. It is fetched
 /// unconditionally, whatever the defined languages resolve to, and it must stay
 /// the lowercase spelling of `api::Locale::UNKNOWN_FLAG`; the two cannot be one
-/// constant because this runs on Trunk's pre-build hook and `api` is far too
+/// constant because this runs on trug's pre-build hook and `api` is far too
 /// much to build there.
 pub(crate) const FALLBACK_FLAG: &str = "un";
 
