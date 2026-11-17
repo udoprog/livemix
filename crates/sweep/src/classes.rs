@@ -79,6 +79,11 @@ const STYLED_ONLY: &[(&str, &str)] = &[
         "plinth's quiet variant, written through `plinth::class::QUIET`",
     ),
     (
+        "plinth-menu",
+        "plinth's menu list, written through `plinth::menu(..)`, a function \
+         the sweep does not resolve",
+    ),
+    (
         "turned",
         "`routing.rs`'s `axis_word` binds it from a bare `Some(\"turned\")` in \
          a match arm; the binding reader only unwraps `.then_some(...)`, never \

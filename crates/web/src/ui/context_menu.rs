@@ -304,7 +304,10 @@ impl Component for ContextMenu {
 
         let list = html! {
             <menu
-                class={classes!("popover", props.class.clone())}
+                class={classes!(
+                    plinth::menu(plinth::MenuWidth::Regular, true, false),
+                    props.class.clone(),
+                )}
                 data-test={props.test.clone()}
                 ref={self.menu.clone()}
                 onclick={keep.clone()}

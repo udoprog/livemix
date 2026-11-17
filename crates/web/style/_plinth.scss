@@ -37,6 +37,18 @@
     $panel-tint-radius: var(--radius-lg),
     $action-overlay-radius: 0 var(--radius-lg) var(--radius-lg) 0,
     $action-overlay-padding: var(--space-2) var(--space-1),
+    $popover-max-width: 28rem,
+    $menu-width: 200px,
+    $menu-edge: color-mix(in srgb, var(--border-color) 60%, #fff 8%),
+    $menu-ground: color-mix(in srgb, var(--overlay-raised-color) 75%, var(--background-color)),
+    $menu-shadow: (0 10px 30px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3)),
+    $menu-padding: var(--space-2),
+    $menu-text: var(--text-sm),
+    $menu-item-height: 28px,
+    $menu-item-padding: 0 8px,
+    $menu-item-gap: 8px,
+    $menu-item-radius: var(--radius-sm),
+    $menu-item-hover-fill: var(--raised-high-color),
     $dialog-width: 44rem,
     $dialog-centred: true,
     $dialog-min-height: 0,
@@ -84,6 +96,7 @@
 @use '../../../../plinth/style/dialog' as plinth-dialog;
 @use '../../../../plinth/style/heads' as plinth-heads;
 @use '../../../../plinth/style/icons' as plinth-icons;
+@use '../../../../plinth/style/menu' as plinth-menu;
 @use '../../../../plinth/style/panel' as plinth-panel;
 @use '../../../../plinth/style/rows' as plinth-rows;
 @use '../../../../plinth/style/utilities' as plinth-utilities;

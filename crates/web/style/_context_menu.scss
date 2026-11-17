@@ -15,31 +15,9 @@ menu {
     list-style: none;
 }
 
-:where(.popover) {
-    position: fixed;
-    z-index: $layer-menu;
-    left: var(--pop-left);
-    top: var(--pop-top);
-    visibility: hidden;
-
-    width: fit-content;
-    max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
-    max-height: calc(100vh - #{$padding-xl});
-    overflow-y: auto;
-    overscroll-behavior: contain;
-
-    min-width: 200px;
-    padding: $padding;
-    font-size: $font-size-menu;
-
+.plinth-menu {
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
-
-    @include popover-surface($near: true);
-
-    > :last-child {
-        margin-bottom: $padding-xs;
-    }
 }
 
 menu.page-menu {
@@ -212,24 +190,7 @@ separator {
 }
 
 menu-item {
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: row;
-    align-items: center;
-    gap: $padding + $padding-xs;
     min-width: 0;
-
-    padding: 0 ($padding + $padding-xs);
-    min-height: $menu-row-height;
-    border-radius: $border-radius-md;
-    color: $text-color;
-    text-align: left;
-    font-size: $font-size-menu;
-    cursor: pointer;
-
-    &:hover {
-        background: $raised-high-color;
-    }
 
     @include pressable;
 
@@ -238,15 +199,12 @@ menu-item {
         font-weight: bold;
     }
 
-    &.danger {
-        color: $danger-color;
-
-        &:hover {
-            background: theme.fade($danger-color, 85%);
-        }
+    &.plinth-danger:hover {
+        background: theme.fade($danger-color, 85%);
     }
 
     &.disabled {
+        color: $text-color;
         opacity: 0.5;
         cursor: default;
 

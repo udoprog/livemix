@@ -84,8 +84,6 @@ pub(crate) struct Error {
 pub(crate) enum Message {
     #[display("Connection lost; reconnecting")]
     WebSocketError,
-    #[display("Missing window")]
-    MissingWindow,
     #[display("Reading viewport")]
     ReadingViewport,
     #[display("Positioning menu")]
@@ -227,7 +225,6 @@ impl Message {
     pub(crate) fn key(&self) -> &'static str {
         match self {
             Message::WebSocketError => "err-websocket",
-            Message::MissingWindow => "err-missing-window",
             Message::ReadingViewport => "err-reading-viewport",
             Message::PositioningMenu => "err-positioning-menu",
             Message::DecodingState => "err-decoding-state",
@@ -392,8 +389,8 @@ mod tests {
     /// A detail written here rather than handed to us still reads as one line.
     #[test]
     fn a_detail_of_our_own_still_reads_as_one_line() {
-        let error = Error::new(Message::MissingWindow, "the window");
-        assert_eq!(error.log_line(), "Missing window: the window");
+        let error = Error::new(Message::ReadingViewport, "the window");
+        assert_eq!(error.log_line(), "Reading viewport: the window");
     }
 
     #[test]

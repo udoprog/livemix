@@ -57,10 +57,10 @@ pub(crate) fn menu_item(props: &Props) -> Html {
         <menu-item
             ref={props.node_ref.clone()}
             class={classes!(
+                plinth::menu_item(props.danger),
                 props.class.clone(),
                 props.lead.then_some("menu-lead"),
                 props.active.then_some("active"),
-                props.danger.then_some("danger"),
                 props.disabled.then_some("disabled"),
             )}
             tabindex="0"

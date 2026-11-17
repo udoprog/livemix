@@ -481,8 +481,8 @@ block-row.segmented.strip-press-row {
 .form-help-bubble {
     position: fixed;
     z-index: $layer-bubble;
-    left: var(--pop-left);
-    top: var(--pop-top);
+    left: var(--popover-left);
+    top: var(--popover-top);
     visibility: hidden;
     pointer-events: none;
 
