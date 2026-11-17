@@ -80,9 +80,9 @@ block-row.segmented.tool-band-part {
     padding: 0 $padding-sm 0 $padding;
     border-radius: 0 $border-radius-xl $border-radius-xl 0;
     background:
-        linear-gradient(var(--removed-actions-tint, transparent), var(--removed-actions-tint, transparent)),
+        linear-gradient(var(--overlay-tint, transparent), var(--overlay-tint, transparent)),
         $input-background-color;
-    opacity: var(--removed-actions-opacity, 0);
+    opacity: var(--overlay-opacity, 0);
 }
 
 .well {

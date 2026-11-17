@@ -85,6 +85,13 @@
     }
 }
 
+.explorer-nav.flush {
+    padding-top: 0;
+    padding-inline: 0;
+}
+
+.explorer-nav.narrow { flex-wrap: wrap; }
+
 .explorer-path {
     display: flex;
     align-items: center;
@@ -157,6 +164,7 @@
         --icon-color: #{$hint-color};
     }
 }
+.explorer-search.narrow { flex-basis: 100%; width: 100%; }
 .explorer-matches {
     position: absolute;
     z-index: 2;

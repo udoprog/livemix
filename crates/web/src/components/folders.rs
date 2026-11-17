@@ -70,6 +70,12 @@ pub(crate) struct ExplorerNavProps {
     pub(crate) onopen: Callback<String>,
     pub(crate) onchoose: Callback<ExplorerSearchChoice>,
     pub(crate) onsearch: Callback<String>,
+    /// The host is docked narrow: the path and the finder wrap onto lines.
+    #[prop_or_default]
+    pub(crate) narrow: bool,
+    /// The bar stands flush against its host's edges.
+    #[prop_or_default]
+    pub(crate) flush: bool,
     /// The kind of drag the host's rows start, which the path takes; a host
     /// that only browses carries nothing.
     #[prop_or_default]
@@ -149,12 +155,12 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     let empty = folders.is_empty() && contents.is_empty();
     html! {
-        <div class={"explorer-nav"} data-test={format!("{test}-explorer")}>
+        <div class={classes!("explorer-nav", props.narrow.then_some("narrow"), props.flush.then_some("flush"))} data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav ref={path_ref} class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
-            <span class={"joined explorer-search"}>
+            <span class={classes!("joined", "explorer-search", props.narrow.then_some("narrow"))}>
                 <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={search_label.clone()} aria-label={search_label.clone()} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
                 <button type="button" class={classes!("btn", props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
             </span>
