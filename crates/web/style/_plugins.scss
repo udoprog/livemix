@@ -20,7 +20,7 @@
 .plugin-power,
 .plugin-remove {
     @include center;
-    height: 100%;
+    height: $soft-control-height;
     aspect-ratio: 1;
     padding: 0;
     border: 0;
