@@ -201,7 +201,7 @@ impl Component for GridMenu {
                     <div class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
 
-                        <span class="tracks-tempo-meter">
+                        <row class="center gap-sm">
                             <NumberField<u32>
                                 soft=false
                                 class="input-narrow"
@@ -215,7 +215,7 @@ impl Component for GridMenu {
                                 number={unit}
                                 on_commit={set_count(|t, v| t.unit = v)}
                             />
-                        </span>
+                        </row>
                     </div>
                 </menu-item>
             </ContextMenu>

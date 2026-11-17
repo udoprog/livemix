@@ -19,9 +19,7 @@
 .player-output-deaf { --icon-color: #{$warning-color}; }
 
 .player-deaf {
-    display: flex;
     align-items: flex-start;
-    gap: $padding;
     max-width: 18rem;
     margin: $padding-sm 0 0;
     padding: $padding-sm $padding;
@@ -111,13 +109,6 @@
     font-variant-numeric: tabular-nums;
 
     > icon { width: 12px; height: 12px; --icon-color: #{$primary-color}; }
-}
-
-.take-playlist-name {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-    min-width: 0;
 }
 
 .take-playlist-title {

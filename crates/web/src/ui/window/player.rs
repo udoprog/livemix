@@ -1243,11 +1243,11 @@ impl WindowManager {
                                 class="fill" />
                         </menu-item>
                         if deaf {
-                            <p class="player-deaf" data-test="take-player-feed-deaf">
+                            <row class="player-deaf" data-test="take-player-feed-deaf">
                                 <icon name="exclamation-triangle" class="player-deaf-icon" aria-hidden="true" />
                                 <span>{self.l10n.text("tracks-take-player-feed-deaf")}</span>
                                 <Help text={self.l10n.text("tracks-take-player-feed-deaf-detail")} />
-                            </p>
+                            </row>
                         }
                     </ContextMenu>
                 }
@@ -1646,7 +1646,7 @@ impl WindowManager {
             >
                 <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                     {marker}
-                    <span class="take-playlist-name">
+                    <row class="center gap-sm">
                         if entry.color != api::Color::EMPTY {
                             <Swatch color={entry.color} />
                         }
@@ -1656,7 +1656,7 @@ impl WindowManager {
                                 {self.l10n.msg("take-playlist-at", &args([("at", timecode(at))]))}
                             </span>
                         }
-                    </span>
+                    </row>
                     <span class="take-playlist-length" data-test="take-playlist-span" title={span_title}>
                         {timecode(entry.length)}
                     </span>

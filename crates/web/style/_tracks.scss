@@ -162,12 +162,6 @@
     display: none;
 }
 
-.tracks-tempo-meter {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-}
-
 .tracks-tempo-over {
     color: $hint-color;
 }
@@ -339,9 +333,6 @@
 }
 
 .lane-field {
-    display: flex;
-    flex-direction: column;
-    gap: $text-gap-sm;
     padding: $padding-sm $padding;
 
     > .lane-item-label {

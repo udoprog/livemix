@@ -664,7 +664,7 @@ impl Tracks {
                     <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
                 }
 
-                <div class="lane-field">
+                <column class="lane-field gap-sm">
                     <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
                     <Rotary
                         name={self.l10n.text("tracks-gain")}
@@ -678,7 +678,7 @@ impl Tracks {
                         address={at(api::TrackControl::Gain)}
                         compact=true
                         onchange={ongain} />
-                </div>
+                </column>
 
                 <menu-label>{self.l10n.text("tracks-height")}</menu-label>
                 <menu-group>
