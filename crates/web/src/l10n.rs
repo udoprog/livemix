@@ -23,6 +23,7 @@ pub(crate) fn phrasebook() -> Phrasebook {
                 .map(|locale| (lang(*locale), locale.label())),
         )
         .catalog(&L10N)
+        .catalog(&plinth::phrasebookcatalog01::L10N)
         .build()
 }
 
@@ -171,10 +172,15 @@ mod tests {
         }
     }
 
-    /// **And every key in the file is one something asks for.**
+    /// **And every key in the file is one something asks for**, plinth's
+    /// overrides aside: plinth's components ask for those.
     #[test]
     fn every_key_is_one_something_asks_for() {
-        let dangling = strings().dangling;
+        let dangling = strings()
+            .dangling
+            .into_iter()
+            .filter(|key| !key.starts_with("plinth-"))
+            .collect::<Vec<_>>();
 
         assert!(dangling.is_empty(), "nothing asks for {dangling:?}");
     }
