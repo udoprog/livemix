@@ -236,7 +236,7 @@ impl Component for LibraryImport {
                         <icon name="arrow-left" />
                     </button>
                     <icon name="arrow-down-on-square" class="row-glyph" aria-hidden="true" />
-                    <strong class="fill">{title}</strong>
+                    <strong class="browse-head-title">{title}</strong>
                 </div>
                 <Note class="inset" text={self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })} />
                 if let Some(key) = self.problem {

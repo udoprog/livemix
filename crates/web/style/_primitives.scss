@@ -157,6 +157,12 @@ block-row.segmented.tool-band-part {
     }
 }
 
+.browse-head-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+}
+
 .pick-row {
     display: flex;
     align-items: center;
