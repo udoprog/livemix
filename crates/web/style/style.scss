@@ -1,6 +1,6 @@
 @use 'sass:meta';
 
-@layer reset, elements, base, components, compositions, utilities;
+@layer reset, elements, base, plinth, components, compositions, utilities;
 
 @layer reset {
     @include meta.load-css('reset');
@@ -19,6 +19,10 @@
     @include meta.load-css('controls');
     @include meta.load-css('base');
     @include meta.load-css('primitives');
+}
+
+@layer plinth {
+    @include meta.load-css('plinth');
 }
 
 @layer components {

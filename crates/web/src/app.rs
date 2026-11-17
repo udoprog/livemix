@@ -261,6 +261,7 @@ pub(crate) struct App {
     l10n: Phrases,
     errors: ErrorSink,
     portal: PortalHost,
+    icons: plinth::IconSet,
     onclearerror: Callback<()>,
     onsetlang: Callback<Locale>,
     onwebsocketerror: Callback<ws::Error>,
@@ -605,6 +606,7 @@ impl Component for App {
             l10n: crate::l10n::initial(),
             errors,
             portal: PortalHost::body(),
+            icons: crate::ui::plinth_icons(),
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
             onwebsocketerror: link.callback(Msg::WebSocketError),
@@ -2186,6 +2188,7 @@ impl Component for App {
                     <ContextProvider<AnalyzerConfig> context={self.analyzer}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
+                    <ContextProvider<plinth::IconSet> context={self.icons.clone()}>
                     <ContextProvider<MixView> context={mix_view}>
                     <ContextProvider<TemplateView> context={template_view}>
                     <ContextProvider<SurfaceView> context={surface_view}>
@@ -2274,6 +2277,7 @@ impl Component for App {
                     </ContextProvider<SurfaceView>>
                     </ContextProvider<TemplateView>>
                     </ContextProvider<MixView>>
+                    </ContextProvider<plinth::IconSet>>
                     </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<AnalyzerConfig>>

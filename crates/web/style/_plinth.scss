@@ -1,0 +1,31 @@
+@use '../../../../plinth/style/tokens' with (
+    $text-3xs: 10.5px,
+    $text-2xs: 11px,
+    $text-xs: 12px,
+    $text-sm: 13px,
+    $text-md: 14px,
+    $space-0: 2px,
+    $space-1: 4px,
+    $space-2: 6px,
+    $space-3: 10px,
+    $space-4: 14px,
+    $radius-xs: 3px,
+    $radius-sm: 4px,
+    $radius-md: 6px,
+    $radius-lg: 8px,
+    $control-height: 32px,
+    $control-height-small: 26px,
+    $toolbar-gap: var(--space-2),
+    $layer-overlay: 1010,
+    $layer-toast: 1150,
+    $layer-tooltip: 1200,
+    $danger: var(--danger-color),
+    $warning: var(--warning-color),
+    $success: var(--success-color),
+    $on-accent: var(--dark-text-color),
+    $surface-raised: var(--overlay-color),
+    $scrim: var(--scrim-color)
+);
+@use '../../../../plinth/style/layout' as plinth-layout;
+@use '../../../../plinth/style/icons' as plinth-icons;
+@use '../../../../plinth/style/utilities' as plinth-utilities;

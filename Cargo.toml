@@ -10,3 +10,6 @@ members = [
 inherits = "release"
 lto = "thin"
 codegen-units = 1
+
+[patch.crates-io]
+plinth = { path = "../plinth" }
