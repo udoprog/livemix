@@ -133,6 +133,7 @@ fn log2_approx(value: f32) -> f32 {
 /// `2^0` is exactly one.
 #[inline]
 fn exp2_approx(x: f32) -> f32 {
+    #[allow(clippy::approx_constant, reason = "a fitted coefficient, not LN_2")]
     const Q: [f32; 5] = [
         0.693_147,
         0.240_222_42,
