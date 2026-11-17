@@ -816,7 +816,7 @@ impl Mix {
 
             html! {
                 <Toggle
-                    class="toggle-bar"
+                    class="packed"
                     active={show_all}
                     pressed={show_all}
                     test="mix-showing-all"

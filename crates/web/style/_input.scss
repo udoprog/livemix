@@ -262,7 +262,7 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-block-row.choice-bar.choice-track {
+block-row.choice-track {
     @include choice-track(block);
 
     > block {
@@ -559,7 +559,7 @@ toggle {
     @include pressable($press: false);
 }
 
-toggle.toggle-bar {
+toggle.packed {
     flex: 0 0 auto;
     padding: 0 $padding;
 }

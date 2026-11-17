@@ -247,9 +247,9 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
             >
-                <span class="member-tokens">
+                <row class="center wrap fill gap-sm">
                     <span class={classes!("member-token", class)}>{name}</span>
-                </span>
+                </row>
                 <icon name="x-mark" />
             </MenuItem>
         }
@@ -257,9 +257,9 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
 
     html! {
         <column data-test="dca-connect">
-            <div class="assign-rows">
+            <column class="assign-rows gap-sm">
                 { for rows }
-            </div>
+            </column>
         </column>
     }
 }

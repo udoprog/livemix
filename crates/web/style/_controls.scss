@@ -172,10 +172,6 @@ block.choice {
     padding: 0 $padding;
 }
 
-.choice-bar {
-    flex: 0 0 auto;
-}
-
 block.control-plain {
     @include block-plain;
 }

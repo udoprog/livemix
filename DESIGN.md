@@ -33,6 +33,7 @@ not a container. Both stacks use the house gap and `min-width: 0`.
 - `gap-sm`, `gap-lg`, `gap-none`: structural spacing variations.
 - `center`: cross-axis alignment; `row.wrap`: wrapping.
 - `fill`: grow along the parent's main axis.
+- `fixed`: keep its own size on the main axis (a segmented bar in a toolbar); `toggle.packed`: a Toggle sized to stand in a toolbar.
 - `.segmented` / `.segmented-column`: fused controls, not spaced stacks.
 
 A window body pads only `$window-gutter`; fills (row tints, fields, bands,

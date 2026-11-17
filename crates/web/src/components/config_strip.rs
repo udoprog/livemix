@@ -94,7 +94,7 @@ impl Component for ConfigStrip {
             html! {
                 <Toggle
                     key={device.name.clone()}
-                    class="toggle-bar config-strip-switch"
+                    class="packed config-strip-switch"
                     {active}
                     pressed={active}
                     test="config-strip-latency-device"

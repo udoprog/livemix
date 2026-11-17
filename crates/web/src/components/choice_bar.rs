@@ -67,7 +67,7 @@ where
 
     html! {
         <block-row
-            class={classes!("segmented", "choice-bar", props.class.clone())}
+            class={classes!("segmented", "fixed", props.class.clone())}
             role="group"
             aria-label={props.prompt.clone()}
             data-test={props.test.clone()}

@@ -348,7 +348,7 @@ impl Keyboard {
 
             html! {
                 <Toggle
-                    class="toggle-bar"
+                    class="packed"
                     disabled={!reachable}
                     test={test}
                     title={self.l10n.text(hint)}

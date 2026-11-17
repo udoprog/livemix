@@ -46,7 +46,7 @@ pub(crate) struct Props {
 /// play: an element of ours cannot carry `disabled`, so `disabled` says
 /// `aria-disabled`, which is what a browser test can read.
 ///
-/// A `toggle-bar` class packs one for standing in a toolbar: its own width
+/// A `packed` class packs one for standing in a toolbar: its own width
 /// rather than a shared row, tighter than one standing in a form.
 #[function_component(Toggle)]
 pub(crate) fn toggle(props: &Props) -> Html {

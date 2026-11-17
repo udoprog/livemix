@@ -2569,7 +2569,7 @@ impl Settings {
         } else {
             html! {
                 <column>
-                    <span class="member-preview" data-test="solo-monitors">{for monitors}</span>
+                    <row class="center wrap gap-sm" data-test="solo-monitors">{for monitors}</row>
                     <Note
                         test="solo-monitor-listening"
                         text={self.l10n.text("solo-monitor-listening")}

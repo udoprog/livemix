@@ -3,17 +3,11 @@
 @use 'theme';
 
 .assign-rows {
-    display: flex;
-    flex-direction: column;
-    gap: $text-gap-xs;
     max-height: 12rem;
     overflow-y: auto;
 }
 
 .assign-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
     gap: $text-gap-sm;
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
@@ -23,21 +17,6 @@
     &.active {
         background: $hover-background-color;
     }
-}
-
-.member-tokens {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: $text-gap-xs;
-}
-
-.member-preview {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-xs;
-    flex-wrap: wrap;
 }
 
 .member-token {
