@@ -129,7 +129,8 @@
 
 .midi-line {
     display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
+    // The said column keeps a readable minimum; device, ear and answers shrink first.
+    grid-template-columns: auto minmax(0, auto) minmax(0, auto) minmax(8em, 1fr) minmax(0, auto) auto;
     align-items: baseline;
     gap: $padding-xs $padding;
     padding: $padding-xs $window-inset;
