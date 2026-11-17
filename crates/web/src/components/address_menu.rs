@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::Toggle;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -75,13 +76,13 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
 
         html! {
             <Toggle
-                class="segmented-row address-choice"
+                class={classes!(class::SEGMENTED_ROW, class::ADDRESS_CHOICE)}
                 {active}
                 pressed={active}
                 test={format!("{}-row", props.test)}
                 onclick={pick(address.clone())}
             >
-                <span class="choice-lead">{name}</span>
+                <span class={class::CHOICE_LEAD}>{name}</span>
                 <span>{address}</span>
             </Toggle>
         }
@@ -115,16 +116,16 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <div class="segmented-column segmented-table address-menu" data-test={format!("{}-menu", props.test)}>
+            <div class={classes!(class::SEGMENTED_COLUMN, class::SEGMENTED_TABLE, class::ADDRESS_MENU)} data-test={format!("{}-menu", props.test)}>
                 { for choices }
 
-                <div class="address-custom">
-                    <Toggle class="address-custom-choice" active={*custom} pressed={*custom} test={format!("{}-custom-choice", props.test)} onclick={oncustom}>
+                <div class={class::ADDRESS_CUSTOM}>
+                    <Toggle class={class::ADDRESS_CUSTOM_CHOICE} active={*custom} pressed={*custom} test={format!("{}-custom-choice", props.test)} onclick={oncustom}>
                         if *custom { <icon name="check" /> }
                         {l10n.text("address-custom")}
                     </Toggle>
                     <input
-                        class="input-text segmented-field address-custom-field"
+                        class={classes!(class::INPUT_TEXT, class::SEGMENTED_FIELD, class::ADDRESS_CUSTOM_FIELD)}
                         type="text"
                         data-test={format!("{}-custom", props.test)}
                         aria-label={l10n.text("address-custom")}

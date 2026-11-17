@@ -1,5 +1,6 @@
 @use 'flags_generated' as flags;
 
+@layer elements {
 flag {
     display: inline-block;
     vertical-align: middle;
@@ -15,4 +16,5 @@ flag {
             background-image: url('/static/flags/#{$svg}.svg');
         }
     }
+}
 }

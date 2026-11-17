@@ -1,6 +1,7 @@
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::{press, said};
 
 /// Shared window-toolbar buttons. Menus require a name and caret; other labels
@@ -104,12 +105,12 @@ fn related_button(item: &RelatedItem, windowed: bool) -> Html {
             type="button"
             class={classes!(
                 plinth::class::BUTTON,
-                "related-button",
+                class::RELATED_BUTTON,
                 item.class.clone(),
-                item.label.is_some().then_some("related-labelled"),
-                windowed.then_some("windowed"),
+                item.label.is_some().then_some(class::RELATED_LABELLED),
+                windowed.then_some(class::WINDOWED),
                 item.danger.then_some(plinth::class::DANGER),
-                item.disabled.then_some("disabled"),
+                item.disabled.then_some(class::DISABLED),
             )}
             aria-disabled={item.disabled.then(|| said(true))}
             data-test={item.test}
@@ -121,20 +122,20 @@ fn related_button(item: &RelatedItem, windowed: bool) -> Html {
             onclick={live.then_some(onpress)}
             onkeydown={live.then(press)}
         >
-            <icon name={if item.busy { "arrow-path" } else { item.icon }} class={classes!(item.busy.then_some("action-spinner"))} />
+            <icon name={if item.busy { "arrow-path" } else { item.icon }} class={classes!(item.busy.then_some(class::ACTION_SPINNER))} />
             if let Some(label) = item.label.clone() {
                 <span
-                    class="related-label"
+                    class={class::RELATED_LABEL}
                     data-test={format!("{}-label", item.test)}
                 >
                     {label}
                 </span>
             }
             if let Some(badge) = item.badge.clone() {
-                <span class="related-badge" data-test={format!("{}-badge", item.test)}>{badge}</span>
+                <span class={class::RELATED_BADGE} data-test={format!("{}-badge", item.test)}>{badge}</span>
             }
             if item.opens {
-                <icon name="chevron-down" class="related-caret" aria-hidden="true" />
+                <icon name="chevron-down" class={class::RELATED_CARET} aria-hidden="true" />
             }
         </button>
     }
@@ -157,7 +158,7 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
         BarHost::Band(host) => create_portal(buttons, host.clone()),
         BarHost::Nowhere => Html::default(),
         BarHost::Own => html! {
-            <div class={classes!("related-toolbar", props.windowed.then_some("windowed"))} role="toolbar" aria-label={props.label.clone()}>
+            <div class={classes!(class::RELATED_TOOLBAR, props.windowed.then_some(class::WINDOWED))} role="toolbar" aria-label={props.label.clone()}>
                 {props.slot.clone()}
                 {buttons}
             </div>

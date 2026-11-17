@@ -13,3 +13,4 @@ codegen-units = 1
 
 [patch.crates-io]
 plinth = { path = "../plinth" }
+plinth-build = { path = "../plinth/plinth-build" }

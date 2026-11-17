@@ -10,6 +10,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ConfigTarget, StripKey, StripTarget, Wired};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -345,7 +346,7 @@ pub(crate) fn StripName(props: &StripNameProps) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!("strip-ref", props.class.clone(), open.is_some().then_some("active"))}
+                class={classes!(class::STRIP_REF, props.class.clone(), open.is_some().then_some(class::ACTIVE))}
                 style={props.style.clone()}
                 title={l10n.text("strip-ref-open")}
                 aria-haspopup="menu"

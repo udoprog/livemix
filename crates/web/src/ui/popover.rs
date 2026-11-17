@@ -7,7 +7,7 @@ use web_sys::HtmlElement;
 use crate::error::{CustomContext, Error, Message};
 
 /// A window, which is what holds a popover raised from inside one.
-const WINDOW: &str = ".window";
+const WINDOW: &str = ".livemix-window";
 
 /// Position `popover` just below `anchor`, kept inside the viewport: above it
 /// when only that fits, and slid over it when neither side does.

@@ -15,6 +15,7 @@
 use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Confirm, Projects, RelatedItem};
 use crate::error::{Error, Message};
 use crate::file_io;
@@ -100,7 +101,7 @@ impl Tracks {
                         title={recording.then(|| self.l10n.text("tracks-project-new-recording"))}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmNewProject(true))}
                     >
-                        <icon name="document-plus" class="menu-glyph" />
+                        <icon name="document-plus" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-new")}</span>
                     </MenuItem>
                     <MenuItem
@@ -108,7 +109,7 @@ impl Tracks {
                         opens=true
                         onclick={link.callback(|_: MouseEvent| Msg::OpenProjects(true))}
                     >
-                        <icon name="folder-open" class="menu-glyph" />
+                        <icon name="folder-open" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-open")}</span>
                     </MenuItem>
                     <MenuItem
@@ -119,7 +120,7 @@ impl Tracks {
                         title={if recording { self.l10n.text("tracks-project-new-recording") } else if self.current_project.is_none() { self.l10n.text("tracks-project-close-none") } else { self.l10n.text("tracks-project-close-hint") }}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmCloseProject(true))}
                     >
-                        <icon name="x-circle" class="menu-glyph" />
+                        <icon name="x-circle" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-close")}</span>
                     </MenuItem>
                     <MenuItem
@@ -128,7 +129,7 @@ impl Tracks {
                         title={self.l10n.text("tracks-project-import-file-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ImportProjectFile)}
                     >
-                        <icon name="document-arrow-up" class="menu-glyph" />
+                        <icon name="document-arrow-up" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-import-file")}</span>
                     </MenuItem>
                 </menu-group>
@@ -141,7 +142,7 @@ impl Tracks {
                         busy={self.saving_project}
                         onclick={link.callback(|_: MouseEvent| Msg::SaveProject)}
                     >
-                        <icon name="bookmark-square" class="menu-glyph" />
+                        <icon name="bookmark-square" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-save")}</span>
                     </MenuItem>
                     <MenuItem
@@ -149,7 +150,7 @@ impl Tracks {
                         opens=true
                         onclick={link.callback(|_: MouseEvent| Msg::NameCopy(true))}
                     >
-                        <icon name="document-duplicate" class="menu-glyph" />
+                        <icon name="document-duplicate" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-save-copy")}</span>
                     </MenuItem>
                     <MenuItem
@@ -158,7 +159,7 @@ impl Tracks {
                         title={self.l10n.text("tracks-project-export-file-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ExportProjectFile)}
                     >
-                        <icon name="document-arrow-down" class="menu-glyph" />
+                        <icon name="document-arrow-down" class={class::MENU_GLYPH} />
                         <span>{self.l10n.text("tracks-project-export-file")}</span>
                     </MenuItem>
                 </menu-group>
@@ -414,7 +415,7 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::NameCopy(false))}
             >
                 <form
-                    class="segmented"
+                    class={class::SEGMENTED}
                     data-test="tracks-project-copy-form"
                     onsubmit={link.callback(|e: SubmitEvent| {
                         e.prevent_default();
@@ -423,7 +424,7 @@ impl Tracks {
                 >
                     <input
                         ref={self.naming_field.clone()}
-                        class="input-text"
+                        class={class::INPUT_TEXT}
                         type="text"
                         data-test="tracks-project-copy-field"
                         aria-label={self.l10n.text("tracks-project-copy-name")}
@@ -434,7 +435,7 @@ impl Tracks {
                     />
                     <button
                         type="submit"
-                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, (!ready).then_some("disabled"))}
+                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, (!ready).then_some(class::DISABLED))}
                         disabled={!ready}
                         aria-busy={self.saving_project.to_string()}
                         data-test="tracks-project-copy-save"

@@ -4,7 +4,7 @@
 use e2e::prelude::*;
 
 /// The flag button that opens the picker.
-const PICKER: &str = ".lang-select";
+const PICKER: &str = ".livemix-lang-select";
 
 /// **The picker lists the locales livemix ships, under their own names.** The
 /// labels are endonyms, so the one thing the picker says reads the same in

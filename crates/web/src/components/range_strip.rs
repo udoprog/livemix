@@ -7,6 +7,7 @@ use web_sys::{Element, PointerEvent, WheelEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -439,9 +440,9 @@ impl Component for RangeStrip {
                     ref={armed.then(|| self.node.clone()).unwrap_or_default()}
                     key={id.to_string()}
                     class={classes!(
-                        vertical.then_some("vertical"),
-                        props.sweep.is_some().then_some("round"),
-                        armed.then_some("editing"),
+                        vertical.then_some(class::VERTICAL),
+                        props.sweep.is_some().then_some(class::ROUND),
+                        armed.then_some(class::EDITING),
                     )}
                     data-test="range-strip"
                     data-editing={armed.then(|| "true".to_string())}

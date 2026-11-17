@@ -71,7 +71,7 @@ pub async fn trash_sorts_by_its_column_headings(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const NAMES: &str = "[data-test='library-removed-name'] .library-recording-name";
+    const NAMES: &str = "[data-test='library-removed-name'] .livemix-library-recording-name";
 
     let ids = [
         session.add_take("one.wav", 44_100, 2_205)?,
@@ -98,7 +98,7 @@ pub async fn trash_sorts_by_its_column_headings(
     driver.wait_count(REMOVED_ROW, 3).await?;
     driver
         .wait_count(
-            "[data-test='library-removed-sort-modified'].active[data-direction='descending']",
+            "[data-test='library-removed-sort-modified'].livemix-active[data-direction='descending']",
             1,
         )
         .await?;
@@ -120,7 +120,7 @@ pub async fn trash_sorts_by_its_column_headings(
         driver.find_one_by(&heading).await?.click().await?;
         driver
             .wait_count(
-                &format!("{heading}.active[data-direction='{direction}']"),
+                &format!("{heading}.livemix-active[data-direction='{direction}']"),
                 1,
             )
             .await?;
@@ -245,7 +245,7 @@ pub async fn selected_folders_are_removed_together_with_what_they_hold(
         .wait_texts("[data-test='library-selection-count']", ["2 selected"])
         .await?;
     driver
-        .wait_count("[data-test='library-folder-mark'].checked", 2)
+        .wait_count("[data-test='library-folder-mark'].livemix-checked", 2)
         .await?;
 
     driver
@@ -343,7 +343,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
         .await?;
     second.extend_click().await?;
     driver
-        .wait_count(&format!("{REMOVED_ROW}.selected"), 2)
+        .wait_count(&format!("{REMOVED_ROW}.livemix-selected"), 2)
         .await?;
 
     driver
@@ -681,7 +681,7 @@ pub async fn trash_names_a_recording_as_the_library_does(
     session: &mut Session,
 ) -> Result<()> {
     const TITLE: &str = "[data-test='library-recording-title']";
-    const REMOVED_NAME: &str = "[data-test='library-removed-name'] .library-recording-name";
+    const REMOVED_NAME: &str = "[data-test='library-removed-name'] .livemix-library-recording-name";
 
     let vocals = api::RecordingId::random();
     let bass = api::RecordingId::random();

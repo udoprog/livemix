@@ -379,7 +379,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         // range the canvas's x axis spans, converting a sampled column's x
         // fraction back to the frame it was drawn at.
         let destination = driver.find_one_by(&destination_selector).await?;
-        let canvas = destination.find_one_by(".tracks-wave").await?;
+        let canvas = destination.find_one_by(".livemix-tracks-wave").await?;
         let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
         let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
         ensure!(end > start, "invalid waveform visible range {start}..{end}");

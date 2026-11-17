@@ -9,6 +9,7 @@ use plinth::{Gap, stack};
 use web_sys::HtmlElement;
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{
     BarHost, Cell, Control, MAX_SPAN, NumberSelect, RelatedItem, RelatedToolbar, SurfaceConfig,
     SurfaceId, SurfaceView,
@@ -340,12 +341,12 @@ impl Component for Surface {
                     html! {
                         <>
                         <span
-                            class="surface-resize"
+                            class={class::SURFACE_RESIZE}
                             data-test="surface-resize"
                             title={self.l10n.text("surface-resize")}
                             onpointerdown={ondown} />
                         <span
-                            class="surface-remove"
+                            class={class::SURFACE_REMOVE}
                             data-test="surface-remove"
                             title={self.l10n.text("surface-remove")}
                             role="button"
@@ -354,7 +355,7 @@ impl Component for Surface {
                             onclick={onremove}
                             onkeydown={press()}
                         >
-                            <icon name="trash" class="surface-remove-glyph" />
+                            <icon name="trash" class={class::SURFACE_REMOVE_GLYPH} />
                         </span>
                         </>
                     }
@@ -367,9 +368,9 @@ impl Component for Surface {
                     <div
                         key={cell.address.to_string()}
                         class={classes!(
-                            "surface-cell",
-                            editing.then_some("arranging"),
-                            dragging.then_some("dragging"),
+                            class::SURFACE_CELL,
+                            editing.then_some(class::ARRANGING),
+                            dragging.then_some(class::DRAGGING),
                         )}
                         data-test="surface-cell"
                         style={placement(cell)}
@@ -394,7 +395,7 @@ impl Component for Surface {
                     html! {
                         <div
                             key={format!("empty:{col}:{row}")}
-                            class="surface-empty"
+                            class={class::SURFACE_EMPTY}
                             data-test="surface-empty"
                             style={format!("grid-column: {}; grid-row: {};", col + 1, row + 1)} />
                     }
@@ -406,14 +407,14 @@ impl Component for Surface {
 
         let ghost = self.drag.and_then(|drag| drag.landing).map(|landing| {
             html! {
-                <div class="surface-ghost" data-test="surface-ghost" style={placement(&landing)} />
+                <div class={class::SURFACE_GHOST} data-test="surface-ghost" style={placement(&landing)} />
             }
         });
 
         let shield = self.drag.is_some().then(|| {
             html! {
                 <div
-                    class="surface-shield"
+                    class={class::SURFACE_SHIELD}
                     onpointermove={link.callback(Msg::Move)}
                     onpointerup={link.callback(Msg::Up)}
                     onpointercancel={link.callback(Msg::Up)} />
@@ -428,7 +429,7 @@ impl Component for Surface {
 
         html! {
             <div
-                class={classes!(stack(Gap::Tight), "surface", editing.then_some("arranging"))}
+                class={classes!(stack(Gap::Tight), class::SURFACE, editing.then_some(class::ARRANGING))}
                 data-test="surface"
                 data-surface={id.to_string()}
             >
@@ -439,14 +440,14 @@ impl Component for Surface {
                 />
                 {self.view_menu(ctx)}
 
-                <div ref={&self.grid} class="surface-grid" style={tracks}>
+                <div ref={&self.grid} class={class::SURFACE_GRID} style={tracks}>
                     {for empties}
                     {for cells}
                     {ghost}
                 </div>
 
                 if config.cells.is_empty() {
-                    <p class="surface-hint">{self.l10n.text("surface-empty")}</p>
+                    <p class={class::SURFACE_HINT}>{self.l10n.text("surface-empty")}</p>
                 }
 
                 {shield}
@@ -485,9 +486,9 @@ impl Surface {
                 on_close={link.callback(|()| Msg::ViewMenu(false))}
             >
                 <menu-label>{self.l10n.text("surface-grid")}</menu-label>
-                <menu-item class="menu-form">
-                    <span class="menu-field">
-                        <span class="form-hint">{self.l10n.text("surface-columns")}</span>
+                <menu-item class={class::MENU_FORM}>
+                    <span class={class::MENU_FIELD}>
+                        <span class={class::FORM_HINT}>{self.l10n.text("surface-columns")}</span>
                         <NumberSelect
                             soft=false
                             current={config.columns}
@@ -500,8 +501,8 @@ impl Surface {
                         />
                     </span>
 
-                    <span class="menu-field">
-                        <span class="form-hint">{self.l10n.text("surface-rows")}</span>
+                    <span class={class::MENU_FIELD}>
+                        <span class={class::FORM_HINT}>{self.l10n.text("surface-rows")}</span>
                         <NumberSelect
                             soft=false
                             current={config.rows}

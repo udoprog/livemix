@@ -4,6 +4,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::{press, said};
 
 #[derive(Properties, PartialEq)]
@@ -59,9 +60,9 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             class={classes!(
                 plinth::menu_item(props.danger),
                 props.class.clone(),
-                props.lead.then_some("menu-lead"),
-                props.active.then_some("active"),
-                props.disabled.then_some("disabled"),
+                props.lead.then_some(class::MENU_LEAD),
+                props.active.then_some(class::ACTIVE),
+                props.disabled.then_some(class::DISABLED),
             )}
             tabindex="0"
             data-test={props.test.clone()}

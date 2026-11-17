@@ -1,4 +1,5 @@
 use super::*;
+use crate::class;
 
 /// **How long to wait on one outstanding request before giving up on it, in
 /// milliseconds of real time.** `want_peaks` runs on every `Msg::Changed` --
@@ -1119,7 +1120,7 @@ impl Tracks {
 
         html! {
             <span
-                class="tracks-crossing"
+                class={class::TRACKS_CROSSING}
                 data-test="crossing"
                 data-part={at.to_string()}
                 data-shape={shape.key()}
@@ -1127,11 +1128,11 @@ impl Tracks {
                 oncontextmenu={onmenu}
             >
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                    <polyline class="tracks-crossing-out" points={line(false)} />
-                    <polyline class="tracks-crossing-in" points={line(true)} />
+                    <polyline class={class::TRACKS_CROSSING_OUT} points={line(false)} />
+                    <polyline class={class::TRACKS_CROSSING_IN} points={line(true)} />
                 </svg>
                 <span
-                    class="tracks-seam-grip"
+                    class={class::TRACKS_SEAM_GRIP}
                     data-test="take-seam"
                     data-part={at.to_string()}
                     onpointerdown={ongrip}
@@ -1191,7 +1192,7 @@ impl Tracks {
 
             html! {
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                    <polyline class="tracks-fade-line" points={points} />
+                    <polyline class={class::TRACKS_FADE_LINE} points={points} />
                 </svg>
             }
         });
@@ -1205,7 +1206,7 @@ impl Tracks {
 
         html! {
             <span
-                class={classes!("tracks-fade", tail.then_some("tracks-fade-tail"))}
+                class={classes!(class::TRACKS_FADE, tail.then_some(class::TRACKS_FADE_TAIL))}
                 data-test="take-fade"
                 data-tail={tail.to_string()}
                 style={style}
@@ -1223,7 +1224,7 @@ impl Tracks {
                 })}
             >
                 {line}
-                <span class="tracks-fade-grip" />
+                <span class={class::TRACKS_FADE_GRIP} />
             </span>
         }
     }

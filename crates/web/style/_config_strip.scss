@@ -2,14 +2,15 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.config-strip {
+@layer components {
+.livemix-config-strip {
     flex: none;
     min-width: 0;
     padding-block: $padding-sm;
     margin-block-end: $padding;
 }
 
-.config-strip-label {
+.livemix-config-strip-label {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -17,12 +18,12 @@
     font-size: $font-size-title;
 }
 
-.config-strip-glyph {
+.livemix-config-strip-glyph {
     flex: none;
     height: 13px;
 }
 
-toggle.config-strip-switch {
+toggle.livemix-config-strip-switch {
     min-width: 0;
     max-width: 100%;
     height: $row-press-height;
@@ -32,16 +33,17 @@ toggle.config-strip-switch {
     box-shadow: none;
     font-size: $font-size-menu;
 
-    &:where(:not(.disabled, .active)):hover {
+    &:where(:not(.livemix-disabled, .livemix-active)):hover {
         background-color: $raised-high-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
     }
 }
 
-.config-strip-name {
+.livemix-config-strip-name {
     min-width: 0;
     @include truncate;
+}
 }

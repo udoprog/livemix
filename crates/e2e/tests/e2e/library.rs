@@ -11,7 +11,7 @@ const MIDI_WINDOW: &str = "[data-window='midi']";
 
 const LIBRARY_IMPORT: &str = "[data-test='library-import']";
 const ROW: &str = "[data-test='library-row']";
-const SELECTED: &str = ".library-card.selected";
+const SELECTED: &str = ".livemix-library-card.livemix-selected";
 
 /// **The library stands one band, and every command it used to spread over
 /// two toolbars is under File in it.**
@@ -33,11 +33,11 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
 
     // One band, the window's own, with File standing in it.
     driver
-        .wait_count(&format!("{LIBRARY_WINDOW} .related-toolbar"), 1)
+        .wait_count(&format!("{LIBRARY_WINDOW} .livemix-related-toolbar"), 1)
         .await?;
     driver
         .wait_count(
-            &format!("{LIBRARY_WINDOW} .window-body .related-toolbar"),
+            &format!("{LIBRARY_WINDOW} .livemix-window-body .livemix-related-toolbar"),
             0,
         )
         .await?;
@@ -67,7 +67,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .wait_count("[data-test='library-removed-open']", 0)
         .await?;
     driver
-        .wait_count(".folder [data-test='library-removed-open']", 0)
+        .wait_count(".livemix-folder [data-test='library-removed-open']", 0)
         .await?;
 
     // Everything the rows held is behind the one word.
@@ -86,7 +86,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver.close_library_file_menu().await?;
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 1)
+        .wait_count(".livemix-window-floating[data-window='library']", 1)
         .await?;
     let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
     driver.set_style(&panel, "left", "100px").await?;
@@ -104,7 +104,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     }
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 0)
+        .wait_count(".livemix-window-floating[data-window='library']", 0)
         .await?;
 
     // And importing from it actually imports.
@@ -262,7 +262,10 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
             driver.library_menu(0, button).await?;
         }
         driver
-            .wait_count("[data-test='library-history-pending'] .library-spinner", 1)
+            .wait_count(
+                "[data-test='library-history-pending'] .livemix-library-spinner",
+                1,
+            )
             .await?;
         driver
             .wait_count("[data-test='library-history-entry']", completed)
@@ -280,7 +283,7 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
             gate.allow_through(u64::MAX);
             driver.wait_count("[data-test='library-history-pending']", 0).await?;
             driver.wait_count("[data-test='library-history-entry']", completed).await?;
-            driver.wait_count(&format!("[data-history-key='{key}'] [data-test='library-history-outcome'].success"), 1).await?;
+            driver.wait_count(&format!("[data-history-key='{key}'] [data-test='library-history-outcome'].livemix-success"), 1).await?;
             Ok(())
         }).await?;
         driver
@@ -303,7 +306,7 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
 /// then put its menu down again.
 async fn menu_row_spins(driver: &TestDriver, item: &str, spins: bool) -> Result<()> {
     let row = if spins {
-        format!("menu [data-test='{item}'][aria-busy='true'] .library-spinner")
+        format!("menu [data-test='{item}'][aria-busy='true'] .livemix-library-spinner")
     } else {
         format!("menu [data-test='{item}']:not([aria-busy='true'])")
     };
@@ -411,7 +414,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     driver.wait_count(IMPORTING, 1).await?;
     driver
         .wait_texts(
-            &format!("{IMPORTING} .library-activity-file"),
+            &format!("{IMPORTING} .livemix-library-activity-file"),
             ["Importing activity.wav"],
         )
         .await?;
@@ -457,7 +460,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         moved.y
     );
     let line = driver
-        .find_one_by(&format!("{RUNNING} .library-activity-file"))
+        .find_one_by(&format!("{RUNNING} .livemix-library-activity-file"))
         .await?
         .text()
         .await?;
@@ -466,7 +469,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         "the running rebuild reads {line:?}"
     );
     driver
-        .wait_count(&format!("{RUNNING} .library-activity-subject"), 1)
+        .wait_count(&format!("{RUNNING} .livemix-library-activity-subject"), 1)
         .await?;
 
     driver.reload().await?;
@@ -492,7 +495,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     driver.library_menu(0, "library-menu-rebuild").await?;
     driver.close_menu().await?;
     driver
-        .wait_count("[data-test='library-activity'].failing", 1)
+        .wait_count("[data-test='library-activity'].livemix-failing", 1)
         .await?;
     driver.open_library_activity().await?;
     driver.wait_count(FAILED, 1).await?;
@@ -519,7 +522,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     driver.press_nth(FAILED, 0).await?;
     driver.wait_count(FAILED, 0).await?;
     driver
-        .wait_count("[data-test='library-activity'].failing", 0)
+        .wait_count("[data-test='library-activity'].livemix-failing", 0)
         .await?;
 
     Ok(())
@@ -708,7 +711,8 @@ async fn synchronized_rebuild(
     let gate = session.storage().hold_reads(&path, length / 3);
 
     driver.library_menu(0, "library-menu-rebuild").await?;
-    let bar = "[data-window='library'] .library-card > [data-test='recording-progress'] progress";
+    let bar =
+        "[data-window='library'] .livemix-library-card > [data-test='recording-progress'] progress";
     driver.wait_count(bar, 1).await?;
     driver
         .wait_until("measured rebuild progress", async || {
@@ -797,7 +801,7 @@ async fn synchronized_rebuild(
                 .await?;
             driver.hide_library_details().await?;
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 1).await?;
+            driver.wait_count(".livemix-window-floating", 1).await?;
             // The running job is the desk's, so the history opened again
             // after floating still shows it.
             driver.show_library_details().await?;
@@ -902,7 +906,7 @@ pub async fn floating_a_window_keeps_what_it_had_open(
     driver.wait_count(SELECTION, 1).await?;
 
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
-    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(".livemix-window-floating", 1).await?;
     driver.wait_count(SELECTION, 1).await?;
 
     // A second client docks the same window back. The window layout is
@@ -910,20 +914,20 @@ pub async fn floating_a_window_keeps_what_it_had_open(
     // selection it holds was never the second client's to touch.
     driver
         .in_new_tab("library", async || {
-            driver.wait_count(".window-floating", 1).await?;
+            driver.wait_count(".livemix-window-floating", 1).await?;
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 0).await?;
+            driver.wait_count(".livemix-window-floating", 0).await?;
             Ok(())
         })
         .await?;
 
-    driver.wait_count(".window-floating", 0).await?;
+    driver.wait_count(".livemix-window-floating", 0).await?;
     driver.wait_count(SELECTION, 1).await?;
 
     driver
         .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
         .await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
     driver.wait_count(SELECTION, 1).await?;
 
     Ok(())
@@ -949,7 +953,7 @@ pub async fn the_library_reads_like_its_siblings(
     driver.snapshot("library-docked").await?;
 
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
-    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(".livemix-window-floating", 1).await?;
     driver.snapshot("library-floating").await?;
 
     Ok(())
@@ -1036,7 +1040,7 @@ pub async fn the_library_sorts_by_its_column_headings(
     session: &mut Session,
 ) -> Result<()> {
     const TITLES: &str = "[data-test='library-row'] [data-test='library-recording-title']";
-    const ACTIVE: &str = "[data-test='library-sort-header'] .sort-heading.active";
+    const ACTIVE: &str = "[data-test='library-sort-header'] .livemix-sort-heading.livemix-active";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -1055,7 +1059,7 @@ pub async fn the_library_sorts_by_its_column_headings(
         .await?;
     driver
         .wait_count(
-            "[data-test='library-sort-modified'].active[data-direction='descending']",
+            "[data-test='library-sort-modified'].livemix-active[data-direction='descending']",
             1,
         )
         .await?;
@@ -1078,7 +1082,7 @@ pub async fn the_library_sorts_by_its_column_headings(
         driver.find_one_by(&heading).await?.click().await?;
         driver
             .wait_count(
-                &format!("{heading}.active[data-direction='{direction}']"),
+                &format!("{heading}.livemix-active[data-direction='{direction}']"),
                 1,
             )
             .await?;
@@ -1093,7 +1097,7 @@ pub async fn the_library_sorts_by_its_column_headings(
         .await?;
     driver
         .wait_count(
-            "[data-test='library-sort-size'].active[data-direction='ascending']",
+            "[data-test='library-sort-size'].livemix-active[data-direction='ascending']",
             1,
         )
         .await?;
@@ -1129,7 +1133,12 @@ pub async fn a_recordings_details_open_in_a_dialog_and_close_again(
             ids[n]
         )
     };
-    let shows = |n: usize| format!("{DETAILS} .library-details[data-recording-id='{}']", ids[n]);
+    let shows = |n: usize| {
+        format!(
+            "{DETAILS} .livemix-library-details[data-recording-id='{}']",
+            ids[n]
+        )
+    };
 
     driver
         .wait_count(&format!("{TOOLBAR}[aria-disabled='true']"), 1)
@@ -1204,7 +1213,7 @@ pub async fn an_open_recordings_maintenance_buttons_say_what_they_do(
 
         if size == "wide" {
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
-            driver.wait_count(".window-floating", 1).await?;
+            driver.wait_count(".livemix-window-floating", 1).await?;
         }
         if let Some(width) = width {
             let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
@@ -1278,7 +1287,7 @@ pub async fn a_library_recording_shows_check_history(
         .await?
         .click()
         .await?;
-    driver.wait_count("[data-test='library-menu-check'][aria-disabled='true'][aria-busy='true'] .library-spinner", 1).await?;
+    driver.wait_count("[data-test='library-menu-check'][aria-disabled='true'][aria-busy='true'] .livemix-library-spinner", 1).await?;
     driver.snapshot("library-check-pending").await?;
     driver.close_menu().await?;
     driver.show_library_details().await?;
@@ -1317,7 +1326,7 @@ pub async fn a_library_recording_shows_check_history(
     ensure!(
         outcome_class
             .split_whitespace()
-            .any(|class| class == "success"),
+            .any(|class| class == "livemix-success"),
         "a successful history outcome is not visibly classified"
     );
     // An import builds the recording's waveform, so the check finds nothing
@@ -1330,7 +1339,7 @@ pub async fn a_library_recording_shows_check_history(
     assert_eq!(detail, "No problems found in this recording's audio file.");
     driver.snapshot("library-history").await?;
     for selector in [
-        ".library-history-time",
+        ".livemix-library-history-time",
         "[data-test='library-history-action']",
         "[data-test='library-history-outcome']",
         "[data-test='library-history-detail']",
@@ -1406,7 +1415,7 @@ pub async fn library_logical_folders_can_be_managed(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "disabled"),
+            .any(|class| class == "livemix-disabled"),
         "Create folder is missing its visual disabled class while empty"
     );
     new_folder.send_keys("Session one").await?;
@@ -1431,7 +1440,7 @@ pub async fn library_logical_folders_can_be_managed(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "disabled"),
+            .any(|class| class == "livemix-disabled"),
         "Create folder stayed visually disabled after typing"
     );
     driver
@@ -1586,13 +1595,13 @@ pub async fn library_folders_use_explorer_navigation(
         .await?;
     driver
         .wait_count(
-            "[data-test='library-folder-item'] .folder-toggle > icon[name^='chevron-']",
+            "[data-test='library-folder-item'] .livemix-folder-toggle > icon[name^='chevron-']",
             0,
         )
         .await?;
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 1)
+        .wait_count(".livemix-window-floating[data-window='library']", 1)
         .await?;
     let root = driver.find_one_by(LIBRARY_WINDOW).await?;
     for width in [704, 320] {
@@ -1605,7 +1614,7 @@ pub async fn library_folders_use_explorer_navigation(
     }
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 0)
+        .wait_count(".livemix-window-floating[data-window='library']", 0)
         .await?;
     let id = driver
         .find_one_by("[data-test='library-row']")
@@ -1946,7 +1955,7 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver.drag_onto(&recording, &folder).await?;
     driver.wait_count(ROW, 1).await?;
     driver
-        .wait_texts("[data-folder='Set two'] .folder-count", ["1"])
+        .wait_texts("[data-folder='Set two'] .livemix-folder-count", ["1"])
         .await?;
     driver
         .press_nth(
@@ -2041,20 +2050,29 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.find_one_by(&name(0)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .wait_count("[data-test='library-row'] .livemix-selection-mark", 0)
         .await?;
     driver.find_one_by(&name(2)).await?.shift_click().await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark.checked", 3)
+        .wait_count(
+            "[data-test='library-row'] .livemix-selection-mark.livemix-checked",
+            3,
+        )
         .await?;
     driver.find_one_by(&name(1)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark:not(.checked)", 1)
+        .wait_count(
+            "[data-test='library-row'] .livemix-selection-mark:not(.livemix-checked)",
+            1,
+        )
         .await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark.checked", 2)
+        .wait_count(
+            "[data-test='library-row'] .livemix-selection-mark.livemix-checked",
+            2,
+        )
         .await?;
     driver
         .wait_count("[data-testid='library-recording-details']", 0)
@@ -2075,7 +2093,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.snapshot("library-batch-actions-docked").await?;
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 1)
+        .wait_count(".livemix-window-floating[data-window='library']", 1)
         .await?;
     let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
     driver.set_style(&panel, "left", "100px").await?;
@@ -2112,7 +2130,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     }
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
     driver
-        .wait_count(".window-floating[data-window='library']", 0)
+        .wait_count(".livemix-window-floating[data-window='library']", 0)
         .await?;
     let unselected_name = driver
         .find_one_by(&format!("{} [data-test='library-recording-title']", row(1)))
@@ -2123,7 +2141,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.press_nth("[data-test='library-remove']", 0).await?;
     driver
         .wait_texts(
-            "menu:has([data-test='library-remove-confirm']) .menu-prompt",
+            "menu:has([data-test='library-remove-confirm']) .livemix-menu-prompt",
             [format!("Remove {unselected_name} from the library?").as_str()],
         )
         .await?;
@@ -2137,13 +2155,16 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .wait_count("[data-test='library-row'] .livemix-selection-mark", 0)
         .await?;
 
     driver.press_key_with_ctrl(&row(0), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark.checked", 3)
+        .wait_count(
+            "[data-test='library-row'] .livemix-selection-mark.livemix-checked",
+            3,
+        )
         .await?;
 
     // Carrying one of them carries all three.
@@ -2157,7 +2178,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.drag_onto(&recording, &folder).await?;
     driver.wait_count(ROW, 0).await?;
     driver
-        .wait_texts("[data-folder='Set two'] .folder-count", ["3"])
+        .wait_texts("[data-folder='Set two'] .livemix-folder-count", ["3"])
         .await?;
     driver
         .press_nth(
@@ -2172,20 +2193,25 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .wait_count("[data-test='library-row'] .livemix-selection-mark", 0)
         .await?;
     driver.find_one_by(&name(2)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .wait_count("[data-test='library-row'] .livemix-selection-mark", 0)
         .await?;
     driver.press_key_with_shift(&row(2), "ArrowUp").await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
-        .wait_count("[data-test='library-row'] .selection-mark.checked", 2)
+        .wait_count(
+            "[data-test='library-row'] .livemix-selection-mark.livemix-checked",
+            2,
+        )
         .await?;
     driver.press_key_on(&row(2), "ContextMenu").await?;
-    driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
+    driver
+        .wait_texts(".livemix-menu-prompt", ["2 selected"])
+        .await?;
     driver
         .wait_count("[data-test='library-move-to']", 0)
         .await?;
@@ -2207,13 +2233,19 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .await?;
     driver.wait_count(CONFIRM, 1).await?;
     driver
-        .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
+        .wait_texts(
+            ".livemix-menu-prompt",
+            ["Remove 2 recordings from the library?"],
+        )
         .await?;
     let files = driver.find_all_attrs(ROW, "data-file").await?;
     driver.press_key_with_ctrl(&row(0), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
+        .wait_texts(
+            ".livemix-menu-prompt",
+            ["Remove 2 recordings from the library?"],
+        )
         .await?;
     driver.find_one_by(CONFIRM).await?.click().await?;
     driver.wait_count(ROW, 1).await?;
@@ -2259,7 +2291,7 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
     driver.open_library_file_menu().await?;
     driver
         .wait_count(
-            "[data-test='library-import'][aria-disabled='true'][aria-busy='true'] .library-spinner",
+            "[data-test='library-import'][aria-disabled='true'][aria-busy='true'] .livemix-library-spinner",
             1,
         )
         .await?;
@@ -2333,8 +2365,8 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver
         .wait_count("[data-testid='library-recording-details']", 0)
         .await?;
-    let maximized = format!("{LIBRARY_WINDOW}.window-maximized");
-    let docked = format!(".window-dock-right > .window{LIBRARY_WINDOW}");
+    let maximized = format!("{LIBRARY_WINDOW}.livemix-window-maximized");
+    let docked = format!(".livemix-window-dock-right > .livemix-window{LIBRARY_WINDOW}");
     for (width, height, placed, shot) in [
         (420, 700, &maximized, "library-rows-narrow"),
         (1600, 900, &docked, "library-rows-wide"),
@@ -2487,7 +2519,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .attr("class")
         .await?
         .split_whitespace()
-        .any(|class| class == "disabled");
+        .any(|class| class == "livemix-disabled");
     ensure!(
         native_disabled == visual_disabled,
         "the repair's native and visual disabled states disagree"
@@ -2912,7 +2944,10 @@ pub async fn batch_disk_deletion_keeps_its_confirmed_selection(
         .send_keys("\u{e007}")
         .await?;
     driver
-        .wait_texts(".menu-prompt", ["Delete 2 recordings from the disk?"])
+        .wait_texts(
+            ".livemix-menu-prompt",
+            ["Delete 2 recordings from the disk?"],
+        )
         .await?;
     driver.press_key(Key::Escape).await?;
     driver
@@ -2931,7 +2966,10 @@ pub async fn batch_disk_deletion_keeps_its_confirmed_selection(
     driver.press_key_with_ctrl(&row(2), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_texts(".menu-prompt", ["Delete 2 recordings from the disk?"])
+        .wait_texts(
+            ".livemix-menu-prompt",
+            ["Delete 2 recordings from the disk?"],
+        )
         .await?;
     driver
         .press_nth("[data-test='library-delete-confirm']", 0)
@@ -2972,11 +3010,12 @@ pub async fn a_missing_waveform_rebuilds_in_activity_and_appears_without_another
         .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let timeline = driver
-        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .find_one_by("[data-test='lane'] .livemix-tracks-timeline")
         .await?;
     driver.drag_onto(&recording, &timeline).await?;
     driver.wait_count("[data-test='take']", 1).await?;
-    let bar = "[data-window='library'] .library-card > [data-test='recording-progress'] progress";
+    let bar =
+        "[data-window='library'] .livemix-library-card > [data-test='recording-progress'] progress";
     driver.wait_count(bar, 1).await?;
     driver
         .wait_until("automatic rebuild reports measured progress", async || {
@@ -2997,7 +3036,7 @@ pub async fn a_missing_waveform_rebuilds_in_activity_and_appears_without_another
         "gated job unexpectedly finished"
     );
     drop(gate);
-    let canvas = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
+    let canvas = "[data-test='take'] canvas.livemix-tracks-wave[data-peak-count]";
     driver
         .wait_until("completed automatic waveform appears", async || {
             let Some(canvas) = driver.find_all(By::Css(canvas)).await?.into_iter().next() else {
@@ -3027,7 +3066,7 @@ pub async fn a_moved_waveforms_folder_is_refilled_and_kept(
 
     const FIELD: &str = "[data-test='peaks-directory']";
     const IN_USE: &str = "[data-test='peaks-directory-in-use']";
-    const CANVAS: &str = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
+    const CANVAS: &str = "[data-test='take'] canvas.livemix-tracks-wave[data-peak-count]";
     const MOVED: &str = "/livemix-moved-peaks";
 
     async fn drawn(driver: &TestDriver, what: &str) -> Result<()> {
@@ -3073,7 +3112,7 @@ pub async fn a_moved_waveforms_folder_is_refilled_and_kept(
         .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let timeline = driver
-        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .find_one_by("[data-test='lane'] .livemix-tracks-timeline")
         .await?;
     driver.drag_onto(&recording, &timeline).await?;
     driver.wait_count("[data-test='take']", 1).await?;
@@ -3201,7 +3240,9 @@ pub async fn waveform_activity_geometry_stays_stable_through_progress(
                 "{size}/{phase}: menu {menu:?} escapes Library {bounds:?}"
             );
             let text = driver
-                .find_one_by("[data-test='library-activity-operation'] .library-activity-file")
+                .find_one_by(
+                    "[data-test='library-activity-operation'] .livemix-library-activity-file",
+                )
                 .await?
                 .rect()
                 .await?;
@@ -3311,7 +3352,7 @@ pub async fn joining_and_splitting_a_selection_keeps_every_row_in_place(
         if layout == "wide" {
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
             driver
-                .wait_count(".window-floating[data-window='library']", 1)
+                .wait_count(".livemix-window-floating[data-window='library']", 1)
                 .await?;
             let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
             driver.set_style(&panel, "left", "100px").await?;

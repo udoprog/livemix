@@ -3,6 +3,7 @@
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::state::use_changes;
@@ -36,13 +37,13 @@ pub(crate) struct Props {
 pub(crate) fn Banner(props: &Props) -> Html {
     html! {
         <div
-            class={classes!("banner", "banner-warning", props.class.clone())}
+            class={classes!(class::BANNER, class::BANNER_WARNING, props.class.clone())}
             data-test={props.test.clone()}
         >
             if let Some(icon) = &props.icon {
-                <icon name={icon.clone()} class="banner-icon warning" aria-hidden="true" />
+                <icon name={icon.clone()} class={classes!(class::BANNER_ICON, class::WARNING)} aria-hidden="true" />
             }
-            <span class="banner-text">{props.text.clone()}</span>
+            <span class={class::BANNER_TEXT}>{props.text.clone()}</span>
             if let Some(detail) = &props.detail {
                 <Help text={detail.clone()} />
             }
@@ -80,7 +81,7 @@ pub(crate) fn PersistNotice() -> Html {
 
     html! {
         <Banner
-            class="app-notice"
+            class={class::APP_NOTICE}
             test="persist-problem"
             icon="exclamation-triangle"
             text={l10n.text(key)}

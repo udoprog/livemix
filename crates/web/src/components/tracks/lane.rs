@@ -1,4 +1,5 @@
 use super::*;
+use crate::class;
 use plinth::{Align, Gap, Justify, cluster};
 
 /// Pack a lane's takes into rows, so two that overlap are both visible.
@@ -347,16 +348,16 @@ impl Tracks {
         let carry = self.lane_drag;
 
         let head_class = classes!(
-            "tracks-head",
-            (!room.stacked).then_some("inline"),
+            class::TRACKS_HEAD,
+            (!room.stacked).then_some(class::INLINE),
             carry
                 .is_some_and(|drag| drag.source == track_id)
-                .then_some("dragging"),
+                .then_some(class::DRAGGING),
             carry
                 .is_some_and(|drag| drag.landing == Some(track_id))
-                .then_some("drop-target"),
-            (track.style.color != api::Color::EMPTY).then_some("coloured"),
-            aimed.then_some("aimed"),
+                .then_some(class::DROP_TARGET),
+            (track.style.color != api::Color::EMPTY).then_some(class::COLOURED),
+            aimed.then_some(class::AIMED),
         );
 
         let (placed, stacked) = self.arranged(tracks, track, lane);
@@ -372,7 +373,7 @@ impl Tracks {
 
         html! {
             <section
-                class="tracks-lane"
+                class={class::TRACKS_LANE}
                 {style}
                 data-test="lane"
                 key={track_id}
@@ -400,8 +401,8 @@ impl Tracks {
                     onpointerup={presses.release_head.clone()}
                     onkeydown={presses.keys.clone()}
                 >
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "tracks-title")}>
-                        <span class="tracks-name" data-test="lane-name">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TRACKS_TITLE)}>
+                        <span class={class::TRACKS_NAME} data-test="lane-name">
                             {self.lane_name(track)}
                         </span>
                         {self.silent_mark(ctx, track)}
@@ -409,7 +410,7 @@ impl Tracks {
                     {self.track_controls(ctx, track)}
                     {self.lane_menu(ctx, track)}
                     <span
-                        class="tracks-grip"
+                        class={class::TRACKS_GRIP}
                         data-test="lane-head-grip"
                         onpointerdown={presses.grab_lane.clone()}
                         onpointermove={presses.drag_lane.clone()}
@@ -419,7 +420,7 @@ impl Tracks {
                         ondblclick={presses.shrink_lane.clone()}
                     />
                     <span
-                        class="tracks-head-grip"
+                        class={class::TRACKS_HEAD_GRIP}
                         data-test="head-grip"
                         onpointerdown={presses.grab_head.clone()}
                         onpointermove={presses.drag_head.clone()}
@@ -427,14 +428,14 @@ impl Tracks {
                         onpointercancel={presses.cancel_head.clone()}
                     />
                 </div>
-                <section class={classes!("tracks-timeline", aimed.then_some("aimed"))} onwheel={presses.wheel.clone()}>
+                <section class={classes!(class::TRACKS_TIMELINE, aimed.then_some(class::AIMED))} onwheel={presses.wheel.clone()}>
                     {self.grid_marks()}
                     {library_ghost}
                     {takes}
                     {self.playhead_mark()}
                     {self.ghost_mark()}
                     <span
-                        class="tracks-grip"
+                        class={class::TRACKS_GRIP}
                         data-test="lane-grip"
                         onpointerdown={presses.grab_lane.clone()}
                         onpointermove={presses.drag_lane.clone()}
@@ -464,13 +465,13 @@ impl Tracks {
             control,
         };
 
-        let mute = Block::new("mute", "mute", self.l10n.text("tracks-mute"))
+        let mute = Block::new(class::MUTE, "mute", self.l10n.text("tracks-mute"))
             .body(html! { { self.l10n.text("strip-mute-label") } })
             .pressed(track.muted)
             .address(at(api::TrackControl::Mute), &self.global)
             .onclick(presses.mute.clone());
 
-        let solo = Block::new("solo", "solo", self.l10n.text("tracks-solo"))
+        let solo = Block::new(class::SOLO, "solo", self.l10n.text("tracks-solo"))
             .body(html! { { self.l10n.text("strip-solo-label") } })
             .pressed(track.soloed)
             .address(at(api::TrackControl::Solo), &self.global)
@@ -478,7 +479,7 @@ impl Tracks {
 
         let (arm_title, cannot_arm) = self.arm_state(track);
 
-        let arm = Block::new("record", "arm", arm_title)
+        let arm = Block::new(class::RECORD, "arm", arm_title)
             .icon("record-circle")
             .pressed(track.armed)
             .unavailable(cannot_arm)
@@ -486,7 +487,7 @@ impl Tracks {
             .onclick(presses.arm.clone());
 
         html! {
-            <div class={classes!(plinth::stack(Gap::Tight), "tracks-buttons")}>{block_row([mute, solo, arm])}</div>
+            <div class={classes!(plinth::stack(Gap::Tight), class::TRACKS_BUTTONS)}>{block_row([mute, solo, arm])}</div>
         }
     }
 
@@ -580,7 +581,7 @@ impl Tracks {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, "lane-silent")}
+                class={classes!(plinth::class::BUTTON, class::LANE_SILENT)}
                 data-test="lane-silent"
                 {title}
                 onclick={ctx.link().callback(move |event: MouseEvent| {
@@ -588,7 +589,7 @@ impl Tracks {
                     Msg::FixSilent(track_id, first)
                 })}
             >
-                <icon name="exclamation-triangle" class="lane-silent-icon warning" aria-hidden="true" />
+                <icon name="exclamation-triangle" class={classes!(class::LANE_SILENT_ICON, class::WARNING)} aria-hidden="true" />
                 <span>{label}</span>
             </button>
         }
@@ -609,7 +610,7 @@ impl Tracks {
         };
 
         let mute = Some(
-            Block::new("mute", "lane-menu-mute", self.l10n.text("tracks-mute"))
+            Block::new(class::MUTE, "lane-menu-mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(track.muted)
                 .address(at(api::TrackControl::Mute), &self.global)
@@ -617,7 +618,7 @@ impl Tracks {
         );
 
         let solo = Some(
-            Block::new("solo", "lane-menu-solo", self.l10n.text("tracks-solo"))
+            Block::new(class::SOLO, "lane-menu-solo", self.l10n.text("tracks-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(track.soloed)
                 .address(at(api::TrackControl::Solo), &self.global)
@@ -626,7 +627,7 @@ impl Tracks {
 
         let (arm_title, cannot_arm) = self.arm_state(track);
 
-        let arm = Block::new("record", "lane-menu-arm", arm_title)
+        let arm = Block::new(class::RECORD, "lane-menu-arm", arm_title)
             .icon("record-circle")
             .pressed(track.armed)
             .unavailable(cannot_arm)
@@ -642,7 +643,7 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::LaneMenu(None))}
             >
-                <menu-group class="segmented">
+                <menu-group class={class::SEGMENTED}>
                     {for mute.map(Block::render)}
                     {for solo.map(Block::render)}
                     {arm.render()}
@@ -664,8 +665,8 @@ impl Tracks {
                     <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
                 }
 
-                <div class={classes!(plinth::stack(Gap::Snug), "lane-field")}>
-                    <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
+                <div class={classes!(plinth::stack(Gap::Snug), class::LANE_FIELD)}>
+                    <span class={class::LANE_ITEM_LABEL}>{self.l10n.text("tracks-gain")}</span>
                     <Rotary
                         name={self.l10n.text("tracks-gain")}
                         label={self.l10n.text("tracks-gain-label")}
@@ -696,13 +697,13 @@ impl Tracks {
                 </menu-group>
 
                 <menu-label>{self.l10n.text("track-recording-source")}</menu-label>
-                <menu-item class="menu-form">
-                    <TrackSource {track_id} class="fill" />
+                <menu-item class={class::MENU_FORM}>
+                    <TrackSource {track_id} class={class::FILL} />
                 </menu-item>
 
                 <menu-label>{self.l10n.text("track-playback-destination")}</menu-label>
-                <menu-item class="menu-form">
-                    <TrackPlayback {track_id} class="fill" />
+                <menu-item class={class::MENU_FORM}>
+                    <TrackPlayback {track_id} class={class::FILL} />
                 </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>

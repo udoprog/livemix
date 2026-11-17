@@ -10,9 +10,9 @@ const KEYBOARD_WINDOW: &str = "[data-window='keyboard']";
 /// pitch a key is is in its own `data-test`, so a test can name one rather
 /// than counting along a row.
 const KEYS: &str = "[data-test='keyboard-keys']";
-const WHITE_KEYS: &str = ".keyboard-white";
-const BLACK_KEYS: &str = ".keyboard-black";
-const HELD_KEYS: &str = ".keyboard-key.held";
+const WHITE_KEYS: &str = ".livemix-keyboard-white";
+const BLACK_KEYS: &str = ".livemix-keyboard-black";
+const HELD_KEYS: &str = ".livemix-keyboard-key.livemix-held";
 const MIDDLE_C: &str = "[data-test='keyboard-key-60']";
 const BOTTOM_C: &str = "[data-test='keyboard-key-48']";
 const TOP_B: &str = "[data-test='keyboard-key-83']";
@@ -58,12 +58,12 @@ const MIDI_AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amoun
 /// One channel strip as the mixer draws it, and the MIDI meter on it. A strip
 /// carrying notes and no audio draws that meter in place of a level.
 const PORT_STRIP: &str = "strip[data-target-type='port']";
-const MIDI_METER: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
+const MIDI_METER: &str = "strip[data-target-type='port'] meters .livemix-meter[data-midi='true']";
 
 const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
 const INPUT_AUDIO: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='audio']";
 const INPUT_MIDI: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='midi']";
-const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .link-toggle";
+const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .livemix-link-toggle";
 
 async fn channel_menu(driver: &TestDriver, item: &str) -> Result<()> {
     driver.windows_run("toolbar-mixers", "mixers-open").await?;
@@ -194,7 +194,10 @@ async fn plays_both_ways(driver: &TestDriver, played: Played) -> Result<()> {
     driver.hold_key(letter).await?;
     let heard = async {
         driver
-            .wait_count(&format!("[data-test='keyboard-key-{typed}'].held"), 1)
+            .wait_count(
+                &format!("[data-test='keyboard-key-{typed}'].livemix-held"),
+                1,
+            )
             .await?;
         reading(driver, typed_name, "100", true).await
     }
@@ -415,14 +418,21 @@ pub async fn a_channel_can_gain_audio_channels_before_a_synthesizer_is_added(
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
         .await?;
 
-    const FX: &str = "strip[data-target-type='port'] [data-test='plugins']:not(.unavailable)";
+    const FX: &str =
+        "strip[data-target-type='port'] [data-test='plugins']:not(.livemix-unavailable)";
     driver.wait_count(FX, 1).await?;
     driver.press_nth(FX, 0).await?;
     driver
-        .wait_count(".chain.adding [data-test='plugin-drop-zone']", 2)
+        .wait_count(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            2,
+        )
         .await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
     driver
         .press_nth("[data-test='plugin-pick'][data-kind='builtin:synth']", 0)

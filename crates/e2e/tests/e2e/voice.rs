@@ -7,7 +7,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 const VOICE: &str = "builtin:voice";
@@ -19,7 +19,7 @@ const OPTION: &str = "[data-test='select-option']";
 /// The one control every voice reads differently, found by the parameter key
 /// its control address ends in, because the *word* on it is the thing under
 /// test and cannot also be the handle.
-const AMOUNT: &str = ".plugin-param[data-control$='/amount']";
+const AMOUNT: &str = ".livemix-plugin-param[data-control$='/amount']";
 
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
@@ -48,7 +48,7 @@ async fn open_voice(driver: &mut TestDriver) -> Result<()> {
 /// The word on the `amount` control, which is the voice's own word for it.
 async fn amount_label(driver: &TestDriver) -> Result<String> {
     driver
-        .find_one_by(&format!("{AMOUNT} .plugin-param-name"))
+        .find_one_by(&format!("{AMOUNT} .livemix-plugin-param-name"))
         .await?
         .prop("textContent")
         .await

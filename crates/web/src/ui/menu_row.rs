@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::MenuItem;
 
 /// **One row of a menu.** A run of these with no label is the glyph bar over a
@@ -142,7 +143,7 @@ impl MenuRow {
 
         html! {
             <MenuItem
-                class={classes!((pressed.is_some() || chosen.is_some()).then_some("switched"))}
+                class={classes!((pressed.is_some() || chosen.is_some()).then_some(class::SWITCHED))}
                 node_ref={anchor.unwrap_or_default()}
                 {active}
                 {danger}
@@ -155,20 +156,20 @@ impl MenuRow {
                 {onclick}
             >
                 <icon
-                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"), busy.then_some("library-spinner"))}
+                    name={icon} class={classes!(class::MENU_GLYPH, danger.then_some(class::DANGER), busy.then_some(class::LIBRARY_SPINNER))}
                     aria-hidden="true"
                 />
                 if let Some(label) = label {
-                    <span class="fill">{label}</span>
+                    <span class={class::FILL}>{label}</span>
                 }
                 if let Some(on) = pressed {
-                    <span class="switch-box menu-switch" aria-hidden="true">
+                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH)} aria-hidden="true">
                         if on {
-                            <icon name="check" class="switch-check-icon" />
+                            <icon name="check" class={class::SWITCH_CHECK_ICON} />
                         }
                     </span>
                 } else if chosen.is_some() {
-                    <span class="switch-box menu-switch menu-radio" aria-hidden="true" />
+                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH, class::MENU_RADIO)} aria-hidden="true" />
                 }
             </MenuItem>
         }

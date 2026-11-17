@@ -4,6 +4,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::ControlAddress;
 use crate::ui::said;
 
@@ -161,10 +162,10 @@ impl Block {
                 class={classes!(
                     purpose,
                     extra,
-                    fill.then_some("fill"),
-                    active.then_some("active"),
-                    unavailable.then_some("unavailable"),
-                    learning.then_some("learning"),
+                    fill.then_some(class::FILL),
+                    active.then_some(class::ACTIVE),
+                    unavailable.then_some(class::UNAVAILABLE),
+                    learning.then_some(class::LEARNING),
                 )}
                 data-test={test}
                 data-control={address.map(|a| a.to_string())}
@@ -179,7 +180,7 @@ impl Block {
                 {onkeydown}
             >
                 if let Some(icon) = icon {
-                    <icon name={icon} class="block-glyph" />
+                    <icon name={icon} class={class::BLOCK_GLYPH} />
                 }
                 {body}
             </block>
@@ -196,14 +197,14 @@ pub(crate) fn block_row(blocks: impl IntoIterator<Item = Block>) -> Html {
 /// The same, sized to its own content rather than split evenly, for a run
 /// standing inside a context menu.
 pub(crate) fn menu_row(blocks: impl IntoIterator<Item = Block>) -> Html {
-    block_row_of(blocks, classes!("menu-row"))
+    block_row_of(blocks, classes!(class::MENU_ROW))
 }
 
 /// The same, gathered in the middle rather than started from its edge, for a
 /// run short enough that a left edge reads as a stray, such as a strip's lone
 /// polarity switch.
 pub(crate) fn menu_row_middle(blocks: impl IntoIterator<Item = Block>) -> Html {
-    block_row_of(blocks, classes!("menu-row", "menu-row-middle"))
+    block_row_of(blocks, classes!(class::MENU_ROW, class::MENU_ROW_MIDDLE))
 }
 
 pub(crate) fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
@@ -214,7 +215,7 @@ pub(crate) fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Class
     }
 
     html! {
-        <block-row class={classes!("segmented", class)}>{for blocks}</block-row>
+        <block-row class={classes!(class::SEGMENTED, class)}>{for blocks}</block-row>
     }
 }
 

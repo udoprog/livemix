@@ -1,7 +1,8 @@
 @use 'theme';
 @use 'variables' as *;
 
-.range-field-track {
+@layer components {
+.livemix-range-field-track {
     position: relative;
 
     height: $range-field-size;
@@ -9,7 +10,7 @@
     background: theme.fade($text-color, 85%);
 }
 
-.range-field-band {
+.livemix-range-field-band {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -18,7 +19,7 @@
     border-radius: inherit;
     background: $primary-color;
 
-    &.inverted {
+    &.livemix-inverted {
         background: repeating-linear-gradient(
             135deg,
             $primary-color,
@@ -29,12 +30,13 @@
     }
 }
 
-.range-field-ends {
+.livemix-range-field-ends {
     justify-content: space-between;
 }
 
-.range-field-end {
+.livemix-range-field-end {
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
     color: $hint-color;
+}
 }

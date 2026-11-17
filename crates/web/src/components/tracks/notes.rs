@@ -626,13 +626,13 @@ impl Tracks {
     fn roll_box(&self, snippet_id: SnippetId, event: &MouseEvent) -> Option<RollBox> {
         let target = event.target_dyn_into::<web_sys::Element>()?;
 
-        let roll = match target.closest(".piano-roll").ok().flatten() {
+        let roll = match target.closest(".livemix-piano-roll").ok().flatten() {
             Some(roll) => roll,
             None => target
-                .closest(".tracks-part")
+                .closest(".livemix-tracks-part")
                 .ok()
                 .flatten()?
-                .query_selector(".piano-roll")
+                .query_selector(".livemix-piano-roll")
                 .ok()
                 .flatten()?,
         };
@@ -1103,11 +1103,15 @@ impl Tracks {
         let Some(under) = element_at(event) else {
             return false;
         };
-        let in_editor = under.closest(".tracks-editor").ok().flatten().is_some();
+        let in_editor = under
+            .closest(".livemix-tracks-editor")
+            .ok()
+            .flatten()
+            .is_some();
         if !in_editor && !matches!(self.tool, Tool::Hand) {
             return false;
         }
-        if let Some(stem) = under.closest(".piano-stem").ok().flatten() {
+        if let Some(stem) = under.closest(".livemix-piano-stem").ok().flatten() {
             return self.reset_velocity(ctx, &stem);
         }
         let Some(snippet) = snippet_of(&under) else {
@@ -1172,11 +1176,16 @@ impl Tracks {
             return Painting::Done(false);
         };
 
-        if let Some(stem) = under.closest(".piano-stem").ok().flatten() {
+        if let Some(stem) = under.closest(".livemix-piano-stem").ok().flatten() {
             return Painting::Done(self.reset_velocity(ctx, &stem));
         }
 
-        if under.closest(".piano-note").ok().flatten().is_some() {
+        if under
+            .closest(".livemix-piano-note")
+            .ok()
+            .flatten()
+            .is_some()
+        {
             return Painting::Done(false);
         }
 
@@ -1184,7 +1193,7 @@ impl Tracks {
             return Painting::Done(self.draw_editor_note(ctx, event, &under));
         };
 
-        let Some(roll) = under.closest(".piano-roll").ok().flatten() else {
+        let Some(roll) = under.closest(".livemix-piano-roll").ok().flatten() else {
             return Painting::Done(false);
         };
 
@@ -1319,7 +1328,7 @@ impl Tracks {
         let Some(editing) = self.editing else {
             return false;
         };
-        let Some(roll) = under.closest(".tracks-editor-roll").ok().flatten() else {
+        let Some(roll) = under.closest(".livemix-tracks-editor-roll").ok().flatten() else {
             return false;
         };
         let Some(fraction) = fraction_of(&self.ruler, event) else {
@@ -1492,7 +1501,7 @@ fn fitted(at: u64, len: u64, last: u64) -> (u64, bool) {
 pub(crate) fn in_editor(event: &PointerEvent) -> bool {
     event
         .target_dyn_into::<web_sys::Element>()
-        .and_then(|target| target.closest(".tracks-editor").ok().flatten())
+        .and_then(|target| target.closest(".livemix-tracks-editor").ok().flatten())
         .is_some()
 }
 
@@ -1505,7 +1514,7 @@ fn said_as<T: std::str::FromStr>(element: &web_sys::Element, name: &str) -> Opti
 /// How far down the roll under the pointer the pointer is, 0 at the top.
 fn held_in(e: &WheelEvent) -> Option<f64> {
     let target = e.target_dyn_into::<web_sys::Element>()?;
-    let roll = target.closest(".piano-roll").ok().flatten()?;
+    let roll = target.closest(".livemix-piano-roll").ok().flatten()?;
 
     let rect = roll.get_bounding_client_rect();
     let height = rect.height();
@@ -1553,7 +1562,7 @@ pub(crate) fn velocity_steps(up: f64, lane: Option<f64>) -> i32 {
 /// How tall the velocity lane a press landed in is drawn, if it landed in one.
 fn velocity_lane(event: &MouseEvent) -> Option<f64> {
     let target = event.target_dyn_into::<web_sys::Element>()?;
-    let lane = target.closest(".piano-velocity").ok().flatten()?;
+    let lane = target.closest(".livemix-piano-velocity").ok().flatten()?;
 
     let height = lane.get_bounding_client_rect().height();
     (height > 0.0).then_some(height)
@@ -1561,7 +1570,7 @@ fn velocity_lane(event: &MouseEvent) -> Option<f64> {
 
 /// Which part of a take `element` is inside.
 fn part_of(element: &web_sys::Element) -> Option<usize> {
-    let part = element.closest(".tracks-part").ok().flatten()?;
+    let part = element.closest(".livemix-tracks-part").ok().flatten()?;
 
     Some(
         part.get_attribute("data-part")
@@ -1574,7 +1583,7 @@ fn part_of(element: &web_sys::Element) -> Option<usize> {
 /// gesture the pointer capture has taken away from its own element has nothing
 /// else to say which one it was on.
 pub(crate) fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
-    let take = element.closest(".tracks-take").ok().flatten()?;
+    let take = element.closest(".livemix-tracks-take").ok().flatten()?;
     take.get_attribute("data-snippet")?.parse().ok()
 }
 

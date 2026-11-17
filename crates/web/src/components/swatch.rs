@@ -1,5 +1,6 @@
 //! A colour, drawn as a colour and nothing else.
 
+use crate::class;
 use api::Color;
 use yew::prelude::*;
 
@@ -17,7 +18,7 @@ pub(crate) fn Swatch(props: &Props) -> Html {
 
     html! {
         <span
-            class="swatch"
+            class={class::SWATCH}
             data-test="swatch"
             {style}
             role={props.label.is_some().then_some("img")}

@@ -149,7 +149,7 @@ async fn add_folder(driver: &TestDriver, inside: &str, name: &str) -> Result<()>
 
     driver
         .press_nth(
-            &format!("{folder} > .folder-heading [data-test='library-folder-add']"),
+            &format!("{folder} > .livemix-folder-heading [data-test='library-folder-add']"),
             0,
         )
         .await?;
@@ -206,7 +206,7 @@ pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
         .await?;
     driver
         .wait_texts(
-            "[data-folder='Drums/Kit'] > .folder-heading .folder-label",
+            "[data-folder='Drums/Kit'] > .livemix-folder-heading .livemix-folder-label",
             ["Kit"],
         )
         .await?;

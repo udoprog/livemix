@@ -2,6 +2,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 slider {
     position: relative;
     display: block;
@@ -78,4 +79,5 @@ slider-knob {
 
 slider:hover > slider-knob {
     background: theme.lift($raised-color, 10%);
+}
 }

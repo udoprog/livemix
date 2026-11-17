@@ -7,6 +7,7 @@ use dsp::descriptor::{compressor as comp, de_esser, eq, expander as exp, limiter
 use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{MeterConfig, PluginOutsWatch, meter_stops};
 use crate::state::{GlobalSamples, Plugin};
 
@@ -326,7 +327,7 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
             <>
                 <defs>
                     <linearGradient
-                        class="plugin-eq-stopband-fade"
+                        class={class::PLUGIN_EQ_STOPBAND_FADE}
                         id={id.clone()}
                         gradientUnits="userSpaceOnUse"
                         x1={format!("{from:.1}")}
@@ -336,7 +337,7 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
                     </linearGradient>
                 </defs>
                 <rect
-                    class="plugin-eq-stopband"
+                    class={class::PLUGIN_EQ_STOPBAND}
                     x={format!("{from:.1}")}
                     y="0"
                     width={format!("{:.1}", to - from)}
@@ -360,7 +361,7 @@ pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
         let area = filled.then(|| {
             html! {
                 <path
-                    class="plugin-curve-area"
+                    class={class::PLUGIN_CURVE_AREA}
                     d={eq_area(&samples, &props.view)}
                     style={format!("fill: {}", props.color)}
                 />
@@ -372,7 +373,7 @@ pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
                 { pass_shading(plugin, props.rate, &props.view) }
                 { area }
                 <polyline
-                    class="plugin-curve"
+                    class={class::PLUGIN_CURVE}
                     points={points_of(&samples)}
                     style={format!("stroke: {}", props.color)}
                 />
@@ -489,32 +490,32 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
 
         html! {
             <>
-                <line class="transfer-drop" x1={x.to_string()} y1={y.to_string()} x2={x.to_string()} y2={SQ.to_string()} />
-                <circle class="transfer-point" cx={x.to_string()} cy={y.to_string()} r="5" />
+                <line class={class::TRANSFER_DROP} x1={x.to_string()} y1={y.to_string()} x2={x.to_string()} y2={SQ.to_string()} />
+                <circle class={class::TRANSFER_POINT} cx={x.to_string()} cy={y.to_string()} r="5" />
             </>
         }
     });
 
     let class = if plugin.enabled {
-        "transfer"
+        class::TRANSFER
     } else {
-        "transfer transfer-bypassed"
+        "livemix-transfer livemix-transfer-bypassed"
     };
 
     html! {
         <div class={class}>
-            <svg class="transfer-plot" viewBox={format!("0 0 {SQ} {SQ}")}>
-                <line class="transfer-unity" x1="0" y1={SQ.to_string()} x2={SQ.to_string()} y2="0" />
+            <svg class={class::TRANSFER_PLOT} viewBox={format!("0 0 {SQ} {SQ}")}>
+                <line class={class::TRANSFER_UNITY} x1="0" y1={SQ.to_string()} x2={SQ.to_string()} y2="0" />
                 <line
-                    class="transfer-threshold"
+                    class={class::TRANSFER_THRESHOLD}
                     x1={threshold_x.to_string()} y1="0"
                     x2={threshold_x.to_string()} y2={SQ.to_string()}
                 />
-                <polyline class="transfer-curve" points={points} />
+                <polyline class={class::TRANSFER_CURVE} points={points} />
                 { point }
             </svg>
 
-            <div class="transfer-readout">
+            <div class={class::TRANSFER_READOUT}>
                 <DynamicsLevel
                     label="gain"
                     value_db={props.reduction_db}
@@ -545,7 +546,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     active={live}
                 />
 
-                <span class="transfer-readout-unit">{UNIT}</span>
+                <span class={class::TRANSFER_READOUT_UNIT}>{UNIT}</span>
             </div>
         </div>
     }
@@ -575,14 +576,14 @@ struct DynamicsLevelProps {
 #[function_component(DynamicsLevel)]
 fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let class = classes!(
-        "meter",
+        class::METER,
         // Carries no style - `meter` does that - but `dynamics.rs`'s BAR selects
         // on it, so it is a test hook and not dead weight.
         "transfer-level",
-        props.reverse.then_some("reverse"),
-        props.prominent.then_some("transfer-level-prominent"),
+        props.reverse.then_some(class::REVERSE),
+        props.prominent.then_some(class::TRANSFER_LEVEL_PROMINENT),
     );
-    let group = classes!("transfer-level-group");
+    let group = classes!(class::TRANSFER_LEVEL_GROUP);
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
     let meters = use_context::<MeterConfig>().unwrap_or_default();
@@ -598,13 +599,13 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
 
     html! {
         <div class={group}>
-            <span class="transfer-readout-label">{props.label}</span>
+            <span class={class::TRANSFER_READOUT_LABEL}>{props.label}</span>
 
             <section {class} style={(!props.prominent).then(|| (*stops).clone())}>
-                <section class="meter-cover" style={format!("height: {cover}%")} />
+                <section class={class::METER_COVER} style={format!("height: {cover}%")} />
             </section>
 
-            <span class="transfer-readout-value">{value}</span>
+            <span class={class::TRANSFER_READOUT_VALUE}>{value}</span>
         </div>
     }
 }

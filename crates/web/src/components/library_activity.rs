@@ -9,6 +9,7 @@ use plinth::{Gap, stack};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{BarHost, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
@@ -256,7 +257,10 @@ impl Component for LibraryActivity {
 
         let item = RelatedItem {
             test: "library-activity",
-            class: classes!("library-activity-trigger", failed.then_some("failing")),
+            class: classes!(
+                class::LIBRARY_ACTIVITY_TRIGGER,
+                failed.then_some(class::FAILING)
+            ),
             icon: match (failed, running) {
                 (true, _) => "exclamation-triangle",
                 (false, true) => "arrow-path",
@@ -287,7 +291,7 @@ impl Component for LibraryActivity {
                 html! {
                     <MenuItem
                         key={entry.key.clone()}
-                        class="library-activity-row"
+                        class={class::LIBRARY_ACTIVITY_ROW}
                         test={entry.test}
                         busy={!failed}
                         danger={failed}
@@ -295,17 +299,17 @@ impl Component for LibraryActivity {
                         {onclick}
                     >
                         if failed {
-                            <icon name="exclamation-triangle" class="menu-glyph danger" aria-hidden="true" />
+                            <icon name="exclamation-triangle" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />
                         } else {
-                            <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
+                            <icon name="arrow-path" class={classes!(class::MENU_GLYPH, class::LIBRARY_SPINNER)} aria-hidden="true" />
                         }
-                        <div class={classes!(stack(Gap::Snug), "fill")} data-test="library-activity-text">
-                            <span class="library-activity-file">{entry.label}</span>
+                        <div class={classes!(stack(Gap::Snug), class::FILL)} data-test="library-activity-text">
+                            <span class={class::LIBRARY_ACTIVITY_FILE}>{entry.label}</span>
                             if let Some(subject) = entry.subject {
-                                <span class="library-activity-subject">{subject}</span>
+                                <span class={class::LIBRARY_ACTIVITY_SUBJECT}>{subject}</span>
                             }
                             if let Some(reason) = entry.failed {
-                                <span class="library-activity-reason" data-test="library-activity-reason">{reason}</span>
+                                <span class={class::LIBRARY_ACTIVITY_REASON} data-test="library-activity-reason">{reason}</span>
                             }
                             if !failed {
                                 <progress max="100" value={entry.progress.map(|progress| format!("{progress:.0}"))} aria-label={self.l10n.text("library-activity-progress")} />
@@ -321,7 +325,7 @@ impl Component for LibraryActivity {
                     prompt={self.l10n.text("library-activity-title")}
                     anchor={self.anchor.clone()}
                     restore_focus=true
-                    class="library-activity"
+                    class={class::LIBRARY_ACTIVITY}
                     within_window=true
                     test="library-activity-menu"
                     on_close={link.callback(|()| Msg::Open(false))}
@@ -333,7 +337,7 @@ impl Component for LibraryActivity {
                         {for rows}
                         if import_count > 0 {
                             <MenuItem test="library-import-failures" danger=true onclick={link.callback(move |_: MouseEvent| Msg::Report(Report::Imports(import_keys.clone())))}>
-                                <icon name="exclamation-triangle" class="menu-glyph" />
+                                <icon name="exclamation-triangle" class={class::MENU_GLYPH} />
                                 <span>{self.l10n.msg("library-import-failures", &args([("count", import_count)]))}</span>
                             </MenuItem>
                         }
@@ -345,7 +349,7 @@ impl Component for LibraryActivity {
                             title={self.l10n.text("library-activity-clear-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Dismiss)}
                         >
-                            <icon name="check" class="menu-glyph" aria-hidden="true" />
+                            <icon name="check" class={class::MENU_GLYPH} aria-hidden="true" />
                             <span>{self.l10n.text("library-activity-clear")}</span>
                         </MenuItem>
                     }
@@ -376,14 +380,14 @@ impl LibraryActivity {
         let (title, content) = match report {
             Report::Imports(_) => (
                 self.l10n.text("library-import-failures-title"),
-                html! { <ul class="library-failures">{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
-                    <li class="library-failure" data-test="library-import-failed-file"><div class={stack(Gap::Snug)}><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></div></li>
+                html! { <ul class={class::LIBRARY_FAILURES}>{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
+                    <li class={class::LIBRARY_FAILURE} data-test="library-import-failed-file"><div class={stack(Gap::Snug)}><strong>{entry.name.clone()}</strong><span class={class::LIBRARY_FAILURE_REASON}>{reason.clone()}</span></div></li>
                 }))}</ul> },
             ),
         };
         html! {
-            <plinth::Dialog open=true title={title} class="desk-dialog projects-panel" testid="library-failure-report" close_testid="library-failure-close" flush=true sheet=false close_size={plinth::ButtonSize::Regular} on_dismiss={ctx.link().callback(|_: plinth::Dismiss| Msg::CloseReport)}>
-                <div class="library-failure-list" data-test="library-failure-list" tabindex="0">{content}</div>
+            <plinth::Dialog open=true title={title} class={classes!(class::DESK_DIALOG, class::PROJECTS_PANEL)} testid="library-failure-report" close_testid="library-failure-close" flush=true sheet=false close_size={plinth::ButtonSize::Regular} on_dismiss={ctx.link().callback(|_: plinth::Dismiss| Msg::CloseReport)}>
+                <div class={class::LIBRARY_FAILURE_LIST} data-test="library-failure-list" tabindex="0">{content}</div>
             </plinth::Dialog>
         }
     }

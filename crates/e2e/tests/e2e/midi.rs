@@ -8,7 +8,7 @@ const MIDI_WINDOW: &str = "[data-window='midi']";
 
 /// The table, a row of it, and what stands in it when there is nothing to list.
 const MIDI_TABLE: &str = "[data-test='midi-table']";
-const MIDI_EMPTY: &str = "[data-test='midi-table'] .entity-empty";
+const MIDI_EMPTY: &str = "[data-test='midi-table'] .livemix-entity-empty";
 const MIDI_ROW: &str = "[data-test='midi-row']";
 
 /// What a row says its mapping listens for, drawn from the mapping the desk
@@ -184,11 +184,11 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
 /// reach, and the round strip its range is drawn as. Named by the control it
 /// carries, since a stereo channel's menu holds a balance knob beside it.
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const MENU_TRIM: &str = "menu .rotary[data-control$='/trim']";
-const RANGE_ROUND: &str = "[data-test='range-strip'].round";
+const MENU_TRIM: &str = "menu .livemix-rotary[data-control$='/trim']";
+const RANGE_ROUND: &str = "[data-test='range-strip'].livemix-round";
 /// The dial the ring goes around, which is what says whether it is the right
 /// size rather than merely the right shape.
-const MENU_TRIM_DIAL: &str = "menu .rotary[data-control$='/trim'] .rotary-dial";
+const MENU_TRIM_DIAL: &str = "menu .livemix-rotary[data-control$='/trim'] .livemix-rotary-dial";
 
 /// **A knob's range can be edited**, which is what the bug was: the strip was a
 /// three-pixel bar drawn *under* a round knob, so anywhere a hand actually went
@@ -496,7 +496,7 @@ pub async fn an_effect_parameter_is_picked_in_the_address_field(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
     const PICK_EQ: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
     const SLOT_EQ: &str = "[data-test='plugin-slot'][data-kind='builtin:eq']";
 
@@ -571,7 +571,8 @@ pub async fn an_effect_parameter_is_picked_in_the_address_field(
 
 /// The Listen press in a mapping's settings, lit and not.
 const CONFIG_LEARN: &str = "[data-test='midi-config-learn']";
-const CONFIG_LEARN_LIT: &str = "[data-test='midi-config-learn'][aria-pressed='true'].active";
+const CONFIG_LEARN_LIT: &str =
+    "[data-test='midi-config-learn'][aria-pressed='true'].livemix-active";
 const CONFIG_LEARN_UNLIT: &str = "[data-test='midi-config-learn'][aria-pressed='false']";
 
 /// **Listen lights while it listens, and goes out when pressed again**, saying
@@ -769,12 +770,16 @@ pub async fn a_mapping_added_with_no_controllers_is_not_orphaned(
 /// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
 const METERS: &str = "[data-test='controller-meters']";
-const METER_IN: &str = "[data-test='controller-meters'] .meter.midi:not(.outgoing)";
-const METER_OUT: &str = "[data-test='controller-meters'] .meter.midi.outgoing";
+const METER_IN: &str =
+    "[data-test='controller-meters'] .livemix-meter.livemix-midi:not(.livemix-outgoing)";
+const METER_OUT: &str =
+    "[data-test='controller-meters'] .livemix-meter.livemix-midi.livemix-outgoing";
 /// The same pair drawn as lines, which is what a row of a table carries: the
 /// block meter needs a column of its own and a row has none to give it.
-const METER_LINE_IN: &str = "[data-test='controller-meters'] line-meter.midi:not(.outgoing)";
-const METER_LINE_OUT: &str = "[data-test='controller-meters'] line-meter.midi.outgoing";
+const METER_LINE_IN: &str =
+    "[data-test='controller-meters'] line-meter.livemix-midi:not(.livemix-outgoing)";
+const METER_LINE_OUT: &str =
+    "[data-test='controller-meters'] line-meter.livemix-midi.livemix-outgoing";
 
 /// **A controller carries two meters wherever it is named**, and they are two
 /// colours: what it says and what it is told.
@@ -1160,7 +1165,7 @@ pub async fn a_transport_control_can_be_learned(
 
 /// The window's own scroller, the widget its range is drawn as, and the two
 /// presses that narrow it and give it back.
-const CONFIG_BODY: &str = "[data-window^='midi-mapping:'] .window-body";
+const CONFIG_BODY: &str = "[data-window^='midi-mapping:'] .livemix-window-body";
 const CONFIG_RANGE: &str = "[data-window^='midi-mapping:'] [data-test='midi-range-field']";
 const CONFIG_RANGE_BAND: &str = "[data-window^='midi-mapping:'] [data-test='midi-range-band']";
 const CONFIG_STRIP: &str = "[data-window^='midi-mapping:'] [data-test='range-strip']";
@@ -1469,7 +1474,7 @@ pub async fn a_mapping_lights_up_while_its_control_moves(
     Ok(())
 }
 
-const TOUCHED: &str = "[data-test='midi-table'] .entity-row[data-touched='true']";
+const TOUCHED: &str = "[data-test='midi-table'] .livemix-entity-row[data-touched='true']";
 
 /// The meter under a mapping's row.
 const MIDI_HIT: &str = "[data-test='midi-row'] [data-test='midi-hit'] line-meter";
@@ -1490,8 +1495,8 @@ const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
 /// controller, and the one line channel and number share.
 const TRIGGER_MODE: &str = "[data-test='midi-trigger-mode']";
 const CHANNEL_AND_NUMBER: &str = "[data-test='setting-midi-config-channel-number'] \
-     .number-stepper:has(> [data-test='midi-trigger-channel']) + \
-     .number-stepper > [data-test='midi-trigger-number']";
+     .livemix-number-stepper:has(> [data-test='midi-trigger-channel']) + \
+     .livemix-number-stepper > [data-test='midi-trigger-number']";
 
 /// **A control with nothing bound to it offers to learn and nothing else.**
 #[tracing::instrument(skip_all)]
@@ -1582,9 +1587,9 @@ async fn monitor_command(driver: &TestDriver, menu: &str, row: &str) -> Result<(
 /// What a line and a folded control say they are, which is the reading in a
 /// word: a stable one, so this does not turn on what language the page is in.
 const LINE_NAMED: &str = "[data-test='midi-line'][data-mcu]";
-const SAID: &str = "[data-test='midi-line'] .midi-said";
-const CONTROL_NAME: &str = "[data-test='midi-monitor-control'] .midi-control-name";
-const CONTROL_VALUE: &str = "[data-test='midi-monitor-control'] .midi-control-value";
+const SAID: &str = "[data-test='midi-line'] .livemix-midi-said";
+const CONTROL_NAME: &str = "[data-test='midi-monitor-control'] .livemix-midi-control-name";
+const CONTROL_VALUE: &str = "[data-test='midi-monitor-control'] .livemix-midi-control-value";
 
 /// **A surface that speaks Mackie Control is read in it**, which is the whole
 /// of what saying so on the controller buys: nothing in the bytes says a note is
@@ -1705,14 +1710,14 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
 
     driver
         .wait_texts(
-            "[data-test='midi-monitor-control'] .midi-control-name",
+            "[data-test='midi-monitor-control'] .livemix-midi-control-name",
             ["Ch 1, Note 60", "Ch 1, CC 7", "Ch 2, Note 36"],
         )
         .await?;
 
     driver
         .wait_texts(
-            "[data-test='midi-monitor-control'] .midi-control-value",
+            "[data-test='midi-monitor-control'] .livemix-midi-control-value",
             ["0", "100", "127"],
         )
         .await?;
@@ -1903,7 +1908,7 @@ pub async fn the_traffic_window_lists_the_ports_it_listens_on(
     Ok(())
 }
 
-const TRAFFIC_ROW: &str = "[data-test='midi-devices-row'] .form-label";
+const TRAFFIC_ROW: &str = "[data-test='midi-devices-row'] .livemix-form-label";
 /// What stands where the rows would, on a desk with no control port on it.
 const TRAFFIC_NONE: &str = "[data-test='midi-devices-none']";
 /// The press that used to name a device from this window. Asserted *absent*
@@ -2415,12 +2420,12 @@ async fn one_row(driver: &TestDriver, by: &str) -> Result<String> {
 /// The row in a MIDI channel's own menu that attaches this window to it, and
 /// the press in this window that lets go again.
 const WATCH_ROW: &str = "[data-test='watch-midi']";
-const WATCH_ON: &str = "[data-test='watch-midi'].active";
+const WATCH_ON: &str = "[data-test='watch-midi'].livemix-active";
 const DETACH: &str = "[data-test='midi-devices-detach']";
 const WATCHED_ROW: &str = "[data-test='midi-devices-row'][data-held='watch']";
 /// A strip's menu while it is up, so a press that closes one is waited for
 /// rather than raced.
-const STRIP_MENU_OPEN: &str = ".context-catcher";
+const STRIP_MENU_OPEN: &str = ".livemix-context-catcher";
 /// The traffic window's own close, which has to be used between presses on a
 /// strip: the window docks over the mixer.
 
@@ -2601,9 +2606,9 @@ pub async fn a_bus_is_watched_from_its_strip_and_let_go_from_the_list(
 
 /// The two crossings this arrangement is made of: the one that hands the
 /// instrument to a channel, and the one that sends that channel into the bus.
-const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .link-toggle";
-const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
-const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
+const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .livemix-link-toggle";
+const SEND_CELL: &str = "[data-test='routing-send-cell'] .livemix-link-toggle";
+const SEND_ON: &str = "[data-test='routing-send-cell'] .livemix-link-toggle.livemix-on";
 
 /// **A bus that was never laid out for messages is offered the ear once they
 /// reach it.**

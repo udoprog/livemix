@@ -1,15 +1,17 @@
-.desk-dialog {
+@layer components {
+.livemix-desk-dialog {
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 }
 
-.dialog-content {
+.livemix-dialog-content {
     outline: none;
 }
 
-.dialog-glyph {
+.livemix-dialog-glyph {
     --icon-color: var(--primary-color);
     width: 16px;
     height: 16px;
     flex-shrink: 0;
+}
 }

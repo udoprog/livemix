@@ -4,6 +4,7 @@
 use web_sys::HtmlElement;
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
 use crate::ui::ticker::Ticker;
@@ -41,17 +42,17 @@ enum Kind {
 impl Kind {
     fn class(self) -> &'static str {
         match self {
-            Kind::Help => "form-help",
-            Kind::Mistake => "form-mistake",
-            Kind::Conflict => "form-conflict",
+            Kind::Help => class::FORM_HELP,
+            Kind::Mistake => class::FORM_MISTAKE,
+            Kind::Conflict => class::FORM_CONFLICT,
         }
     }
 
     fn bubble(self) -> &'static str {
         match self {
-            Kind::Help => "form-help-bubble",
-            Kind::Mistake => "form-mistake-bubble",
-            Kind::Conflict => "form-conflict-bubble",
+            Kind::Help => class::FORM_HELP_BUBBLE,
+            Kind::Mistake => class::FORM_MISTAKE_BUBBLE,
+            Kind::Conflict => class::FORM_CONFLICT_BUBBLE,
         }
     }
 
@@ -134,7 +135,7 @@ impl Mark {
 
         let bubble = html! {
             <span
-                class={classes!("form-help-bubble", kind.bubble())}
+                class={classes!(class::FORM_HELP_BUBBLE, kind.bubble())}
                 ref={self.bubble.clone()}
             >
                 {text.clone()}
@@ -278,7 +279,7 @@ impl Component for Mark {
 
         html! {
             <span
-                class={classes!(kind.class(), onpress.is_some().then_some("form-help-manual"))}
+                class={classes!(kind.class(), onpress.is_some().then_some(class::FORM_HELP_MANUAL))}
                 ref={self.anchor.clone()}
                 tabindex="0"
                 {role}

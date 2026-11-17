@@ -8,6 +8,7 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
+use crate::class;
 use crate::components::{Block, ControlAddress, GridMenu, PressReadout, band_part, block_row_of};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -350,32 +351,32 @@ impl Component for TransportBar {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let t = self.global.transport().borrow().transport;
 
-        let rewind = Block::new("rewind", "rewind", self.l10n.text("tracks-rewind"))
+        let rewind = Block::new(class::REWIND, "rewind", self.l10n.text("tracks-rewind"))
             .icon("backward")
             .address(self.control(api::GlobalControl::Rewind), &self.global)
             .onclick(self.presses.rewind.clone());
 
-        let play = Block::new("play", "play", self.l10n.text("tracks-play"))
+        let play = Block::new(class::PLAY, "play", self.l10n.text("tracks-play"))
             .icon("play")
             .pressed(t.playing)
             .address(self.control(api::GlobalControl::Play), &self.global)
             .onclick(self.presses.play.clone());
 
-        let stop = Block::new("stop", "stop", self.l10n.text("tracks-stop"))
+        let stop = Block::new(class::STOP, "stop", self.l10n.text("tracks-stop"))
             .icon("stop")
             .pressed(!t.playing)
             .address(self.control(api::GlobalControl::Stop), &self.global)
             .onclick(self.presses.stop.clone());
 
-        let record = Block::new("record", "record", self.l10n.text("tracks-record"))
+        let record = Block::new(class::RECORD, "record", self.l10n.text("tracks-record"))
             .icon("record-circle")
             .pressed(t.armed)
-            .extra(if t.captures() { "capturing" } else { "" })
+            .extra(if t.captures() { class::CAPTURING } else { "" })
             .address(self.control(api::GlobalControl::Record), &self.global)
             .onclick(self.presses.record.clone());
 
         let returns = Block::new(
-            "rewind",
+            class::REWIND,
             "return-on-stop",
             self.l10n.text("tracks-return-toggle"),
         )
@@ -387,8 +388,8 @@ impl Component for TransportBar {
         let seconds = self.seconds();
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "transport", ctx.props().class.clone())}>
-                {block_row_of([rewind, play, stop, record, returns], classes!("transport-keys"))}
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TRANSPORT, ctx.props().class.clone())}>
+                {block_row_of([rewind, play, stop, record, returns], classes!(class::TRANSPORT_KEYS))}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}
                 {self.panic()}
@@ -439,7 +440,7 @@ impl TransportBar {
 
         html! {
             <readout
-                class="transport-bars clickable"
+                class={classes!(class::TRANSPORT_BARS, class::CLICKABLE)}
                 data-test="transport-bars"
                 title={self.l10n.text("transport-bars-hint")}
                 oncontextmenu={self.presses.grid_menu.clone()}
@@ -475,14 +476,14 @@ impl TransportBar {
 
         if !ctx.props().ready {
             return html! {
-                <readout class="transport-clock" data-test="transport-clock">{"-"}</readout>
+                <readout class={class::TRANSPORT_CLOCK} data-test="transport-clock">{"-"}</readout>
             };
         }
 
         let Some(draft) = self.editing.clone() else {
             return html! {
                 <PressReadout
-                    class="transport-clock"
+                    class={class::TRANSPORT_CLOCK}
                     test="transport-clock"
                     title={self.l10n.text("transport-clock-hint")}
                     onclick={self.presses.edit.clone()}
@@ -518,7 +519,7 @@ impl TransportBar {
             <input
                 ref={self.field.clone()}
                 type="text"
-                class="transport-clock"
+                class={class::TRANSPORT_CLOCK}
                 data-test="transport-clock-field"
                 value={draft}
                 {oninput}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::class;
 use crate::components::band_part;
 
 use crate::components::{Choice, ChoiceBar, block_row_of};
@@ -13,7 +14,7 @@ impl Tracks {
         }
 
         html! {
-            <span class="tracks-playhead" style={format!("left: {at:.4}%")} />
+            <span class={class::TRACKS_PLAYHEAD} style={format!("left: {at:.4}%")} />
         }
     }
 
@@ -31,8 +32,8 @@ impl Tracks {
         }
 
         html! {
-            <span class="tracks-ghost" style={format!("left: {at:.4}%")}>
-                <span class="tracks-ghost-at">{self.reading(seconds)}</span>
+            <span class={class::TRACKS_GHOST} style={format!("left: {at:.4}%")}>
+                <span class={class::TRACKS_GHOST_AT}>{self.reading(seconds)}</span>
             </span>
         }
     }
@@ -200,19 +201,19 @@ impl Tracks {
                     .key("hand")
                     .hint(self.l10n.text("tracks-tool-drag-hint"))
                     .glyph(html! {
-                        <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
+                        <icon name="hand-raised" class={class::BLOCK_GLYPH} aria-hidden="true" />
                     }),
                 Choice::new(Tool::Cut, self.l10n.text("tracks-tool-cut"))
                     .key("cut")
                     .hint(self.l10n.text("tracks-tool-cut-hint"))
                     .glyph(html! {
-                        <icon name="scissors" class="block-glyph" aria-hidden="true" />
+                        <icon name="scissors" class={class::BLOCK_GLYPH} aria-hidden="true" />
                     }),
                 Choice::new(Tool::Paint, self.l10n.text("tracks-tool-paint"))
                     .key("paint")
                     .hint(self.l10n.text("tracks-tool-paint-hint"))
                     .glyph(html! {
-                        <icon name="paint-brush" class="block-glyph" aria-hidden="true" />
+                        <icon name="paint-brush" class={class::BLOCK_GLYPH} aria-hidden="true" />
                     }),
             ];
 
@@ -231,25 +232,25 @@ impl Tracks {
 
         let config = self.global.tracks_config();
 
-        let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))
+        let snap = Block::new(class::SNAP, "snap", self.l10n.text("tracks-snap"))
             .icon("cursor-arrow-rays")
             .pressed(config.snap)
             .onclick(link.callback(|_: MouseEvent| Msg::ToggleSnap));
 
-        let grid = Block::new("snap", "grid", self.l10n.text("tracks-grid"))
+        let grid = Block::new(class::SNAP, "grid", self.l10n.text("tracks-grid"))
             .icon("view-columns")
             .pressed(config.has_grid())
             .anchor(self.snap_anchor.clone())
             .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
 
-        let follow = Block::new("follow", "follow", self.l10n.text("tracks-follow"))
+        let follow = Block::new(class::FOLLOW, "follow", self.l10n.text("tracks-follow"))
             .icon("viewfinder-circle")
             .pressed(self.follow)
             .onclick(link.callback(|_: MouseEvent| Msg::ToggleFollow));
 
         let zoom = html! {
             <readout
-                class="tracks-span clickable"
+                class={classes!(class::TRACKS_SPAN, class::CLICKABLE)}
                 data-test="tracks-span"
                 title={self.l10n.text("tracks-zoom-hint")}
                 oncontextmenu={link.callback(|e: MouseEvent| {
@@ -271,10 +272,10 @@ impl Tracks {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
                         test="tracks-note-shortened"
-                        class={classes!("tracks-said", plinth::toolbar_part(true))}
+                        class={classes!(class::TRACKS_SAID, plinth::toolbar_part(true))}
                     />
                 }
-                <section class="tracks-zoom">{zoom}</section>
+                <section class={class::TRACKS_ZOOM}>{zoom}</section>
                 {self.zoom_menu(ctx)}
                 {self.seam_menu(ctx)}
                 {self.fade_menu(ctx)}
@@ -318,7 +319,7 @@ impl Tracks {
 
                 html! {
                     <span
-                        class={classes!("tracks-grid", downbeat.then_some("bar"))}
+                        class={classes!(class::TRACKS_GRID, downbeat.then_some(class::BAR))}
                         style={format!("left: {x:.4}%")}
                     />
                 }
@@ -353,7 +354,7 @@ impl Tracks {
 
         html! {
             <span
-                class="tracks-band"
+                class={class::TRACKS_BAND}
                 style={format!(
                     "left: {left:.1}px; width: {:.1}px; top: {from_y:.1}px; height: {:.1}px",
                     (right - left).max(0.0),
@@ -403,7 +404,7 @@ impl Tracks {
 
         html! {
             <span
-                class="tracks-paint"
+                class={class::TRACKS_PAINT}
                 data-test="paint-mark"
                 style={format!(
                     "left: {left:.1}px; width: {:.1}px; top: {top:.1}px; height: {height:.1}px",
@@ -533,7 +534,7 @@ impl Tracks {
 
                         html! {
                             <span
-                                class={classes!("tracks-tick", downbeat.then_some("bar"))}
+                                class={classes!(class::TRACKS_TICK, downbeat.then_some(class::BAR))}
                                 style={format!("left: {at:.4}%")}
                             >
                                 {self.reading(seconds)}
@@ -548,7 +549,7 @@ impl Tracks {
                     let seconds = self.start + at * self.span;
 
                     html! {
-                        <span class="tracks-tick" style={format!("left: {:.4}%", at * 100.0)}>
+                        <span class={class::TRACKS_TICK} style={format!("left: {:.4}%", at * 100.0)}>
                             {timecode(seconds)}
                         </span>
                     }
@@ -559,7 +560,7 @@ impl Tracks {
         html! {
             <section
                 ref={ruler}
-                class="tracks-ruler"
+                class={class::TRACKS_RULER}
                 data-test={test}
                 {onpointerdown}
                 {onpointermove}

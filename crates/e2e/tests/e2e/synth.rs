@@ -7,7 +7,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:synth']";
@@ -16,22 +16,25 @@ const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:synth']";
 /// The three rows this file is about, found by the control each row *is*: every
 /// parameter row carries its own address and a key is the tail of one, so a row
 /// is named here by the parameter rather than by the word printed on it.
-const BEND: &str = ".plugin-param[data-control$='/bend-range']";
-const PRESSURE: &str = ".plugin-param[data-control$='/pressure']";
-const CHANNEL: &str = ".plugin-param[data-control$='/midi-channel']";
+const BEND: &str = ".livemix-plugin-param[data-control$='/bend-range']";
+const PRESSURE: &str = ".livemix-plugin-param[data-control$='/pressure']";
+const CHANNEL: &str = ".livemix-plugin-param[data-control$='/midi-channel']";
 
 /// What each row reads. A bend range and a pressure print a number, so the
 /// reading is a field that opens; a channel is picked off a list, so its reading
 /// is the picker's own face.
-const BEND_VALUE: &str = ".plugin-param[data-control$='/bend-range'] .plugin-param-value";
-const BEND_SLIDER: &str = ".plugin-param[data-control$='/bend-range'] slider";
-const BEND_FIELD: &str = ".plugin-param[data-control$='/bend-range'] .value-field";
-const PRESSURE_VALUE: &str = ".plugin-param[data-control$='/pressure'] .plugin-param-value";
-const PRESSURE_FIELD: &str = ".plugin-param[data-control$='/pressure'] .value-field";
+const BEND_VALUE: &str =
+    ".livemix-plugin-param[data-control$='/bend-range'] .livemix-plugin-param-value";
+const BEND_SLIDER: &str = ".livemix-plugin-param[data-control$='/bend-range'] slider";
+const BEND_FIELD: &str = ".livemix-plugin-param[data-control$='/bend-range'] .livemix-value-field";
+const PRESSURE_VALUE: &str =
+    ".livemix-plugin-param[data-control$='/pressure'] .livemix-plugin-param-value";
+const PRESSURE_FIELD: &str =
+    ".livemix-plugin-param[data-control$='/pressure'] .livemix-value-field";
 const CHANNEL_PICK: &str =
-    ".plugin-param[data-control$='/midi-channel'] [data-test='midi-channel']";
+    ".livemix-plugin-param[data-control$='/midi-channel'] [data-test='midi-channel']";
 const CHANNEL_READING: &str =
-    ".plugin-param[data-control$='/midi-channel'] [data-test='midi-channel'] .fill";
+    ".livemix-plugin-param[data-control$='/midi-channel'] [data-test='midi-channel'] .livemix-fill";
 
 async fn add_input(driver: &TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
@@ -65,7 +68,7 @@ async fn reopen_synth(driver: &TestDriver) -> Result<()> {
 /// The word printed on one row, which is what a person reads it by.
 async fn row_label(driver: &TestDriver, row: &str) -> Result<String> {
     driver
-        .find_one_by(&format!("{row} .plugin-param-name"))
+        .find_one_by(&format!("{row} .livemix-plugin-param-name"))
         .await?
         .prop("textContent")
         .await

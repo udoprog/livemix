@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.entity-table {
+@layer components {
+.livemix-entity-table {
     display: grid;
     grid-template-columns: var(--entity-columns, auto minmax(0, 1fr) auto);
     align-items: center;
@@ -10,7 +11,7 @@
     min-width: 0;
 }
 
-.entity-row {
+.livemix-entity-row {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -29,11 +30,11 @@
     }
 }
 
-.entity-table.narrow {
+.livemix-entity-table.livemix-narrow {
     grid-template-columns: minmax(0, 1fr);
 }
 
-.entity-heads {
+.livemix-entity-heads {
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: subgrid;
@@ -42,21 +43,21 @@
     border-bottom: $ring-width solid $border-color;
 }
 
-.entity-table.narrow .entity-heads {
+.livemix-entity-table.livemix-narrow .livemix-entity-heads {
     display: none;
 }
 
-.entity-row-reorder {
-    &.dragging {
+.livemix-entity-row-reorder {
+    &.livemix-dragging {
         @include carried;
     }
 
-    &.drop-target {
+    &.livemix-drop-target {
         @include drop-target($offset: -$focus-ring-width);
     }
 }
 
-.entity-ghost {
+.livemix-entity-ghost {
     @include ghost-add;
 
     grid-column: 1 / -1;
@@ -68,7 +69,7 @@
     font-size: $font-size-menu;
 }
 
-.entity-empty {
+.livemix-entity-empty {
     grid-column: 1 / -1;
     min-width: 0;
     padding-block: $padding-sm;
@@ -76,7 +77,7 @@
     @include empty-note;
 }
 
-.entity-heading {
+.livemix-entity-heading {
     grid-column: 1 / -1;
     min-width: 0;
     padding-bottom: $padding-sm;
@@ -91,7 +92,7 @@
     }
 }
 
-.entity-heading.midi-group {
+.livemix-entity-heading.livemix-midi-group {
     padding-block: $padding-lg $padding-sm;
     padding-inline: $padding-xs;
 
@@ -101,14 +102,14 @@
     }
 }
 
-.midi-group-dot {
+.livemix-midi-group-dot {
     flex: none;
     background: var(--port-color, #{$hint-color});
 
     @include dot($dot-size);
 }
 
-.controller-meters.stacked {
+.livemix-controller-meters.livemix-stacked {
     flex: none;
     flex-direction: column;
     align-items: stretch;
@@ -120,12 +121,12 @@
     }
 }
 
-.midi-group-name {
+.livemix-midi-group-name {
     min-width: 0;
     @include truncate;
 }
 
-toggle.controller-name-press.midi-group-name {
+toggle.livemix-controller-name-press.livemix-midi-group-name {
     @include section-label;
 
     padding: 0;
@@ -133,20 +134,20 @@ toggle.controller-name-press.midi-group-name {
     box-shadow: none;
 
     &:hover,
-    &.active {
+    &.livemix-active {
         background: none;
         color: $text-color;
     }
 }
 
-.entity-table.joined-list {
+.livemix-entity-table.livemix-joined-list {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: $padding-xs;
 }
 
-.entity-row.joined-row {
+.livemix-entity-row.livemix-joined-row {
     display: flex;
     align-items: stretch;
     gap: $padding-xs;
@@ -161,11 +162,11 @@ toggle.controller-name-press.midi-group-name {
     }
 }
 
-.joined-grip {
+.livemix-joined-grip {
     @include grip-press;
 }
 
-.joined-cell {
+.livemix-joined-cell {
     flex: 1 1 auto;
     min-width: 0;
     min-height: $soft-control-height;
@@ -179,24 +180,24 @@ toggle.controller-name-press.midi-group-name {
     }
 }
 
-.joined-cell.coloured {
+.livemix-joined-cell.livemix-coloured {
     background: port-wash($port-tint, $raised-color);
     color: theme.lift(var(--port-color, currentColor), 35%);
 
     &:hover,
-    &.active {
+    &.livemix-active {
         background: port-wash($port-tint-keen, $raised-color);
     }
 }
 
-.controller-dot {
+.livemix-controller-dot {
     flex: none;
     background: var(--port-color, #{$hint-color});
 
     @include dot($dot-size);
 }
 
-.controller-name.controller-cell-name {
+.livemix-controller-name.livemix-controller-cell-name {
     flex: 1 1 auto;
     align-self: stretch;
     padding: 0;
@@ -204,24 +205,24 @@ toggle.controller-name-press.midi-group-name {
     font-weight: 500;
 }
 
-toggle.controller-name-press.controller-cell-name {
+toggle.livemix-controller-name-press.livemix-controller-cell-name {
     &,
     &:hover,
-    &.active {
+    &.livemix-active {
         background: none;
         color: inherit;
         box-shadow: none;
     }
 }
 
-.controller-protocol {
+.livemix-controller-protocol {
     flex: none;
     color: $text-color;
     font-size: $font-size-menu;
     white-space: nowrap;
 }
 
-.plinth-button.joined-press {
+.plinth-button.livemix-joined-press {
     flex: none;
     width: $soft-control-height;
     height: auto;
@@ -237,19 +238,19 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.joined-name {
+.livemix-joined-name {
     flex: none;
     max-width: 50%;
     font-weight: 500;
 
     @include truncate;
 
-    &.off {
+    &.livemix-off {
         color: theme.sink($text-color, 30%);
     }
 }
 
-.joined-facts {
+.livemix-joined-facts {
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -258,7 +259,7 @@ toggle.controller-name-press.controller-cell-name {
     white-space: nowrap;
 }
 
-.joined-fact {
+.livemix-joined-fact {
     flex: none;
 
     &:not(:first-child)::before {
@@ -266,7 +267,7 @@ toggle.controller-name-press.controller-cell-name {
         margin-inline-end: $padding;
     }
 
-    &.joined-fact-long {
+    &.livemix-joined-fact-long {
         flex: 0 1 auto;
         min-width: 0;
 
@@ -274,27 +275,27 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.plinth-button.value-select.joined-select {
+.plinth-button.livemix-value-select.livemix-joined-select {
     flex: 0 1 16rem;
     min-width: 0;
 
     @include soft-field;
 }
 
-.plinth-button.joined-press.active {
+.plinth-button.livemix-joined-press.livemix-active {
     &,
     &:hover {
         @include soft-lit;
     }
 }
 
-.plinth-button.joined-press.joined-press-danger {
+.plinth-button.livemix-joined-press.livemix-joined-press-danger {
     &:hover {
         background: theme.alpha($danger-color, 18%);
     }
 }
 
-.controller-hit {
+.livemix-controller-hit {
     flex: none;
     flex-direction: column;
     align-items: stretch;
@@ -309,7 +310,7 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.midi-hit {
+.livemix-midi-hit {
     display: block;
     flex: none;
     width: 6rem;
@@ -320,4 +321,5 @@ toggle.controller-name-press.controller-cell-name {
     > line-meter {
         width: 100%;
     }
+}
 }

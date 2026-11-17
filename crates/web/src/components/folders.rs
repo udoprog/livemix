@@ -17,6 +17,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::Confirm;
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
@@ -156,21 +157,21 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     let empty = folders.is_empty() && contents.is_empty();
     html! {
-        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "explorer-nav", props.narrow.then_some("narrow"), props.flush.then_some("flush"))} data-test={format!("{test}-explorer")}>
+        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::EXPLORER_NAV, props.narrow.then_some(class::NARROW), props.flush.then_some(class::FLUSH))} data-test={format!("{test}-explorer")}>
             <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
-            <nav ref={path_ref} class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
+            <nav ref={path_ref} class={class::EXPLORER_PATH} aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
-            <span class={classes!("joined", "explorer-search", props.narrow.then_some("narrow"))}>
-                <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={search_label.clone()} aria-label={search_label.clone()} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
-                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
+            <span class={classes!(class::JOINED, class::EXPLORER_SEARCH, props.narrow.then_some(class::NARROW))}>
+                <input class={classes!(class::INPUT_TEXT, class::FILL)} data-test={format!("{test}-folder-search")} type="search" placeholder={search_label.clone()} aria-label={search_label.clone()} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
+                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.search.is_empty().then_some(class::DISABLED))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
             </span>
             if !props.search.is_empty() && *matches_open {
-                <div class="explorer-matches" data-test={format!("{test}-folder-matches")}>
-                    {for folders.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class={classes!(plinth::class::BUTTON, "explorer-match")} data-test={format!("{test}-folder-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Folder(choice.clone())); }) }}><span class="explorer-match-name">{folder}</span></button> } })}
-                    {for contents.into_iter().map(|content| { let id = content.id.clone(); let folder = if content.folder.is_empty() { "/".to_owned() } else { content.folder.clone() }; html! { <button type="button" class={classes!(plinth::class::BUTTON, "explorer-match")} data-test={format!("{test}-content-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Content(id.clone())); }) }}><span class="explorer-match-name">{content.name}</span><span class="explorer-match-path">{folder}</span></button> } })}
+                <div class={class::EXPLORER_MATCHES} data-test={format!("{test}-folder-matches")}>
+                    {for folders.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class={classes!(plinth::class::BUTTON, class::EXPLORER_MATCH)} data-test={format!("{test}-folder-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Folder(choice.clone())); }) }}><span class={class::EXPLORER_MATCH_NAME}>{folder}</span></button> } })}
+                    {for contents.into_iter().map(|content| { let id = content.id.clone(); let folder = if content.folder.is_empty() { "/".to_owned() } else { content.folder.clone() }; html! { <button type="button" class={classes!(plinth::class::BUTTON, class::EXPLORER_MATCH)} data-test={format!("{test}-content-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Content(id.clone())); }) }}><span class={class::EXPLORER_MATCH_NAME}>{content.name}</span><span class={class::EXPLORER_MATCH_PATH}>{folder}</span></button> } })}
                     if empty {
-                        <p class="explorer-search-empty" data-test={format!("{test}-search-empty")}>{l10n.text("folder-search-empty")}</p>
+                        <p class={class::EXPLORER_SEARCH_EMPTY} data-test={format!("{test}-search-empty")}>{l10n.text("folder-search-empty")}</p>
                     }
                 </div>
             }
@@ -308,7 +309,7 @@ impl<T: Copy + PartialEq> Selection<T> {
 
         let selected = self.contains(item);
         html! {
-            <span class={classes!("selection-mark", selected.then_some("checked"))} aria-hidden="true">
+            <span class={classes!(class::SELECTION_MARK, selected.then_some(class::CHECKED))} aria-hidden="true">
                 if selected { <icon name="check" /> }
             </span>
         }
@@ -654,7 +655,7 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
         Callback::from(move |_| onopen.emit(folder.clone()))
     };
     html! {
-        <button ref={section} type="button" class={classes!(plinth::class::BUTTON, "bar-size", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
+        <button ref={section} type="button" class={classes!(plinth::class::BUTTON, class::BAR_SIZE, class::EXPLORER_PATH_PART, over.then_some(class::DROP_TARGET))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
     }
 }
 
@@ -687,7 +688,13 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
             let on_mark = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.closest(".selection-mark").ok().flatten().is_some());
+                .is_some_and(|target| {
+                    target
+                        .closest(".livemix-selection-mark")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
 
             match &onpick {
                 Some(onpick) if on_mark || event.ctrl_key() || event.meta_key() => onpick.emit(()),
@@ -748,29 +755,29 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     };
 
     html! {
-        <section ref={section} class={classes!("folder", props.bare.then_some("bare"), props.selected.then_some("selected"), props.picked.then_some("picked"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
-            <div class={classes!(cluster(Gap::None, Justify::Start, Align::Center, false, false), "folder-heading")} {oncontextmenu}>
+        <section ref={section} class={classes!(class::FOLDER, props.bare.then_some(class::BARE), props.selected.then_some(class::SELECTED), props.picked.then_some(class::PICKED), over.then_some(class::DROP_TARGET))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
+            <div class={classes!(cluster(Gap::None, Justify::Start, Align::Center, false, false), class::FOLDER_HEADING)} {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
-                    <icon name="folder" class="folder-glyph" aria-hidden="true" />
+                    <icon name="folder" class={class::FOLDER_GLYPH} aria-hidden="true" />
                     {editor}
                 } else {
-                <button type="button" class="folder-toggle" data-row="" data-test={select} draggable={props.ondrag.is_some().then_some("true")} ondragstart={props.ondrag.clone()} {onkeydown} {onkeyup} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
+                <button type="button" class={class::FOLDER_TOGGLE} data-row="" data-test={select} draggable={props.ondrag.is_some().then_some("true")} ondragstart={props.ondrag.clone()} {onkeydown} {onkeyup} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
                     if props.marked && !unfiled {
-                        <span class={classes!("selection-mark", props.picked.then_some("checked"))} data-test={format!("{test}-folder-mark")} aria-hidden="true">
+                        <span class={classes!(class::SELECTION_MARK, props.picked.then_some(class::CHECKED))} data-test={format!("{test}-folder-mark")} aria-hidden="true">
                             if props.picked { <icon name="check" /> }
                         </span>
                     }
                     <icon name={if props.expanded { "folder-open" } else { "folder" }} aria-hidden="true" />
-                    <span class="folder-label">{props.label.clone()}</span>
+                    <span class={class::FOLDER_LABEL}>{props.label.clone()}</span>
                     if props.busy {
-                        <icon name="arrow-path" class="folder-busy library-spinner" data-test={format!("{test}-folder-busy")} title={l10n.text("folder-busy")} />
+                        <icon name="arrow-path" class={classes!(class::FOLDER_BUSY, class::LIBRARY_SPINNER)} data-test={format!("{test}-folder-busy")} title={l10n.text("folder-busy")} />
                     } else if let Some(count) = props.count {
-                        <span class="folder-count">{count}</span>
+                        <span class={class::FOLDER_COUNT}>{count}</span>
                     }
                 </button>
-                <span class="segmented">
+                <span class={class::SEGMENTED}>
                     if let Some(onadd) = onadd {
-                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press", "folder-add")} data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
+                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::FOLDER_ADD)} data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
                             <icon name="folder-plus" />
                         </button>
                     }
@@ -778,10 +785,10 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                 }
             </div>
             if props.expanded {
-                <div class="folder-items">
+                <div class={class::FOLDER_ITEMS}>
                     {props.children.clone()}
                     if props.count.unwrap_or(0) == 0 && props.children.is_empty() {
-                        <p class="folder-empty">{l10n.text("folder-empty")}</p>
+                        <p class={class::FOLDER_EMPTY}>{l10n.text("folder-empty")}</p>
                     }
                 </div>
             }
@@ -822,7 +829,7 @@ pub(crate) fn move_to_rows(
                     let choice = AttrValue::from(folder.clone());
                     html! {
                         <MenuItem test={AttrValue::from(test)} choice={choice} onclick={Callback::from(move |_: MouseEvent| onmove.emit(folder.clone()))}>
-                            <icon name="folder-arrow-down" class="menu-glyph" aria-hidden="true" />
+                            <icon name="folder-arrow-down" class={class::MENU_GLYPH} aria-hidden="true" />
                             {l10n.msg("folder-move-to", &args([("folder", label.to_string())]))}
                         </MenuItem>
                     }
@@ -908,14 +915,14 @@ pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
         <>
             <ContextMenu icon="folder" restore_focus=true at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
                 <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} title={l10n.text("folder-rename-hint")} onclick={onrename}>
-                    <icon name="pencil" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-rename")}
+                    <icon name="pencil" class={class::MENU_GLYPH} aria-hidden="true" />{l10n.text("folder-rename")}
                 </MenuItem>
                 <MenuItem node_ref={remove_anchor.clone()} danger=true opens=true disabled={!removable} test={AttrValue::from(format!("{test}-remove-folder"))} title={remove_hint} onclick={arm(Confirming::Remove)}>
-                    <icon name="folder-minus" class="menu-glyph danger" aria-hidden="true" />{l10n.text("folder-remove")}
+                    <icon name="folder-minus" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{l10n.text("folder-remove")}
                 </MenuItem>
                 if props.delete.is_some() {
                     <MenuItem node_ref={delete_anchor.clone()} danger=true opens=true test={AttrValue::from(format!("{test}-delete-folder"))} title={l10n.text("folder-delete-hint")} onclick={arm(Confirming::Delete)}>
-                        <icon name="x-circle" class="menu-glyph danger" aria-hidden="true" />{l10n.text("folder-delete")}
+                        <icon name="x-circle" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{l10n.text("folder-delete")}
                     </MenuItem>
                 }
             </ContextMenu>
@@ -999,7 +1006,7 @@ pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
     if props.renaming {
         editor
     } else {
-        html! { <div class="folder-editor">{editor}</div> }
+        html! { <div class={class::FOLDER_EDITOR}>{editor}</div> }
     }
 }
 

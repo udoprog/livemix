@@ -66,10 +66,12 @@ pub fn check_duplicates(style_dir: &Path) -> Result<Duplicates> {
 
 /// The selector of every top-level rule in `text`, normalized so that spacing
 /// and the order of a selector list do not tell two rules apart. At-rules
-/// (`@mixin`, `@media`, ...) are not rules of their own here.
+/// (`@mixin`, `@media`, ...) are not rules of their own here; a file's
+/// `@layer` block is the file's top level.
 fn top_level(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0usize;
+    let mut layers = 0usize;
     let mut interpolation = 0usize;
     let mut pending = String::new();
     let mut previous = None;
@@ -88,7 +90,9 @@ fn top_level(text: &str) -> Vec<String> {
                 let header = std::mem::take(&mut pending);
                 let header = header.trim();
 
-                if depth == 0 && !header.is_empty() && !header.starts_with('@') {
+                if depth == layers && header.starts_with("@layer") {
+                    layers += 1;
+                } else if depth == layers && !header.is_empty() && !header.starts_with('@') {
                     out.push(normalize(header));
                 }
 
@@ -96,6 +100,7 @@ fn top_level(text: &str) -> Vec<String> {
             }
             '}' => {
                 depth = depth.saturating_sub(1);
+                layers = layers.min(depth);
                 pending.clear();
             }
             ';' => {
@@ -134,5 +139,12 @@ mod tests {
                     .a\n{ j: k; }";
 
         assert_eq!(top_level(text), vec![".a", ".a, .b-#{$name}", ".a"],);
+    }
+
+    #[test]
+    fn a_layer_block_is_the_top_level() {
+        let text = "@layer x {\n.a { &:hover { d: e; } }\n@media (x) { .a { f: g; } }\n.a { h: i; }\n}\n.b { j: k; }";
+
+        assert_eq!(top_level(text), vec![".a", ".a", ".b"]);
     }
 }

@@ -3,7 +3,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.plugin-window {
+@layer components {
+.livemix-plugin-window {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -12,13 +13,13 @@
     height: 100%;
     min-height: 0;
 
-    &.plugin-window-related {
+    &.livemix-plugin-window-related {
         grid-template-rows: auto minmax(0, 1fr);
     }
 }
 
-.plugin-power,
-.plugin-remove {
+.livemix-plugin-power,
+.livemix-plugin-remove {
     @include center;
     height: $soft-control-height;
     aspect-ratio: 1;
@@ -36,26 +37,26 @@
     }
 }
 
-.plugin-power {
+.livemix-plugin-power {
     icon {
         height: 50%;
         --icon-color: #{$link-color};
     }
 }
 
-.plugin-remove {
+.livemix-plugin-remove {
     icon {
         height: 50%;
         --icon-color: #{$danger-color};
     }
 }
 
-.plugin-picker {
+.livemix-plugin-picker {
     min-width: 11rem;
     max-width: min(18rem, calc(100vw - #{$padding-xl}));
 }
 
-.plugin-find {
+.livemix-plugin-find {
     position: sticky;
     top: -$padding;
     z-index: 1;
@@ -64,19 +65,19 @@
     background: inherit;
 }
 
-.plugin-search {
+.livemix-plugin-search {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
     font-size: $font-size-menu;
 }
 
-block-row.choice-track.plugin-families {
+block-row.livemix-choice-track.livemix-plugin-families {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     background: theme.gloss($sunken-deep-color, -5%);
 
-    > block.choice {
+    > block.livemix-choice {
         justify-content: center;
         padding-inline: $padding-xs;
         font-size: $font-size-detail;
@@ -84,19 +85,19 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.plugin-pick {
+.livemix-plugin-pick {
     font-size: $font-size-tiny;
 
-    &.highlighted {
+    &.livemix-highlighted {
         background: $raised-high-color;
     }
 }
 
-.plugin-none {
+.livemix-plugin-none {
     padding: $padding-sm ($padding + $padding-xs);
 }
 
-.plugin-editor {
+.livemix-plugin-editor {
     min-height: 0;
     overflow: auto;
     font-size: $font-size-form;
@@ -104,21 +105,21 @@ block-row.choice-track.plugin-families {
 }
 
 @container plugin-editor (max-width: 24rem) {
-    .form.measured {
+    .livemix-form.livemix-measured {
         grid-template-columns: minmax(0, 1fr) minmax($reading-width, max-content) auto;
 
-        .form-field > *,
-        .form-field > .form-label {
+        .livemix-form-field > *,
+        .livemix-form-field > .livemix-form-label {
             grid-column: 1 / -1;
         }
     }
 
-    .plugin-param-name {
+    .livemix-plugin-param-name {
         grid-column: 1 / -1;
     }
 }
 
-.plugin-chain-map {
+.livemix-plugin-chain-map {
     display: grid;
     align-self: flex-start;
     align-items: center;
@@ -129,19 +130,19 @@ block-row.choice-track.plugin-families {
     font-size: $font-size-caption;
 }
 
-.plugin-chain-corner {
+.livemix-plugin-chain-corner {
     display: block;
 }
 
-.plugin-chain-cell {
+.livemix-plugin-chain-cell {
     display: contents;
 }
 
-.plugin-port {
+.livemix-plugin-port {
     min-width: 0;
 }
 
-.plugin-port-row {
+.livemix-plugin-port-row {
     > channel {
         flex: 0 0 auto;
         min-width: $field-width-sm;
@@ -153,8 +154,8 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.chip.plugin-out-tap,
-.chip.plugin-port-key {
+.livemix-chip.livemix-plugin-out-tap,
+.livemix-chip.livemix-plugin-port-key {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -166,21 +167,21 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.plugin-param {
+.livemix-plugin-param {
     display: contents;
 }
 
-.plugin-param-wide {
+.livemix-plugin-param-wide {
     grid-column: span 2;
 }
 
-.plugin-param-name {
+.livemix-plugin-param-name {
     white-space: normal;
 
     @include field-label;
 }
 
-.plugin-param-value {
+.livemix-plugin-param-value {
     min-width: $reading-width;
     @include truncate;
     text-align: right;
@@ -188,7 +189,7 @@ block-row.choice-track.plugin-families {
     color: theme.sink($text-color, 20%);
 }
 
-.plugin-param-value.clickable {
+.livemix-plugin-param-value.livemix-clickable {
     border-radius: $border-radius;
 
     &:hover {
@@ -204,7 +205,7 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.plugin-param > .input-text.value-field {
+.livemix-plugin-param > .livemix-input-text.livemix-value-field {
     height: $typed-field-height;
     margin-block: calc(($slider-height - $typed-field-height) / 2);
 
@@ -213,33 +214,33 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.plugin-param-gate {
+.livemix-plugin-param-gate {
     flex: 0 0 auto;
     padding: 0 $padding-xs;
     font-variant-numeric: tabular-nums;
     line-height: 1;
 }
 
-.chip.plugin-param-gate {
+.livemix-chip.livemix-plugin-param-gate {
     font-size: inherit;
 }
 
-.eq-sections {
+.livemix-eq-sections {
     flex: 0 1 auto;
     min-width: 0;
 
-    @include choice-track('button.chip');
+    @include choice-track('button.livemix-chip');
 
-    > button.chip {
+    > button.livemix-chip {
         padding-inline: $padding;
 
-        &.selected {
+        &.livemix-selected {
             @include soft-lit;
         }
     }
 }
 
-.eq-add {
+.livemix-eq-add {
     height: $soft-control-height;
     aspect-ratio: 1;
     padding: 0;
@@ -248,7 +249,7 @@ block-row.choice-track.plugin-families {
     @include ghost-add;
 }
 
-.eq-section-title {
+.livemix-eq-section-title {
     min-width: 0;
     @include truncate;
     font-size: $font-size-form;
@@ -256,7 +257,7 @@ block-row.choice-track.plugin-families {
     color: $heading-color;
 }
 
-.eq-handle {
+.livemix-eq-handle {
     position: absolute;
     display: grid;
     place-items: center;
@@ -275,33 +276,33 @@ block-row.choice-track.plugin-families {
     user-select: none;
     touch-action: none;
 
-    &.on {
+    &.livemix-on {
         border: 2px solid theme.sink($plot-accent-color, 55%);
         background: $plot-accent-color;
         color: $dark-text-color;
     }
 
-    &.off {
+    &.livemix-off {
         border: 2px dashed rgba($light-color, 0.8);
         background: $scrim-color;
         color: $light-color;
     }
 
-    &.selected {
+    &.livemix-selected {
         box-shadow:
             0 0 0 2px rgba($light-color, 0.9),
             0 1px 4px $scrim-color;
     }
 }
 
-.eq-handle-shield {
+.livemix-eq-handle-shield {
     position: absolute;
     inset: 0;
     cursor: grabbing;
     touch-action: none;
 }
 
-.transfer-plot {
+.livemix-transfer-plot {
     display: block;
     aspect-ratio: 1;
     width: 100%;
@@ -314,41 +315,41 @@ block-row.choice-track.plugin-families {
     align-self: start;
 }
 
-.plugin-curve,
-.transfer-curve {
+.livemix-plugin-curve,
+.livemix-transfer-curve {
     fill: none;
     stroke: $plot-accent-color;
     stroke-width: 1.5;
     vector-effect: non-scaling-stroke;
 }
 
-.plugin-curve-area {
+.livemix-plugin-curve-area {
     stroke: none;
     fill-opacity: 0.16;
 }
 
-.plugin-eq-stopband {
+.livemix-plugin-eq-stopband {
     pointer-events: none;
 }
 
-.plugin-eq-stopband-fade stop {
+.livemix-plugin-eq-stopband-fade stop {
     stop-color: $plot-background-color;
 }
 
-.plugin-eq-bypassed,
-.transfer-bypassed,
-.plugin-plot-bypassed {
+.livemix-plugin-eq-bypassed,
+.livemix-transfer-bypassed,
+.livemix-plugin-plot-bypassed {
     opacity: 0.45;
 }
 
-.plugin-plot-frame {
+.livemix-plugin-plot-frame {
     display: flex;
     flex-direction: column;
     gap: $padding-sm;
     margin-bottom: $padding;
 }
 
-.plugin-plot {
+.livemix-plugin-plot {
     display: block;
     aspect-ratio: 8 / 3;
     width: 100%;
@@ -358,7 +359,7 @@ block-row.choice-track.plugin-families {
     overflow: hidden;
 }
 
-.plugin-plot-axis {
+.livemix-plugin-plot-axis {
     display: flex;
     justify-content: space-between;
     width: 100%;
@@ -368,14 +369,14 @@ block-row.choice-track.plugin-families {
     font-variant-numeric: tabular-nums;
 }
 
-.plot-rule {
+.livemix-plot-rule {
     stroke: $plot-rule-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
-.plot-guide,
-.plot-reference {
+.livemix-plot-guide,
+.livemix-plot-reference {
     fill: none;
     stroke: $plot-rule-color;
     stroke-width: 1;
@@ -383,32 +384,32 @@ block-row.choice-track.plugin-families {
     vector-effect: non-scaling-stroke;
 }
 
-.plot-second {
+.livemix-plot-second {
     stroke-opacity: 0.45;
 }
 
-.plot-area {
+.livemix-plot-area {
     fill: $plot-accent-color;
     fill-opacity: 0.16;
     stroke: none;
 }
 
-.plot-stem,
-.plot-stem-dry {
+.livemix-plot-stem,
+.livemix-plot-stem-dry {
     stroke-width: 2;
     stroke-linecap: round;
     vector-effect: non-scaling-stroke;
 }
 
-.plot-stem {
+.livemix-plot-stem {
     stroke: $plot-accent-color;
 }
 
-.plot-stem-dry {
+.livemix-plot-stem-dry {
     stroke: $plot-rule-color;
 }
 
-.transfer {
+.livemix-transfer {
     display: grid;
     grid-template-columns: minmax(0, 15rem) auto;
     justify-content: start;
@@ -417,7 +418,7 @@ block-row.choice-track.plugin-families {
     margin-bottom: $padding;
 }
 
-.transfer-readout {
+.livemix-transfer-readout {
     display: grid;
     grid-auto-flow: column;
     grid-template-rows: auto minmax(5rem, 1fr) auto;
@@ -428,18 +429,18 @@ block-row.choice-track.plugin-families {
     font-variant-numeric: tabular-nums;
 }
 
-.transfer-level-group {
+.livemix-transfer-level-group {
     display: contents;
 }
 
-.transfer-readout-unit {
+.livemix-transfer-readout-unit {
     grid-row: 3;
     align-self: end;
     justify-self: start;
     color: $hint-color;
 }
 
-.transfer-level-prominent {
+.livemix-transfer-level-prominent {
     width: 0.85rem;
     border-radius: $border-radius-sm;
 
@@ -449,46 +450,47 @@ block-row.choice-track.plugin-families {
     }
 }
 
-.transfer-readout-label {
+.livemix-transfer-readout-label {
     color: $hint-color;
 }
 
-.transfer-readout-value {
+.livemix-transfer-readout-value {
     min-width: 2.9rem;
     text-align: center;
 }
 
-.transfer-unity {
+.livemix-transfer-unity {
     stroke: $plot-rule-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
-.transfer-threshold,
-.transfer-drop {
+.livemix-transfer-threshold,
+.livemix-transfer-drop {
     stroke: $plot-rule-color;
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
 }
 
-.transfer-point {
+.livemix-transfer-point {
     fill: $plot-accent-color;
 }
 
 @media (max-width: 42rem) {
-    .transfer {
+    .livemix-transfer {
         grid-template-columns: minmax(0, 1fr);
         row-gap: $padding;
     }
 
-    .transfer-plot {
+    .livemix-transfer-plot {
         justify-self: center;
         align-self: center;
     }
 
-    .transfer-readout {
+    .livemix-transfer-readout {
         margin-left: 0;
         justify-self: center;
     }
+}
 }

@@ -29,14 +29,22 @@ pub(crate) fn link_toggle(props: &LinkToggleProps) -> Html {
     };
 
     let (class, icon, default_title) = match (props.checked, props.by_rule, props.unadopted) {
-        (true, true, _) => ("link-toggle on by-rule", "bolt", "toggle-by-rule"),
-        (true, false, _) => ("link-toggle on", "link", "toggle-connected"),
+        (true, true, _) => (
+            "livemix-link-toggle livemix-on by-rule",
+            "bolt",
+            "toggle-by-rule",
+        ),
+        (true, false, _) => ("livemix-link-toggle livemix-on", "link", "toggle-connected"),
         (false, _, true) => (
-            "link-toggle unadopted",
+            "livemix-link-toggle livemix-unadopted",
             "question-mark-circle",
             "toggle-unadopted",
         ),
-        (false, _, false) => ("link-toggle off", "plus", "toggle-disconnected"),
+        (false, _, false) => (
+            "livemix-link-toggle livemix-off",
+            "plus",
+            "toggle-disconnected",
+        ),
     };
 
     let title = props

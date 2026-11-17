@@ -1,5 +1,6 @@
 //! A name typed over what is already there.
 
+use crate::class;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -90,7 +91,7 @@ impl Component for NameField {
 
         html! {
             <input
-                class="input-text"
+                class={class::INPUT_TEXT}
                 data-test={props.test.clone()}
                 type="text"
                 {value}

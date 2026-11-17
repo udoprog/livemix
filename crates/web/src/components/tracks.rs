@@ -12,6 +12,7 @@ use yew::prelude::*;
 use musli_web::web03::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
     PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TrackSource,
@@ -303,7 +304,7 @@ fn focus_fold(boundary: Boundary) -> bool {
 
     policy.scroll_into_view_with_bool(false);
 
-    if let Ok(Some(choice)) = policy.query_selector(".active, button")
+    if let Ok(Some(choice)) = policy.query_selector(".livemix-active, button")
         && let Ok(choice) = choice.dyn_into::<web_sys::HtmlElement>()
     {
         let _ = choice.focus();
@@ -3460,18 +3461,18 @@ impl Component for Tracks {
             // it stands here; the picker it opens is drawn by the timeline
             // bar, which the empty state already keeps.
             return html! {
-                <div class={classes!(stack(Gap::None), "tracks")} data-test="tracks">
+                <div class={classes!(stack(Gap::None), class::TRACKS)} data-test="tracks">
                     {self.command_bar(ctx)}
                     {self.timeline_bar(ctx)}
                     <section
-                        class="tracks-empty"
+                        class={class::TRACKS_EMPTY}
                         data-test="tracks-empty"
                         style={format!("--head-width: {}px", self.head_width())}
                     >
                         <button
                             ref={self.anchor.clone()}
                             type="button"
-                            class="tracks-add"
+                            class={class::TRACKS_ADD}
                             data-test="add-track"
                             title={self.l10n.text("tracks-add")}
                             onpointerdown={|e: PointerEvent| e.stop_propagation()}
@@ -3551,20 +3552,20 @@ impl Component for Tracks {
         let onkeydown = self.surface_keys(ctx);
 
         html! {
-            <div class={classes!(stack(Gap::None), "tracks")} data-test="tracks">
+            <div class={classes!(stack(Gap::None), class::TRACKS)} data-test="tracks">
                 {self.prompts(ctx)}
                 {self.command_bar(ctx)}
                 {self.timeline_bar(ctx)}
                 <section
-                    class="tracks-split"
+                    class={class::TRACKS_SPLIT}
                     style={format!("--head-width: {}px", self.head_width())}
                 >
                 <section
                     ref={self.lanes.clone()}
                     class={classes!(
-                        "tracks-lanes",
-                        matches!(self.tool, Tool::Cut).then_some("cutting"),
-                        matches!(self.tool, Tool::Paint).then_some("painting"),
+                        class::TRACKS_LANES,
+                        matches!(self.tool, Tool::Cut).then_some(class::CUTTING),
+                        matches!(self.tool, Tool::Paint).then_some(class::PAINTING),
                     )}
                     style={self.lanes_style()}
                     onscroll={link.callback(|_: Event| Msg::LaneScrolled)}
@@ -3583,7 +3584,7 @@ impl Component for Tracks {
                     <button
                         ref={self.anchor.clone()}
                         type="button"
-                        class="tracks-add"
+                        class={class::TRACKS_ADD}
                         data-test="add-track"
                         title={self.l10n.text("tracks-add")}
                         onpointerdown={|e: PointerEvent| e.stop_propagation()}
@@ -3868,7 +3869,7 @@ impl Tracks {
                             {onclick}
                         >
                             {self.strip_swatch(Some(target))}
-                            <span class="fill">{name}</span>
+                            <span class={class::FILL}>{name}</span>
                         </MenuItem>
                     }
                 })

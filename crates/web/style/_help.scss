@@ -3,6 +3,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 help-overlay {
     position: fixed;
     inset: 0;
@@ -14,7 +15,7 @@ help-overlay {
     background: $scrim-color;
 }
 
-.help-panel {
+.livemix-help-panel {
     gap: $padding-xl;
 
     width: min(44rem, 100%);
@@ -31,7 +32,7 @@ help-overlay {
     @include raised($lifted: true);
 }
 
-.help-title {
+.livemix-help-title {
     margin: 0;
     color: $heading-color;
     font-size: $font-size-headline;
@@ -39,18 +40,18 @@ help-overlay {
     line-height: $line-height-heading;
 }
 
-.help-kind {
+.livemix-help-kind {
     @include section-label;
 
     margin: 0;
     font-size: $font-size-detail;
 }
 
-.help-search {
+.livemix-help-search {
     flex: 0 0 auto;
 }
 
-.help-hits {
+.livemix-help-hits {
     @include reading;
     @include control-height;
 
@@ -58,18 +59,18 @@ help-overlay {
     white-space: nowrap;
 }
 
-.help-hit {
+.livemix-help-hit {
     border-radius: $border-radius-sm;
     background: theme.alpha($primary-color, 28%);
     color: inherit;
 }
 
-.help-hit-current {
+.livemix-help-hit-current {
     background: $primary-color;
     color: $dark-text-color;
 }
 
-.help-link {
+.livemix-help-link {
     color: $link-color;
     cursor: pointer;
 
@@ -78,35 +79,35 @@ help-overlay {
     }
 }
 
-.help-panel.help-manual {
+.livemix-help-panel.livemix-help-manual {
     width: min(58rem, 100%);
 }
 
-.help-content {
+.livemix-help-content {
     gap: $padding-xl;
     min-height: 0;
 
-    &.folded {
+    &.livemix-folded {
         flex-direction: column;
         gap: $padding;
 
-        > .help-nav {
+        > .livemix-help-nav {
             width: auto;
         }
     }
 }
 
-.help-nav {
+.livemix-help-nav {
     flex: 0 0 auto;
     width: 13rem;
     min-height: 0;
 
-    > .plinth-button.value-select {
+    > .plinth-button.livemix-value-select {
         flex: 0 0 auto;
     }
 }
 
-.help-position {
+.livemix-help-position {
     @include reading;
     @include control-height;
 
@@ -238,12 +239,12 @@ help-body {
         border-radius: $border-radius;
     }
 
-    .help-table {
+    .livemix-help-table {
         max-width: 100%;
         overflow-x: auto;
     }
 
-    .help-demo {
+    .livemix-help-demo {
         max-height: 22rem;
         margin: $padding-lg 0;
         padding: $padding-lg;
@@ -252,23 +253,23 @@ help-body {
         overflow: auto;
     }
 
-    .help-demo[data-demo="solo"],
-    .help-demo[data-demo="midi"] {
+    .livemix-help-demo[data-demo="solo"],
+    .livemix-help-demo[data-demo="midi"] {
         max-height: none;
     }
 
-    .demo-strips {
+    .livemix-demo-strips {
         display: flex;
         align-items: flex-start;
         gap: $padding;
     }
 
-    .demo-toolbar {
+    .livemix-demo-toolbar {
         min-height: 2rem;
         margin-bottom: $padding;
     }
 
-    .demo-related-answer {
+    .livemix-demo-related-answer {
         margin: 0;
         min-height: 1.2em;
         color: $hint-color;
@@ -296,4 +297,5 @@ help-body {
     tr:last-child > td {
         border-bottom: 0;
     }
+}
 }

@@ -8,6 +8,7 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::midi_devices::{self};
 use crate::components::{
     BarHost, ControllerMenu, FilterBar, RelatedItem, RelatedToolbar, Toggle, chip, controllers,
@@ -555,7 +556,7 @@ impl Component for MidiMonitor {
 
         let missed = self.missed.then(|| {
             html! {
-                <span class="form-hint inset" data-test="midi-monitor-missed">
+                <span class={classes!(class::FORM_HINT, class::INSET)} data-test="midi-monitor-missed">
                     {self.l10n.text("midi-monitor-missed")}
                 </span>
             }
@@ -568,7 +569,7 @@ impl Component for MidiMonitor {
             };
 
             html! {
-                <p class="empty-page" data-test="midi-monitor-empty">
+                <p class={class::EMPTY_PAGE} data-test="midi-monitor-empty">
                     {self.l10n.text(empty)}
                 </p>
             }
@@ -580,7 +581,7 @@ impl Component for MidiMonitor {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "midi-monitor-page")}>
+            <div class={classes!(stack(Gap::Tight), class::MIDI_MONITOR_PAGE)}>
                 {self.command_bar(ctx, !speaking.is_empty())}
 
                 if let Some(only) = self.only {
@@ -601,18 +602,18 @@ impl Component for MidiMonitor {
 
                 {self.device_list(ctx)}
 
-                <div class="midi-sources" data-test="midi-sources">
+                <div class={class::MIDI_SOURCES} data-test="midi-sources">
                     {sources}
                 </div>
 
-                <div class="midi-monitor-status">
-                    <span class="form-hint inset" data-test="midi-monitor-count">{count}</span>
+                <div class={class::MIDI_MONITOR_STATUS}>
+                    <span class={classes!(class::FORM_HINT, class::INSET)} data-test="midi-monitor-count">{count}</span>
                     {missed}
                 </div>
 
                 <div
                     ref={self.list.clone()}
-                    class="midi-log"
+                    class={class::MIDI_LOG}
                     data-test="midi-log"
                     onscroll={link.callback(|_: Event| Msg::Scrolled)}
                 >
@@ -856,7 +857,7 @@ impl MidiMonitor {
 
         let controls = if source.state.is_empty() {
             html! {
-                <span class="empty-note" data-test="midi-source-quiet">
+                <span class={class::EMPTY_NOTE} data-test="midi-source-quiet">
                     {self.l10n.text("midi-monitor-no-controls")}
                 </span>
             }
@@ -872,7 +873,7 @@ impl MidiMonitor {
 
         html! {
             <div
-                class={classes!(stack(Gap::Tight), "midi-source")}
+                class={classes!(stack(Gap::Tight), class::MIDI_SOURCE)}
                 data-test="midi-source"
                 oncontextmenu={device.controller().map(|id| {
                     ctx.link().callback(move |e: MouseEvent| {
@@ -890,23 +891,23 @@ impl MidiMonitor {
             >
                 <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                     <Toggle
-                        class={classes!("midi-source-head", "fill", only.then_some("active"))}
+                        class={classes!(class::MIDI_SOURCE_HEAD, class::FILL, only.then_some(class::ACTIVE))}
                         test="midi-source-only"
                         pressed={only}
                         style={style.port_style()}
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "fill")}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FILL)}>
                             if let Some(id) = device.controller() {
                                 <controllers::ControllerName
                                     controller={id}
-                                    class="midi-source-name fill"
+                                    class={classes!(class::MIDI_SOURCE_NAME, class::FILL)}
                                 />
                             } else {
-                                <span class="midi-source-name fill">{self.label(device)}</span>
+                                <span class={classes!(class::MIDI_SOURCE_NAME, class::FILL)}>{self.label(device)}</span>
                             }
-                            <span class="midi-source-count">
+                            <span class={class::MIDI_SOURCE_COUNT}>
                                 {self.l10n.msg(
                                     "midi-monitor-source-count",
                                     &args([("count", source.count.to_string())]),
@@ -932,7 +933,7 @@ impl MidiMonitor {
                     </button>
                 </div>
 
-                <div class={classes!(stack(Gap::Tight), "midi-controls")}>{controls}</div>
+                <div class={classes!(stack(Gap::Tight), class::MIDI_CONTROLS)}>{controls}</div>
             </div>
         }
     }
@@ -1027,7 +1028,7 @@ impl MidiMonitor {
                         html! {
                             <controllers::ControllerName
                                 {controller}
-                                class="form-label"
+                                class={class::FORM_LABEL}
                                 test="midi-devices-only"
                                 active={only}
                                 title={self.l10n.text("midi-monitor-only-hint")}
@@ -1037,12 +1038,12 @@ impl MidiMonitor {
                             />
                         }
                     }
-                    None => html! { <span class="form-label">{name.clone()}</span> },
+                    None => html! { <span class={class::FORM_LABEL}>{name.clone()}</span> },
                 };
 
                 html! {
                     <div
-                        class="form-field"
+                        class={class::FORM_FIELD}
                         data-test="midi-devices-row"
                         data-state={state}
                         data-held={match watched {
@@ -1055,8 +1056,8 @@ impl MidiMonitor {
                         key={id.to_string()}
                     >
                         {label}
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "form-value")}>
-                            <span class="form-hint fill">{self.l10n.text(hint)}</span>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FORM_VALUE)}>
+                            <span class={classes!(class::FORM_HINT, class::FILL)}>{self.l10n.text(hint)}</span>
                             {detach}
                         </div>
                     </div>
@@ -1083,7 +1084,7 @@ impl MidiMonitor {
 
                 html! {
                     <div
-                        class="form-field"
+                        class={class::FORM_FIELD}
                         data-test="midi-devices-row"
                         data-state={match heard {
                             true => "listening",
@@ -1092,9 +1093,9 @@ impl MidiMonitor {
                         data-held="watch"
                         key={subject_key(subject)}
                     >
-                        <span class="form-label">{name.clone()}</span>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "form-value")}>
-                            <span class="form-hint fill">
+                        <span class={class::FORM_LABEL}>{name.clone()}</span>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FORM_VALUE)}>
+                            <span class={classes!(class::FORM_HINT, class::FILL)}>
                                 {self.l10n.text("midi-devices-listening")}
                             </span>
                             <button
@@ -1118,14 +1119,14 @@ impl MidiMonitor {
         let empty = ports.is_empty() && buses.is_empty();
 
         html! {
-        <div class="inset" data-test="midi-devices">
+        <div class={class::INSET} data-test="midi-devices">
             <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
-                <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
+                <h3 class={classes!(class::FORM_HEADING, class::FILL)}>{self.l10n.text("midi-devices-title")}</h3>
 
             </div>
 
             if empty {
-                <p class="empty-note" data-test="midi-devices-none">
+                <p class={class::EMPTY_NOTE} data-test="midi-devices-none">
                     {self.l10n.text("midi-devices-none")}
                 </p>
             } else {
@@ -1148,7 +1149,7 @@ impl MidiMonitor {
 
         html! {
             <div
-                class="midi-control"
+                class={class::MIDI_CONTROL}
                 data-test="midi-monitor-control"
                 data-kind={control.kind.key()}
                 data-mcu={mcu.map(|mcu| AttrValue::from(mcu.to_string()))}
@@ -1156,11 +1157,11 @@ impl MidiMonitor {
                 data-moving={moving.to_string()}
                 key={format!("{}:{}:{}", control.channel, control.kind.key(), control.number)}
             >
-                <span class="midi-control-name">{self.name_of(control, mcu)}</span>
-                <span class="midi-control-value">{value_of(state, mcu)}</span>
+                <span class={class::MIDI_CONTROL_NAME}>{self.name_of(control, mcu)}</span>
+                <span class={class::MIDI_CONTROL_VALUE}>{value_of(state, mcu)}</span>
 
-                <span class="midi-control-bar" aria-hidden="true">
-                    <span class="midi-control-fill" style={fill_of(state)} />
+                <span class={class::MIDI_CONTROL_BAR} aria-hidden="true">
+                    <span class={class::MIDI_CONTROL_FILL} style={fill_of(state)} />
                 </span>
             </div>
         }
@@ -1258,18 +1259,18 @@ impl MidiMonitor {
 
         html! {
             <div
-                class="midi-line"
+                class={class::MIDI_LINE}
                 data-test="midi-line"
                 data-device={subject_key(event.subject)}
                 data-mcu={mcu.map(|(control, _)| AttrValue::from(control.to_string()))}
                 key={event.seq.to_string()}
             >
-                <span class="midi-at">{clock(event.at)}</span>
+                <span class={class::MIDI_AT}>{clock(event.at)}</span>
                 {self.device(ctx, event.subject)}
-                <span class="midi-ear" data-test="midi-ear">
+                <span class={class::MIDI_EAR} data-test="midi-ear">
                     {ear.unwrap_or_default()}
                 </span>
-                <span class="midi-said">{said}</span>
+                <span class={class::MIDI_SAID}>{said}</span>
                 <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)} data-test="midi-answered">
                     { for self.answered(event).into_iter().map(|(id, mapping)| {
                         let off = !mapping.enabled;
@@ -1277,7 +1278,7 @@ impl MidiMonitor {
                         html! {
                             <button
                                 type="button"
-                                class={classes!("midi-answer", off.then_some("off"))}
+                                class={classes!(class::MIDI_ANSWER, off.then_some(class::OFF))}
                                 data-test="midi-answer"
                                 data-mapping={id.to_string()}
                                 data-enabled={mapping.enabled.to_string()}
@@ -1290,13 +1291,13 @@ impl MidiMonitor {
                                     Msg::ShowMapping(id)
                                 })}
                             >
-                                <icon name="link" class="midi-answer-glyph" aria-hidden="true" />
+                                <icon name="link" class={class::MIDI_ANSWER_GLYPH} aria-hidden="true" />
                                 <span>{self.control_name(mapping.control)}</span>
                             </button>
                         }
                     }) }
                 </div>
-                <span class="midi-bytes">{bytes(event)}</span>
+                <span class={class::MIDI_BYTES}>{bytes(event)}</span>
             </div>
         }
     }
@@ -1335,14 +1336,14 @@ impl MidiMonitor {
     /// to it.**
     fn device(&self, ctx: &Context<Self>, subject: api::MidiSubject) -> Html {
         let Some(id) = subject.controller() else {
-            return html! { <span class="midi-device">{self.label(subject)}</span> };
+            return html! { <span class={class::MIDI_DEVICE}>{self.label(subject)}</span> };
         };
 
         let only = self.only == Some(subject);
 
         html! {
             <Toggle
-                class={classes!("midi-device", "midi-device-open", only.then_some("active"))}
+                class={classes!(class::MIDI_DEVICE, class::MIDI_DEVICE_OPEN, only.then_some(class::ACTIVE))}
                 test="midi-device"
                 controller={id.to_string()}
                 pressed={only}

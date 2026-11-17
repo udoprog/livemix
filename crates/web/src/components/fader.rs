@@ -7,6 +7,7 @@ use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ControlAddress, RangeStrip};
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -639,7 +640,7 @@ impl Component for Fader {
                 ref={&self.node}
                 class={classes!(
                     props.class.clone(),
-                    self.learning.then_some("learning"),
+                    self.learning.then_some(class::LEARNING),
                 )}
                 role="slider"
                 aria-orientation="vertical"
@@ -752,13 +753,13 @@ fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
 
     html.push(html! {
         <svg
-            class="fader-ticks"
+            class={class::FADER_TICKS}
             viewBox={format!("0 0 {width:.2} {height:.2}")}
             preserveAspectRatio="none"
             aria-hidden="true"
         >
-            <path class="fader-tick" d={major} style={format!("stroke-width:{:.2}", drawn.major)} />
-            <path class="fader-tick minor" d={minor} style={format!("stroke-width:{:.2}", drawn.minor)} />
+            <path class={class::FADER_TICK} d={major} style={format!("stroke-width:{:.2}", drawn.major)} />
+            <path class={classes!(class::FADER_TICK, class::MINOR)} d={minor} style={format!("stroke-width:{:.2}", drawn.minor)} />
         </svg>
     });
 

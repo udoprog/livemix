@@ -38,11 +38,11 @@ const TO_BUS: &str = "[data-test='routing-line'][data-kind='bus'][data-axis='to'
 /// One destination line, which is what a column of the matrix is: what a port
 /// made from the ghost is counted by.
 const TO_LINE: &str = "[data-test='routing-line'][data-axis='to']";
-const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .link-toggle";
-const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .link-toggle.on";
-const DIRECT_OFF: &str = "[data-test='routing-direct-cell'] .link-toggle.off";
-const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
-const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .link-toggle";
+const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .livemix-link-toggle";
+const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .livemix-link-toggle.livemix-on";
+const DIRECT_OFF: &str = "[data-test='routing-direct-cell'] .livemix-link-toggle.livemix-off";
+const SEND_CELL: &str = "[data-test='routing-send-cell'] .livemix-link-toggle";
+const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .livemix-link-toggle";
 
 /// A pairing the model has no route for, which is most of the rectangle: a bus
 /// into a bus, an effect's output into a detector.
@@ -257,7 +257,7 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     driver.wait_count(VOID_CELL, 1).await?;
 
     driver
-        .wait_count(&format!("{VOID_CELL} .link-toggle"), 0)
+        .wait_count(&format!("{VOID_CELL} .livemix-link-toggle"), 0)
         .await?;
 
     driver.snapshot("routing-matrix").await?;
@@ -302,7 +302,7 @@ const TO_ON_GRID: &str = "[data-test='routing-matrix'] [data-test='routing-axis'
 /// back inside the grid, or a word carried up out of it.
 const BAR_IN_MATRIX: &str = "[data-test='routing-matrix'] [data-test='routing-filter-bar']";
 const AXIS_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-axis']";
-const DEV_LABEL: &str = "[data-test='routing-filter-bar'] .matrix-filter-set-name";
+const DEV_LABEL: &str = "[data-test='routing-filter-bar'] .livemix-matrix-filter-set-name";
 const AUDIO_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-from-audio']";
 
 /// The devices switch on each axis, and the two signal switches that now ride
@@ -517,7 +517,7 @@ pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
     );
     let labels = driver
         .find_all(By::Css(
-            "[data-test='routing-filter-bar'] .matrix-filter-name",
+            "[data-test='routing-filter-bar'] .livemix-matrix-filter-name",
         ))
         .await?;
     ensure!(
@@ -673,19 +673,19 @@ const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data
 /// own `chain-slot` for a while; the matrix draws a `run-band` like every other
 /// line now, so an effect is told from a port by the `.effect` class rather than
 /// by being a different element. See `Routing::slot`.
-const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.effect";
+const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.livemix-effect";
 
 /// **A plugin's port is metered like any other port**, along the foot of the
 /// band on a row and down its side on a column.
 const EFFECT_METER_LINE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
-     line-meter.run-meter-line";
+     line-meter.livemix-run-meter-line";
 const EFFECT_METER_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to'] \
-     .meter.run-meter-column";
+     .livemix-meter.livemix-run-meter-column";
 
-const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
-const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
-const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
-const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
+const KEY_CELL: &str = "[data-test='routing-key-cell'] .livemix-link-toggle";
+const KEY_ON: &str = "[data-test='routing-key-cell'] .livemix-link-toggle.livemix-on";
+const TAP_CELL: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle";
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle.livemix-on";
 
 /// The press on a channel that reveals the effects running on it.
 /// The press that reveals the effects on a channel — **only the ones with
@@ -697,9 +697,9 @@ const CHAIN_LINE_TO: &str = "[data-test='routing-line'][data-kind='chain'][data-
 /// axis says which of its two signals: a row reads what the strip handed the
 /// chain, a column reads what the chain hands on.
 const CHAIN_METER_LINE: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='from'] \
-     line-meter.run-meter-line";
+     line-meter.livemix-run-meter-line";
 const CHAIN_METER_COLUMN: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='to'] \
-     .meter.run-meter-column";
+     .livemix-meter.livemix-run-meter-column";
 
 const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
@@ -724,7 +724,10 @@ async fn add_plugin_at(driver: &TestDriver, index: usize, kind: &str, gap: usize
 
     driver.press_nth(fx, index).await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", gap)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            gap,
+        )
         .await?;
     driver
         .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
@@ -735,16 +738,16 @@ async fn add_plugin_at(driver: &TestDriver, index: usize, kind: &str, gap: usize
 }
 
 /// A slot on the strip's own rail, by the side of the fader it runs on.
-const RAIL_PRE: &str = "strip [data-test='plugin-slot'].pre-fader";
-const RAIL_POST: &str = "strip [data-test='plugin-slot'].post-fader";
+const RAIL_PRE: &str = "strip [data-test='plugin-slot'].livemix-pre-fader";
+const RAIL_POST: &str = "strip [data-test='plugin-slot'].livemix-post-fader";
 
 /// The same two sides where the matrix draws them, on the row axis alone so
 /// that the count does not depend on how many channels the effect opened out
 /// across the top.
 const SLOT_PRE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
-     run-band.effect.pre-fader";
+     run-band.livemix-effect.livemix-pre-fader";
 const SLOT_POST: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
-     run-band.effect.post-fader";
+     run-band.livemix-effect.livemix-post-fader";
 
 /// The one strength the tint is drawn at wherever it is drawn. Read back off
 /// the browser's own colour parser, so a `color-mix()` and an `rgba()` are the
@@ -834,31 +837,34 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
     // Bypassing an effect changes its action hint, but not its fader side.
     for selector in [RAIL_PRE, RAIL_POST] {
         driver
-            .press_nth(&format!("{selector} .chain-power"), 0)
+            .press_nth(&format!("{selector} .livemix-chain-power"), 0)
             .await?;
     }
     driver
-        .wait_count("strip [data-test='plugin-slot'].bypassed", 2)
+        .wait_count("strip [data-test='plugin-slot'].livemix-bypassed", 2)
         .await?;
     fader_side_titles(driver, RAIL_PRE, RAIL_POST).await?;
     for selector in [RAIL_PRE, RAIL_POST] {
         driver
-            .press_nth(&format!("{selector} .chain-power"), 0)
+            .press_nth(&format!("{selector} .livemix-chain-power"), 0)
             .await?;
     }
     driver
-        .wait_count("strip [data-test='plugin-slot'].bypassed", 0)
+        .wait_count("strip [data-test='plugin-slot'].livemix-bypassed", 0)
         .await?;
 
     let fx = "strip[data-target-type='port'] [data-test='plugins']";
     driver.press_nth(fx, 0).await?;
     driver
-        .wait_count(".chain.adding [data-test='plugin-drop-zone']", 4)
+        .wait_count(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            4,
+        )
         .await?;
     fader_side_titles(
         driver,
-        ".chain.adding chain-drop.pre-fader",
-        ".chain.adding chain-drop.post-fader",
+        ".livemix-chain.livemix-adding chain-drop.livemix-pre-fader",
+        ".livemix-chain.livemix-adding chain-drop.livemix-post-fader",
     )
     .await?;
     driver.press_nth(fx, 0).await?;
@@ -873,7 +879,7 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
     // is carried by the effect's power glyph rather than by a second wash.
     let glyph = async |selector: &str| -> Result<String> {
         let power = driver
-            .find_one_by(&format!("{selector} .run-effect-power"))
+            .find_one_by(&format!("{selector} .livemix-run-effect-power"))
             .await?;
         driver.computed(&power, "", "color").await
     };
@@ -893,18 +899,27 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
             .press_nth(&format!("{selector} [data-test='routing-power']"), 0)
             .await?;
     }
-    driver.wait_count(&format!("{SLOT}.bypassed"), 2).await?;
+    driver
+        .wait_count(&format!("{SLOT}.livemix-bypassed"), 2)
+        .await?;
     fader_side_titles(driver, SLOT_PRE, SLOT_POST).await?;
     for selector in [SLOT_PRE, SLOT_POST] {
         driver
             .press_nth(&format!("{selector} [data-test='routing-power']"), 0)
             .await?;
     }
-    driver.wait_count(&format!("{SLOT}.bypassed"), 0).await?;
+    driver
+        .wait_count(&format!("{SLOT}.livemix-bypassed"), 0)
+        .await?;
 
-    let off = driver.find_all(By::Css(".link-toggle.off")).await?.len();
+    let off = driver
+        .find_all(By::Css(".livemix-link-toggle.livemix-off"))
+        .await?
+        .len();
     let plus = driver
-        .find_all(By::Css(".link-toggle.off icon[name='plus']"))
+        .find_all(By::Css(
+            ".livemix-link-toggle.livemix-off icon[name='plus']",
+        ))
         .await?
         .len();
 
@@ -924,7 +939,7 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
         "{void} crossings cannot be made but {minus} of them draw the minus that says so"
     );
 
-    for element in driver.find_all(By::Css(".link-toggle")).await? {
+    for element in driver.find_all(By::Css(".livemix-link-toggle")).await? {
         let image = driver.computed(&element, "", "background-image").await?;
 
         ensure!(
@@ -933,11 +948,16 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
         );
     }
 
-    driver.press_nth(".link-toggle.off", 0).await?;
+    driver
+        .press_nth(".livemix-link-toggle.livemix-off", 0)
+        .await?;
 
-    let on = driver.find_all(By::Css(".link-toggle.on")).await?.len();
+    let on = driver
+        .find_all(By::Css(".livemix-link-toggle.livemix-on"))
+        .await?
+        .len();
     let link = driver
-        .find_all(By::Css(".link-toggle.on icon[name='link']"))
+        .find_all(By::Css(".livemix-link-toggle.livemix-on icon[name='link']"))
         .await?
         .len();
 
@@ -985,7 +1005,10 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
 
     driver.wait_count(SLOT, 3).await?;
     driver
-        .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 3)
+        .wait_count(
+            &format!("{SLOT}.livemix-pre-fader, {SLOT}.livemix-post-fader"),
+            3,
+        )
         .await?;
 
     driver.wait_count(EFFECT_METER_LINE, 1).await?;
@@ -1096,13 +1119,19 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver.press_nth(POWER, 0).await?;
 
     driver
-        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 3)
+        .wait_count(
+            "[data-test='routing-line'] run-band.livemix-effect.livemix-bypassed",
+            3,
+        )
         .await?;
 
     driver.reload().await?;
 
     driver
-        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 3)
+        .wait_count(
+            "[data-test='routing-line'] run-band.livemix-effect.livemix-bypassed",
+            3,
+        )
         .await?;
 
     driver
@@ -1143,7 +1172,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
     driver.wait_count(EFFECT, 4).await?;
 
     const NAME: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
-                        run-band.effect > .name";
+                        run-band.livemix-effect > .livemix-name";
 
     let first = driver.find_first(By::Css(NAME)).await?.text().await?;
 
@@ -1662,7 +1691,7 @@ pub async fn a_new_controller_reads_a_numbered_name(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+    const CONFIG_TITLE: &str = "[data-window='config'] .livemix-window-title-text";
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-controllers").await?;
@@ -2055,8 +2084,8 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
 }
 
 /// A crossing where a machine's MIDI device meets one of this desk's ports.
-const LINK_CELL: &str = "[data-test='routing-link-cell'] .link-toggle";
-const LINK_ON: &str = "[data-test='routing-link-cell'] .link-toggle.on";
+const LINK_CELL: &str = "[data-test='routing-link-cell'] .livemix-link-toggle";
+const LINK_ON: &str = "[data-test='routing-link-cell'] .livemix-link-toggle.livemix-on";
 
 /// **A controller's port row names what is joined to it**, and reads as empty
 /// until something is. Making the port is not enough, which is why the wiring
@@ -2511,7 +2540,7 @@ pub async fn a_removed_controllers_settings_say_so(
     _: &mut Session,
 ) -> Result<()> {
     const CONFIG_GONE: &str = "[data-window='config'] [data-test='config-gone']";
-    const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+    const CONFIG_TITLE: &str = "[data-window='config'] .livemix-window-title-text";
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-controllers").await?;
@@ -2543,8 +2572,8 @@ pub async fn a_removed_controllers_settings_say_so(
 /// Wait until the window keyed `prefix` is titled `want`, standing alone under
 /// its own titlebar or sharing a box as one of its tabs.
 pub(crate) async fn wait_window_title(driver: &TestDriver, prefix: &str, want: &str) -> Result<()> {
-    let lone = format!("[data-window^='{prefix}'] .window-title-text");
-    let tab = format!(".window-tabs .tab[data-tab^='{prefix}']");
+    let lone = format!("[data-window^='{prefix}'] .livemix-window-title-text");
+    let tab = format!(".livemix-window-tabs .livemix-tab[data-tab^='{prefix}']");
 
     driver
         .wait_until(
@@ -2569,7 +2598,7 @@ async fn remove_under_routing(driver: &TestDriver, menu: &str) -> Result<()> {
     driver.strip_menu(menu, 0, ROUTES_IN).await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    if driver.count(".window-tabs .tab").await? > 0 {
+    if driver.count(".livemix-window-tabs .livemix-tab").await? > 0 {
         let desk = driver.tab_key(DESK_TAB).await?;
         driver.raise_tab_key(&desk).await?;
     }
@@ -2647,7 +2676,7 @@ pub async fn a_controllers_row_names_it_and_its_settings_set_it_up(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const DOT: &str = "[data-test='controller'] .controller-dot";
+    const DOT: &str = "[data-test='controller'] .livemix-controller-dot";
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-controllers").await?;
@@ -2704,7 +2733,7 @@ pub async fn a_controllers_row_names_it_and_its_settings_set_it_up(
     for switch in [CONFIG_FEEDBACK, CONFIG_ADVERTISE] {
         driver
             .wait_count(
-                format!("{switch}.form-switch[aria-pressed='false']").as_str(),
+                format!("{switch}.livemix-form-switch[aria-pressed='false']").as_str(),
                 1,
             )
             .await?;
@@ -2714,7 +2743,7 @@ pub async fn a_controllers_row_names_it_and_its_settings_set_it_up(
 
         driver
             .wait_count(
-                format!("{switch}.form-switch[aria-pressed='true']").as_str(),
+                format!("{switch}.livemix-form-switch[aria-pressed='true']").as_str(),
                 1,
             )
             .await?;

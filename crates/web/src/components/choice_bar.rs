@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::Choice;
 use crate::ui::{press, said};
 
@@ -49,7 +50,7 @@ where
 
         html! {
             <block
-                class={classes!("choice", active.then_some("active"))}
+                class={classes!(class::CHOICE, active.then_some(class::ACTIVE))}
                 data-test="select-option"
                 data-choice={choice.key.clone()}
                 title={choice.hint.clone().unwrap_or_else(|| choice.label.clone())}
@@ -70,7 +71,7 @@ where
 
     html! {
         <block-row
-            class={classes!("segmented", (!props.stretch).then_some("fixed"), props.class.clone())}
+            class={classes!(class::SEGMENTED, (!props.stretch).then_some(class::FIXED), props.class.clone())}
             role="group"
             aria-label={props.prompt.clone()}
             data-test={props.test.clone()}

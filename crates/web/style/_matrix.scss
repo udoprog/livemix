@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.matrix {
+@layer components {
+.livemix-matrix {
     font-size: $font-size-detail;
     display: grid;
 
@@ -12,7 +13,7 @@
     gap: $padding;
 }
 
-.matrix-filter-group-name {
+.livemix-matrix-filter-group-name {
     @include section-label;
 
     min-width: 3em;
@@ -21,7 +22,7 @@
     user-select: none;
 }
 
-.matrix-filter-set-name {
+.livemix-matrix-filter-set-name {
     @include section-label;
 
     padding-inline: $padding ($padding + $padding-xs);
@@ -30,21 +31,21 @@
     user-select: none;
 }
 
-icon.matrix-kind {
+icon.livemix-matrix-kind {
     flex: 0 0 auto;
     inline-size: 1em;
     block-size: 1em;
     opacity: 0.75;
 }
 
-.matrix-cell[data-slot="head"] {
+.livemix-matrix-cell[data-slot="head"] {
     position: relative;
     flex-direction: column;
 
     align-items: flex-start;
     justify-content: center;
 
-    .head-name {
+    .livemix-head-name {
         --name-max: #{$name-max};
 
         display: block;
@@ -64,21 +65,21 @@ icon.matrix-kind {
 
 }
 
-.matrix-kind {
+.livemix-matrix-kind {
     position: absolute;
     inset-block: 0;
     margin-block: auto;
 }
 
-.matrix-kind-from {
+.livemix-matrix-kind-from {
     inset-inline-start: $padding;
 }
 
-.matrix-kind-to {
+.livemix-matrix-kind-to {
     inset-inline-end: $padding;
 }
 
-line-meter.run-meter-line {
+line-meter.livemix-run-meter-line {
     position: absolute;
     inset: auto 0 $meter-inset;
     width: auto;
@@ -86,7 +87,7 @@ line-meter.run-meter-line {
     @include meter-track;
 }
 
-.meter.run-meter-column {
+.livemix-meter.livemix-run-meter-column {
     position: absolute;
     inset: 0 $meter-inset 0 auto;
 
@@ -103,7 +104,7 @@ line-meter.run-meter-line {
     }
 }
 
-.name.run-drift {
+.livemix-name.livemix-run-drift {
     display: inline-block;
     max-width: 100%;
     overflow: hidden;
@@ -114,8 +115,8 @@ line-meter.run-meter-line {
     --drift: min(0px, calc(var(--name-max) - 100%));
 
     @media (prefers-reduced-motion: no-preference) {
-        .head-name:hover > &,
-        .matrix-cell:hover & {
+        .livemix-head-name:hover > &,
+        .livemix-matrix-cell:hover & {
             max-width: none;
             overflow: visible;
             animation: name-drift 12s ease-in-out infinite alternate;
@@ -123,36 +124,36 @@ line-meter.run-meter-line {
     }
 }
 
-.run-drift-x {
+.livemix-run-drift-x {
     --drift-x: var(--drift);
 }
 
-.run-drift-y {
+.livemix-run-drift-y {
     --drift-y: calc(-1 * var(--drift));
 }
 
-.matrix-cell .meter,
-.matrix-cell line-meter {
+.livemix-matrix-cell .livemix-meter,
+.livemix-matrix-cell line-meter {
     writing-mode: horizontal-tb;
 }
 
-.matrix-cell[data-axis="to"][data-slot="head"],
-.matrix-cell[data-axis="to"][data-slot="line"] {
+.livemix-matrix-cell[data-axis="to"][data-slot="head"],
+.livemix-matrix-cell[data-axis="to"][data-slot="line"] {
     writing-mode: sideways-lr;
 }
 
-.matrix-cell[data-slot="head"][data-axis="from"] {
+.livemix-matrix-cell[data-slot="head"][data-axis="from"] {
     padding-inline-start: calc(1em + #{$padding * 2});
 }
 
-.matrix-cell[data-slot="head"][data-axis="to"] {
+.livemix-matrix-cell[data-slot="head"][data-axis="to"] {
     align-items: flex-end;
     width: 0;
     min-width: 100%;
     padding-inline-end: calc(1em + #{$padding * 2});
 }
 
-.matrix-filter-set {
+.livemix-matrix-filter-set {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
@@ -165,43 +166,43 @@ line-meter.run-meter-line {
 
 }
 
-.matrix-filter.unreachable {
+.livemix-matrix-filter.livemix-unreachable {
     opacity: 0.55;
 }
 
-icon.matrix-filter-icon {
+icon.livemix-matrix-filter-icon {
     height: 13px;
 }
 
-icon.matrix-filter-act-icon {
+icon.livemix-matrix-filter-act-icon {
     width: 70%;
     height: 70%;
 }
 
-.matrix-filter-name {
+.livemix-matrix-filter-name {
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
 }
 
-.entity-tag.matrix-filter-effect {
+.livemix-entity-tag.livemix-matrix-filter-effect {
     display: inline-flex;
     align-items: center;
     gap: $padding-xs;
 }
 
-icon.matrix-filter-effect-icon {
+icon.livemix-matrix-filter-effect-icon {
     flex: 0 0 auto;
     inline-size: 1em;
     block-size: 1em;
 
 }
 
-.matrix-filter-effect-name {
+.livemix-matrix-filter-effect-name {
     @include truncate;
 }
 
-.matrix-filter {
+.livemix-matrix-filter {
     @include bare-button;
     @include pressable;
 
@@ -228,13 +229,13 @@ icon.matrix-filter-effect-icon {
         opacity: 1;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
 
         opacity: 1;
     }
 
-    &.matrix-filter-act {
+    &.livemix-matrix-filter-act {
         width: $soft-control-height - 2 * $padding-xs;
         padding: 0;
     }
@@ -249,29 +250,29 @@ icon.matrix-filter-effect-icon {
     }
 }
 
-.matrix-row {
+.livemix-matrix-row {
     display: contents;
 }
 
-:where(.matrix-row) > :where(.matrix-cell):first-child {
+:where(.livemix-matrix-row) > :where(.livemix-matrix-cell):first-child {
     grid-column-start: 1;
 }
 
-.matrix-run {
+.livemix-matrix-run {
     grid-column-start: 1;
 }
 
-.matrix-name {
+.livemix-matrix-name {
     grid-column-start: 2;
 }
 
-.matrix-cell {
+.livemix-matrix-cell {
     display: flex;
     flex-direction: column;
     justify-content: center;
     text-align: center;
 
-    &.route {
+    &.livemix-route {
         flex-direction: row;
         align-items: center;
 
@@ -282,7 +283,7 @@ icon.matrix-filter-effect-icon {
     }
 }
 
-.matrix-cell.matrix-ghost {
+.livemix-matrix-cell.livemix-matrix-ghost {
     @include ghost-add;
 
     min-inline-size: $input-height;
@@ -292,7 +293,7 @@ icon.matrix-filter-effect-icon {
     border-radius: $border-radius-sm;
 }
 
-.matrix-void {
+.livemix-matrix-void {
     justify-content: center;
     cursor: default;
 
@@ -306,27 +307,27 @@ icon.matrix-filter-effect-icon {
     }
 }
 
-.matrix-acts {
+.livemix-matrix-acts {
     grid-column-start: 3;
     align-items: center;
 
     padding-inline-end: $padding-sm;
 }
 
-.matrix-acts-col {
+.livemix-matrix-acts-col {
     grid-column-start: auto;
     padding-inline-end: 0;
     padding-block-end: $padding-sm;
 }
 
-.matrix-cell > chain-slot {
+.livemix-matrix-cell > chain-slot {
     align-self: stretch;
 }
 
-.matrix-cell run-band.effect {
+.livemix-matrix-cell run-band.livemix-effect {
     border-radius: $border-radius-lg;
 
-    &.pre-fader {
+    &.livemix-pre-fader {
         --effect-tone: #{$danger-color};
 
         &:hover {
@@ -334,7 +335,7 @@ icon.matrix-filter-effect-icon {
         }
     }
 
-    &.post-fader {
+    &.livemix-post-fader {
         --effect-tone: #{$success-color};
 
         &:hover {
@@ -344,27 +345,27 @@ icon.matrix-filter-effect-icon {
 
 }
 
-.run-effect-power {
+.livemix-run-effect-power {
     color: theme.lift(var(--effect-tone), 20%);
 }
 
-.matrix-cell.matrix-axis-cell {
+.livemix-matrix-cell.livemix-matrix-axis-cell {
     align-items: flex-end;
 }
 
-.matrix-cell.matrix-axis-side {
+.livemix-matrix-cell.livemix-matrix-axis-side {
     align-items: flex-start;
     justify-content: flex-end;
     padding-inline: 0;
 }
 
-.matrix-cell.matrix-axis-col {
+.livemix-matrix-cell.livemix-matrix-axis-col {
     align-items: flex-end;
     justify-content: flex-start;
     padding-block: 0;
 }
 
-.matrix-axis {
+.livemix-matrix-axis {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -379,7 +380,7 @@ icon.matrix-filter-effect-icon {
     @include control-height;
 }
 
-.matrix-axis.turned {
+.livemix-matrix-axis.livemix-turned {
     @include vertical-text;
     @include control-height(width);
 
@@ -387,7 +388,7 @@ icon.matrix-filter-effect-icon {
     padding: $padding 0;
 }
 
-.matrix-cell[data-slot="line"] {
+.livemix-matrix-cell[data-slot="line"] {
     flex-direction: row;
     align-items: center;
 
@@ -401,7 +402,7 @@ icon.matrix-filter-effect-icon {
     &[data-axis="to"] {
         flex-direction: row-reverse;
 
-        > run-band.effect {
+        > run-band.livemix-effect {
             flex-direction: row-reverse;
         }
     }
@@ -421,17 +422,17 @@ icon.matrix-filter-effect-icon {
         overflow: hidden;
         text-overflow: ellipsis;
 
-        &.effect {
+        &.livemix-effect {
             gap: $padding-xs;
 
-            &.bypassed {
+            &.livemix-bypassed {
                 opacity: 0.55;
             }
         }
     }
 }
 
-.run-band-name {
+.livemix-run-band-name {
     --name-max: #{$line-name-max};
 
     display: block;
@@ -442,47 +443,47 @@ icon.matrix-filter-effect-icon {
     text-overflow: ellipsis;
 }
 
-.name.run-effect-name {
+.livemix-name.livemix-run-effect-name {
     flex: 1 1 auto;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.matrix-cell.matrix-shade {
+.livemix-matrix-cell.livemix-matrix-shade {
     @include port-colour;
 
     run-name,
     run-band,
-    .chain-power {
+    .livemix-chain-power {
         color: inherit;
     }
 }
 
-.matrix-cell.matrix-shade[data-slot="line"] {
+.livemix-matrix-cell.livemix-matrix-shade[data-slot="line"] {
     padding: 0;
 }
 
-.matrix-cell.matrix-shade run-band {
+.livemix-matrix-cell.livemix-matrix-shade run-band {
     background-color: transparent;
 }
 
-.matrix-cell.matrix-shade-column {
+.livemix-matrix-cell.livemix-matrix-shade-column {
     box-shadow: (-$padding - $padding-xxs) 0 0 0 var(--port-tint);
 }
 
-.matrix-cell.matrix-shade-row {
+.livemix-matrix-cell.livemix-matrix-shade-row {
     box-shadow: 0 (-$padding - $padding-xxs) 0 0 var(--port-tint);
 }
 
-.matrix-cell.matrix-shade-column.matrix-shade-row {
+.livemix-matrix-cell.livemix-matrix-shade-column.livemix-matrix-shade-row {
     box-shadow:
         (-$padding - $padding-xxs) 0 0 0 var(--port-tint),
         0 (-$padding - $padding-xxs) 0 0 var(--port-tint),
         (-$padding - $padding-xxs) (-$padding - $padding-xxs) 0 0 var(--port-tint);
 }
 
-.link-toggle {
+.livemix-link-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -500,11 +501,11 @@ icon.matrix-filter-effect-icon {
         background-color: $hover-color;
     }
 
-    &.on icon {
+    &.livemix-on icon {
         --icon-color: #{$primary-color};
     }
 
-    &.off {
+    &.livemix-off {
         position: relative;
 
         icon {
@@ -534,16 +535,17 @@ icon.matrix-filter-effect-icon {
         }
     }
 
-    &.off:hover icon {
+    &.livemix-off:hover icon {
         --icon-color: #{$text-color};
     }
 
-    &.unadopted icon {
+    &.livemix-unadopted icon {
         --icon-color: #{$warning-color};
     }
 }
 
-.graph-node {
+.livemix-graph-node {
     white-space: normal;
     overflow-wrap: anywhere;
+}
 }

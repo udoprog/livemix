@@ -1,6 +1,7 @@
 use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::folders::{
     ExplorerNav, ExplorerSearchChoice, Folder, folder_leaf, parent_folder,
 };
@@ -150,7 +151,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             let (label, glyph) = place_label(place.kind);
 
             Choice::new(Some(place.folder.clone()), l10n.text(label))
-                .glyph(html! { <icon name={glyph} class="menu-glyph" aria-hidden="true" /> })
+                .glyph(html! { <icon name={glyph} class={class::MENU_GLYPH} aria-hidden="true" /> })
                 .key(place_key(place.kind))
         })
         .collect::<Vec<_>>();
@@ -170,7 +171,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             test={test.clone()}
             icon="folder-open"
             title={props.prompt.clone()}
-            class="folder-picker"
+            class={class::FOLDER_PICKER}
             actions={html! {
                 <InlineToggle
                     test={format!("{test}-hidden")}
@@ -186,10 +187,10 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             }}
             on_close={props.on_close.clone()}
         >
-            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), "folder-picker-body")}>
+            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), class::FOLDER_PICKER_BODY)}>
             if !place_choices.is_empty() {
                 <PageMenu<Option<String>>
-                    class="folder-picker-places"
+                    class={class::FOLDER_PICKER_PLACES}
                     test={format!("{test}-places")}
                     current={here}
                     options={place_choices}
@@ -198,7 +199,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                     onchange={onplace}
                 />
             }
-            <div class={classes!(stack(Gap::None), "folder-picker-browse")}>
+            <div class={classes!(stack(Gap::None), class::FOLDER_PICKER_BROWSE)}>
             <ExplorerNav
                 test={test.clone()}
                 folder={folder.clone()}
@@ -209,9 +210,9 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
                 onsearch={Callback::from(move |text| search.set(text))}
                 search_label={l10n.text("folder-picker-search")}
             />
-            <div class="folder-picker-list" data-test={format!("{test}-list")}>
+            <div class={class::FOLDER_PICKER_LIST} data-test={format!("{test}-list")}>
                 if let Some(note) = note {
-                    <p class="folder-picker-note" data-test={format!("{test}-note")}>{note}</p>
+                    <p class={class::FOLDER_PICKER_NOTE} data-test={format!("{test}-note")}>{note}</p>
                 }
                 {for rows}
             </div>
@@ -220,14 +221,14 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)}>
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, "folder-picker-choose", path.is_none().then_some("disabled"))}
+                class={classes!(plinth::class::BUTTON, class::FOLDER_PICKER_CHOOSE, path.is_none().then_some(class::DISABLED))}
                 data-test={format!("{test}-choose")}
                 disabled={path.is_none()}
                 title={path.clone()}
                 onclick={onchoose}
             >
                 <icon name="check" />
-                <span class="folder-picker-choose-name">{l10n.msg("folder-picker-choose", &args([("name", if folder.is_empty() { "/" } else { folder_leaf(&folder) })]))}</span>
+                <span class={class::FOLDER_PICKER_CHOOSE_NAME}>{l10n.msg("folder-picker-choose", &args([("name", if folder.is_empty() { "/" } else { folder_leaf(&folder) })]))}</span>
             </button>
             </div>
         </Dialog>

@@ -18,7 +18,9 @@ pub async fn a_players_bus_arrives_after_the_window_has_already_mounted(
     session: &mut Session,
 ) -> Result<()> {
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Tracks").await?;
     driver.find_one_by(TAKE).await?.context_click().await?;

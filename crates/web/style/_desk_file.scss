@@ -2,29 +2,30 @@
 @use 'theme';
 @use 'mixins' as *;
 
-.desk-file-panel {
+@layer components {
+.livemix-desk-file-panel {
     width: min(34rem, 100%);
 }
 
-.desk-file-form {
+.livemix-desk-file-form {
     min-height: 0;
     overflow: auto;
     padding: $padding-lg $padding-xl;
 }
 
-.error-card.desk-file-error {
+.livemix-error-card.livemix-desk-file-error {
     margin: $padding-lg;
 }
 
-.desk-file-empty {
+.livemix-desk-file-empty {
     margin: 0;
     padding: $padding-lg $padding-xl;
 }
 
-.plinth-button.desk-file-add,
-.plinth-button.desk-file-go,
-.plinth-button.desk-file-replace,
-.plinth-button.desk-file-undo {
+.plinth-button.livemix-desk-file-add,
+.plinth-button.livemix-desk-file-go,
+.plinth-button.livemix-desk-file-replace,
+.plinth-button.livemix-desk-file-undo {
     @include soft-field;
 
     gap: $padding;
@@ -33,16 +34,17 @@
     font-weight: 500;
 }
 
-.plinth-button.desk-file-go {
+.plinth-button.livemix-desk-file-go {
     @include soft-lit;
 
-    &:not(.disabled):hover {
+    &:not(.livemix-disabled):hover {
         background-color: theme.alpha($primary-color, 32%);
     }
 }
 
-.plinth-button.desk-file-replace:not(.disabled):hover {
+.plinth-button.livemix-desk-file-replace:not(.livemix-disabled):hover {
     color: $danger-color;
 
     --icon-color: #{$danger-color};
+}
 }

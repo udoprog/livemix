@@ -90,19 +90,19 @@ pub async fn a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing(
     driver.snapshot("midi-bus-strip").await?;
 
     for live in [
-        "[data-control$='/analyze']:not(.unavailable)",
+        "[data-control$='/analyze']:not(.livemix-unavailable)",
         "[data-control$='/gain']:not([aria-disabled='true'])",
-        "[data-test='plugins']:not(.unavailable)",
+        "[data-test='plugins']:not(.livemix-unavailable)",
     ] {
         driver.wait_count(&format!("{MIDI_BUS} {live}"), 1).await?;
     }
 
     driver
-        .wait_count(&format!("{MIDI_BUS} .meter.midi"), 1)
+        .wait_count(&format!("{MIDI_BUS} .livemix-meter.livemix-midi"), 1)
         .await?;
 
     driver
-        .wait_count(&format!("{MIDI_BUS} .meter:not(.midi)"), 0)
+        .wait_count(&format!("{MIDI_BUS} .livemix-meter:not(.livemix-midi)"), 0)
         .await?;
 
     let mutes = driver
@@ -167,7 +167,7 @@ pub async fn a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing(
 
     driver.wait_count(MIDI_BUS, 0).await?;
 
-    const GREYED: &str = "strip:has([data-control$='/analyze'].unavailable)";
+    const GREYED: &str = "strip:has([data-control$='/analyze'].livemix-unavailable)";
 
     driver.wait_count(GREYED, 1).await?;
     driver.snapshot("bus-carrying-nothing").await?;
@@ -179,7 +179,9 @@ pub async fn a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing(
         )
         .await?;
 
-    driver.wait_count(&format!("{GREYED} .meter"), 0).await?;
+    driver
+        .wait_count(&format!("{GREYED} .livemix-meter"), 0)
+        .await?;
 
     driver
         .wait_count(&format!("{CONFIG_METER}:disabled"), 1)

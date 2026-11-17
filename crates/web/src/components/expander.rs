@@ -1,6 +1,7 @@
 //! A section that says what it holds while it is shut, and holds it when it is
 //! opened.
 
+use crate::class;
 use crate::components::SectionHead;
 use yew::prelude::*;
 
@@ -45,7 +46,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
     let toggle = html! {
         <button
             type="button"
-            class={classes!(plinth::class::BUTTON, "expander-toggle", plinth::class::QUIET)}
+            class={classes!(plinth::class::BUTTON, class::EXPANDER_TOGGLE, plinth::class::QUIET)}
             aria-expanded={props.open.to_string()}
             data-test={toggle_test}
             title={l10n.text(if props.open {
@@ -57,7 +58,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
         >
             <icon
                 name={if props.open { "chevron-down" } else { "chevron-right" }}
-                class="expander-toggle-icon"
+                class={class::EXPANDER_TOGGLE_ICON}
             />
         </button>
     };
@@ -71,11 +72,11 @@ pub(crate) fn Expander(props: &Props) -> Html {
     };
 
     html! {
-        <div class={classes!("expander", props.open.then_some("open"))}>
+        <div class={classes!(class::EXPANDER, props.open.then_some("open"))}>
             {head.render()}
 
             if props.open {
-                <div class="expander-body">{props.children.clone()}</div>
+                <div class={class::EXPANDER_BODY}>{props.children.clone()}</div>
             }
         </div>
     }

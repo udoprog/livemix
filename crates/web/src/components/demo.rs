@@ -50,6 +50,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{
     BarHost, Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId,
     Plugins, RelatedItem, RelatedToolbar, Routing, Rules, SampleSource, Strip, StripTarget,
@@ -606,10 +607,10 @@ fn InspectorDemo() -> Html {
 fn SoloDemo() -> Html {
     html! {
         <Bench>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Center, false, false), "demo-toolbar")}>
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Center, false, false), class::DEMO_TOOLBAR)}>
                 <ClearSolo ready={true} />
             </div>
-            <div class="demo-strips">
+            <div class={class::DEMO_STRIPS}>
                 {
                     for [1u64, 2, 3].into_iter().map(|id| html! {
                         <Strip
@@ -628,7 +629,7 @@ fn SoloDemo() -> Html {
 fn MidiDemo() -> Html {
     html! {
         <Bench desk={Desk::Midi}>
-            <div class="demo-strips">
+            <div class={class::DEMO_STRIPS}>
                 {
                     for [1u64, 2, 3].into_iter().map(|id| html! {
                         <Strip
@@ -744,7 +745,7 @@ fn RelatedToolbarDemo() -> Html {
         <Bench>
             <div class={stack(Gap::Tight)}>
                 <RelatedToolbar label={l10n.text("config-related-label")} {items} />
-                <p class="demo-related-answer">
+                <p class={class::DEMO_RELATED_ANSWER}>
                     {for (*pressed).clone().map(|what| html! {
                         <span data-test="demo-related-pressed">{what}</span>
                     })}

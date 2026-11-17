@@ -2,60 +2,62 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.latency-list {
+@layer components {
+.livemix-latency-list {
     container: latency-list / inline-size;
 }
 
-.latency-cell {
+.livemix-latency-cell {
     gap: $padding;
 }
 
-.joined-cell.latency-delay {
+.livemix-joined-cell.livemix-latency-delay {
     flex: none;
     width: 9.5rem;
     padding: 0 $padding-xs;
 }
 
 @container latency-list (max-width: 28rem) {
-    .joined-cell.latency-delay {
+    .livemix-joined-cell.livemix-latency-delay {
         width: 8rem;
     }
 
-    .latency-device,
-    .latency-effects {
+    .livemix-latency-device,
+    .livemix-latency-effects {
         display: none;
     }
 
-    .joined-facts > .latency-device + .joined-fact::before {
+    .livemix-joined-facts > .livemix-latency-device + .livemix-joined-fact::before {
         content: none;
     }
 }
 
-.joined-cell.latency-device-switch {
+.livemix-joined-cell.livemix-latency-device-switch {
     flex: none;
 }
 
-.joined-name.latency-name {
+.livemix-joined-name.livemix-latency-name {
     flex: 1 1 auto;
     max-width: none;
 }
 
-.latency-reading-short {
+.livemix-latency-reading-short {
     display: none;
 }
 
 @container latency-list (max-width: 28rem) {
-    .latency-told-auto,
-    .latency-reading-full {
+    .livemix-latency-told-auto,
+    .livemix-latency-reading-full {
         display: none;
     }
 
-    .latency-reading-short {
+    .livemix-latency-reading-short {
         display: inline;
     }
 }
 
-.joined-facts.latency-facts {
+.livemix-joined-facts.livemix-latency-facts {
     flex-shrink: 0;
     max-width: 100%;
+}
 }

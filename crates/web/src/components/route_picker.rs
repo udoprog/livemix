@@ -1,6 +1,7 @@
 use api::Insertion;
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, Select, insertion_choices, point_button};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -53,7 +54,7 @@ where
     let button = point_button(point, title, props.point_test.clone());
 
     html! {
-        <span class={classes!("joined", "route-picker", props.class.clone())}>
+        <span class={classes!(class::JOINED, class::ROUTE_PICKER, props.class.clone())}>
             <Select<T>
                 current={props.target.clone()}
                 current_label={props.target_label.clone()}
@@ -61,7 +62,7 @@ where
                 prompt={props.target_prompt.clone()}
                 test={props.target_test.clone()}
                 aria_label={props.target_aria.clone()}
-                class="route-target"
+                class={class::ROUTE_TARGET}
                 disabled={props.disabled}
                 onchange={props.ontarget.clone()} />
             <Select<Insertion>

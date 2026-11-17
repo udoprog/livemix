@@ -3,6 +3,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{
     AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, Choice, MAX_RANGE, MIN_RANGE, Number,
     RANGE_CHOICES, Release, Select, form, include_current, range_label,
@@ -152,7 +153,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
     html! {
         <>
             <menu-label>{l10n.text("analyzer-range")}</menu-label>
-            <menu-item class="menu-form">
+            <menu-item class={class::MENU_FORM}>
                 <Select<AnalyzerRange>
                     soft=false
                     current={props.analyzer.range}
@@ -166,7 +167,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             </menu-item>
 
             <menu-label>{l10n.text("analyzer-scheme")}</menu-label>
-            <menu-item class="menu-form">
+            <menu-item class={class::MENU_FORM}>
                 <Select<AnalyzerScheme>
                     soft=false
                     current={props.analyzer.scheme}
@@ -179,7 +180,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             </menu-item>
 
             <menu-label>{l10n.text("analyzer-attack")}</menu-label>
-            <menu-item class="menu-form">
+            <menu-item class={class::MENU_FORM}>
                 <Select<Attack>
                     soft=false
                     current={props.attack}
@@ -192,7 +193,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             </menu-item>
 
             <menu-label>{l10n.text("analyzer-release")}</menu-label>
-            <menu-item class="menu-form">
+            <menu-item class={class::MENU_FORM}>
                 <Select<Release>
                     soft=false
                     current={props.release}

@@ -14,6 +14,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     BarHost, Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch,
@@ -454,7 +455,7 @@ impl Component for Plugins {
 
         html! {
             <div
-                class={classes!("plugin-window", has_related.then_some("plugin-window-related"))}
+                class={classes!(class::PLUGIN_WINDOW, has_related.then_some(class::PLUGIN_WINDOW_RELATED))}
                 ref={self.root.clone()}
             >
                 { match selected.as_ref() {
@@ -469,7 +470,7 @@ impl Component for Plugins {
                         </>
                     },
                     None => html! {
-                        <div class="empty-page">{self.l10n.text("fx-gone")}</div>
+                        <div class={class::EMPTY_PAGE}>{self.l10n.text("fx-gone")}</div>
                     },
                 } }
             </div>
@@ -809,10 +810,10 @@ impl Plugins {
             _ => plugin_plot::plot(plugin),
         };
 
-        let plot = plot.map(|plot| html! { <div class="form-wide">{plot}</div> });
+        let plot = plot.map(|plot| html! { <div class={class::FORM_WIDE}>{plot}</div> });
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "plugin-editor")} data-test="plugin-editor">
+            <div class={classes!(stack(Gap::Tight), class::PLUGIN_EDITOR)} data-test="plugin-editor">
                 <div class={form::measured()}>
                     {self.enabled_row(ctx, plugin)}
                     {self.name_row(ctx, plugin)}
@@ -843,11 +844,11 @@ impl Plugins {
 
         html! {
             <div
-                class="form-field switch"
+                class={classes!(class::FORM_FIELD, class::SWITCH)}
                 data-test="plugin-enabled-row"
                 data-control={address.to_string()}
             >
-                <label class="form-label">{self.l10n.text("control-effect-enabled")}</label>
+                <label class={class::FORM_LABEL}>{self.l10n.text("control-effect-enabled")}</label>
                 <Switch
                     on={plugin.enabled}
                     test="plugin-enabled"
@@ -866,8 +867,8 @@ impl Plugins {
         let link = ctx.link();
 
         html! {
-            <div class="form-field">
-                <label class="form-label">{self.l10n.text("fx-name")}</label>
+            <div class={class::FORM_FIELD}>
+                <label class={class::FORM_LABEL}>{self.l10n.text("fx-name")}</label>
                 <TextInput
                     value={plugin.name.clone()}
                     placeholder={self.l10n.text(plugin.kind.label())}
@@ -934,8 +935,8 @@ impl Plugins {
             .collect::<Vec<_>>();
 
         html! {
-            <div class="form-field" data-test="plugin-width">
-                <label class="form-label" title={self.l10n.text("fx-width-hint")}>
+            <div class={class::FORM_FIELD} data-test="plugin-width">
+                <label class={class::FORM_LABEL} title={self.l10n.text("fx-width-hint")}>
                     {self.l10n.text("fx-width")}
                 </label>
                 <Select<usize>
@@ -970,7 +971,7 @@ impl Plugins {
             .msg(key, &args([("strip", strip), ("effect", effect)]));
 
         html! {
-            <p class="form-hint" data-test="plugin-width-fold" data-fold={key}>
+            <p class={class::FORM_HINT} data-test="plugin-width-fold" data-fold={key}>
                 {text}
             </p>
         }
@@ -1089,9 +1090,9 @@ impl Plugins {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "plugin-port", "form-wide")} key={format!("{}:{port}", side.port_name())}>
+            <div class={classes!(stack(Gap::Tight), class::PLUGIN_PORT, class::FORM_WIDE)} key={format!("{}:{port}", side.port_name())}>
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "plugin-port-row")}
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::PLUGIN_PORT_ROW)}
                     data-test="plugin-port-row"
                     data-side={side.port_name()}
                     data-port={port.to_string()}
@@ -1191,7 +1192,7 @@ impl Plugins {
 
                 html! {
                     <section
-                        class="plugin-chain-cell"
+                        class={class::PLUGIN_CHAIN_CELL}
                         key={format!("{from}:{to}")}
                         data-test="plugin-chain-cross"
                         data-from={from.to_string()}
@@ -1212,12 +1213,12 @@ impl Plugins {
 
         html! {
             <div
-                class="plugin-chain-map"
+                class={class::PLUGIN_CHAIN_MAP}
                 data-test="plugin-chain-map"
                 title={self.l10n.text("fx-chain-map-hint")}
                 style={format!("grid-template-columns: auto repeat({}, auto);", widths.1)}
             >
-                <span class="plugin-chain-corner" />
+                <span class={class::PLUGIN_CHAIN_CORNER} />
                 { for heads }
                 { for rows }
             </div>
@@ -1253,7 +1254,7 @@ impl Plugins {
             html! {
                 <button
                     type="button"
-                    class="chip plugin-port-key"
+                    class={classes!(class::CHIP, class::PLUGIN_PORT_KEY)}
                     style={style.port_style()}
                     title={self.l10n.text("window-routing-open")}
                     data-test="plugin-port-key"
@@ -1261,7 +1262,7 @@ impl Plugins {
                         Msg::ShowPortRoutes(id, Direction::Input)
                     })}
                 >
-                    <icon name="arrow-turn-down-right" class="out-tap-glyph" aria-hidden="true" />
+                    <icon name="arrow-turn-down-right" class={class::OUT_TAP_GLYPH} aria-hidden="true" />
                     <span>{name}</span>
                 </button>
             },
@@ -1383,7 +1384,7 @@ impl Plugins {
         };
 
         html! {
-            <p class="form-hint" data-test="plugin-key-plugin-silent" data-why={why}>
+            <p class={class::FORM_HINT} data-test="plugin-key-plugin-silent" data-why={why}>
                 {self.l10n.text(why)}
             </p>
         }
@@ -1423,7 +1424,7 @@ impl Plugins {
                     <button
                         type="button"
                         key={format!("{:?}", tap.to)}
-                        class="chip plugin-out-tap"
+                        class={classes!(class::CHIP, class::PLUGIN_OUT_TAP)}
                         style={style.port_style()}
                         title={self.l10n.text("window-routing-open")}
                         data-test="plugin-out-tap"
@@ -1432,7 +1433,7 @@ impl Plugins {
                         })}
                     >
                         <icon
-                            name="arrow-turn-down-right" class="out-tap-glyph"
+                            name="arrow-turn-down-right" class={class::OUT_TAP_GLYPH}
                             aria-hidden="true"
                         />
                         <span>{name}</span>
@@ -1477,9 +1478,9 @@ impl Plugins {
                 <button
                     type="button"
                     class={classes!(
-                        "chip",
-                        (section == selected).then_some("selected"),
-                        (!plugin.flag(section.enabled())).then_some("bypassed"),
+                        class::CHIP,
+                        (section == selected).then_some(class::SELECTED),
+                        (!plugin.flag(section.enabled())).then_some(class::BYPASSED),
                     )}
                     {onclick}
                 >
@@ -1492,7 +1493,7 @@ impl Plugins {
             let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id, None));
 
             html! {
-                <button type="button" class="eq-add" {onclick} title={self.l10n.text("eq-add-band")}>
+                <button type="button" class={class::EQ_ADD} {onclick} title={self.l10n.text("eq-add-band")}>
                     <icon name="plus" />
                 </button>
             }
@@ -1503,7 +1504,7 @@ impl Plugins {
                 let onclick = link.callback(move |_: MouseEvent| Msg::RemoveBand(id, index));
 
                 Some(html! {
-                    <button class="plugin-remove" {onclick} title={self.l10n.text("eq-remove-band")}>
+                    <button class={class::PLUGIN_REMOVE} {onclick} title={self.l10n.text("eq-remove-band")}>
                         <icon name="trash" />
                     </button>
                 })
@@ -1523,7 +1524,7 @@ impl Plugins {
 
         html! {
             <>
-                <div class="form-wide">
+                <div class={class::FORM_WIDE}>
                 <EqPlot
                     plugin={plugin.clone()}
                     {rate}
@@ -1537,20 +1538,20 @@ impl Plugins {
                 />
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false), "form-wide")}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, true, false), "eq-sections")}>{ for sections }</div>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false), class::FORM_WIDE)}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, true, false), class::EQ_SECTIONS)}>{ for sections }</div>
                     {add}
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "form-wide")}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::FORM_WIDE)}>
                     <button
-                        class="plugin-power"
+                        class={class::PLUGIN_POWER}
                         onclick={ontoggle}
                         title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
                     >
                         <icon name="power" />
                     </button>
-                    <h6 class="eq-section-title fill">{selected.title(plugin, &self.l10n)}</h6>
+                    <h6 class={classes!(class::EQ_SECTION_TITLE, class::FILL)}>{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
                 </div>
                 { for controls }
@@ -1576,7 +1577,7 @@ impl Plugins {
 
         html! {
             <Toggle
-                class={classes!("chip", "plugin-param-gate", on.then_some("selected"))}
+                class={classes!(class::CHIP, class::PLUGIN_PARAM_GATE, on.then_some(class::SELECTED))}
                 pressed={on}
                 test="plugin-gate"
                 control={param
@@ -1722,14 +1723,14 @@ impl Plugins {
 
         let (body, value) = match param.unit {
             Unit::Bool | Unit::Choice(..) => (
-                html! { <div class="plugin-param-wide">{body}</div> },
+                html! { <div class={class::PLUGIN_PARAM_WIDE}>{body}</div> },
                 Html::default(),
             ),
             _ => (
                 body,
                 html! {
                     <ValueField<Setting>
-                        class={classes!("plugin-param-value")}
+                        class={classes!(class::PLUGIN_PARAM_VALUE)}
                         reading={AttrValue::from(printed)}
                         title={self.l10n.text("fx-value-type")}
                         disabled={taken}
@@ -1752,7 +1753,7 @@ impl Plugins {
 
         let reading = html! {
             <>
-                <span class="form-label plugin-param-name">{name}</span>
+                <span class={classes!(class::FORM_LABEL, class::PLUGIN_PARAM_NAME)}>{name}</span>
                 {body}
                 {value}
                 {beside}
@@ -1771,7 +1772,7 @@ impl Plugins {
         if cycling {
             return html! {
                 <div
-                    class="plugin-param"
+                    class={class::PLUGIN_PARAM}
                     title={select_hint}
                     data-control={address}
                 >
@@ -1782,7 +1783,7 @@ impl Plugins {
 
         html! {
             <div
-                class="plugin-param"
+                class={class::PLUGIN_PARAM}
                 title={reset_hint}
                 data-control={address}
                 ondblclick={onreset}

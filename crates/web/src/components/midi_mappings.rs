@@ -5,6 +5,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
     LineMeter, Note, Select, StripName, Switch, address_field, control_strip, controllers, mcu,
@@ -360,7 +361,7 @@ impl Component for MidiMappings {
 
             let heading = html! {
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "entity-heading", "midi-group")}
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::ENTITY_HEADING, class::MIDI_GROUP)}
                     data-test="midi-group"
                     data-controller={controller.to_string()}
                     {style}
@@ -375,10 +376,10 @@ impl Component for MidiMappings {
                     })}
                     title={self.l10n.text("controller-menu-open")}
                 >
-                    <span class="midi-group-dot" aria-hidden="true" />
+                    <span class={class::MIDI_GROUP_DOT} aria-hidden="true" />
                     <controllers::ControllerName
                         {controller}
-                        class="midi-group-name"
+                        class={class::MIDI_GROUP_NAME}
                         fallback={self.l10n.text(controllers::missing_key(controller, "midi-group-gone"))}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Narrow(Some(controller))
@@ -394,7 +395,7 @@ impl Component for MidiMappings {
                         })}
                     />
                     if !controller.is_empty() {
-                        <controllers::ControllerMeters {controller} line=true class="stacked" />
+                        <controllers::ControllerMeters {controller} line=true class={class::STACKED} />
                     }
                 </div>
             };
@@ -429,24 +430,24 @@ impl Component for MidiMappings {
 
             html! {
                 <div
-                    class="entity-row joined-row"
+                    class={classes!(class::ENTITY_ROW, class::JOINED_ROW)}
                     key={id.to_string()}
                     data-test="midi-row"
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "midi-cell")}>
-                        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), "midi-subject")}>
-                            <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_CELL)}>
+                        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), class::MIDI_SUBJECT)}>
+                            <span class={classes!(class::JOINED_NAME, (!enabled).then_some(class::OFF))} data-test="midi-control">
                                 if let Some(target) = control_strip(address) {
-                                    <StripName {target} class="strip-ref-text" name={control.clone()} />
+                                    <StripName {target} class={class::STRIP_REF_TEXT} name={control.clone()} />
                                 } else {
                                     {control}
                                 }
                             </span>
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
                                 <span
-                                    class="joined-fact joined-fact-long"
+                                    class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG)}
                                     data-test="midi-address"
                                     title={address.to_string()}
                                 >
@@ -456,7 +457,7 @@ impl Component for MidiMappings {
                                 if let Some(why) = self.deaf(&mapping) {
                                     <button
                                         type="button"
-                                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "midi-deaf")}
+                                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::MIDI_DEAF)}
                                         data-test="midi-deaf"
                                         title={self.l10n.text(why)}
                                         onclick={link.callback(move |_: MouseEvent| match unchosen {
@@ -464,21 +465,21 @@ impl Component for MidiMappings {
                                             false => Msg::ShowController,
                                         })}
                                     >
-                                        <icon name="exclamation-triangle" class="danger" />
+                                        <icon name="exclamation-triangle" class={class::DANGER} />
                                     </button>
                                 }
 
-                                <span class="joined-fact" data-test="midi-listens">
+                                <span class={class::JOINED_FACT} data-test="midi-listens">
                                     {reads_as(&self.l10n, mapping.trigger)}
                                 </span>
 
-                                <span class="joined-fact" data-test="midi-reading">
+                                <span class={class::JOINED_FACT} data-test="midi-reading">
                                     <span>{self.l10n.text(mode_key(mapping.mode))}</span>
 
                                     if let Some(range) = mapping.range {
                                         {" "}
                                         <span
-                                            class="midi-narrowed"
+                                            class={class::MIDI_NARROWED}
                                             data-test="midi-narrowed"
                                             title={self.l10n.text("midi-narrowed-hint")}
                                         >
@@ -492,12 +493,12 @@ impl Component for MidiMappings {
                             </div>
                         </div>
 
-                        <span class="midi-hit" data-test="midi-hit">
+                        <span class={class::MIDI_HIT} data-test="midi-hit">
                             <LineMeter level={touched.unwrap_or(0.0)} midi=true />
                         </span>
                     </div>
 
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "midi-switch")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_SWITCH)}>
                         <Switch
                             on={enabled}
                             test="midi-enabled"
@@ -507,7 +508,7 @@ impl Component for MidiMappings {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                         title={self.l10n.text("midi-configure-hint")}
                         data-test="midi-configure"
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -518,12 +519,12 @@ impl Component for MidiMappings {
                     <button
                         ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                         title={self.l10n.text("midi-clear-hint")}
                         data-test="midi-clear"
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
                     >
-                        <icon name="trash" class="danger" />
+                        <icon name="trash" class={class::DANGER} />
                     </button>
 
                     {confirm}
@@ -548,8 +549,8 @@ impl Component for MidiMappings {
                     .collect::<Vec<_>>();
 
                 html! {
-                    <div class="entity-row joined-row" key={dead.to_string()} data-test="midi-orphans">
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell")}>{
+                    <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} key={dead.to_string()} data-test="midi-orphans">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL)}>{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([("count", Value::from(count))]),
@@ -560,7 +561,7 @@ impl Component for MidiMappings {
                             options={options}
                             prompt={self.l10n.text("midi-reattach")}
                             test="midi-reattach"
-                            class="joined-select"
+                            class={class::JOINED_SELECT}
                             onchange={link.callback(move |to| Msg::Reattach(dead, to))} />
                     </div>
                 }
@@ -568,11 +569,11 @@ impl Component for MidiMappings {
             .collect::<Vec<_>>();
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 if let Some(only) = narrowed {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}
-                        ground={PanelGround::Tint} class="form-wide"
+                        ground={PanelGround::Tint} class={class::FORM_WIDE}
                         test="midi-filter"
                         clear_test="midi-filter-clear"
                         onclear={link.callback(|()| Msg::Narrow(None))}
@@ -598,14 +599,14 @@ impl Component for MidiMappings {
                         detail={self.l10n.text("midi-orphaned-hint-detail")}
                     />
 
-                    <EntityTable test="midi-orphan-table" class="joined-list">
+                    <EntityTable test="midi-orphan-table" class={class::JOINED_LIST}>
                         { for orphans }
                     </EntityTable>
                 }
 
                 <EntityTable
                     test="midi-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     empty={empty.then(|| self.l10n.text("midi-mappings-empty"))}
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
                     add_test="midi-add"

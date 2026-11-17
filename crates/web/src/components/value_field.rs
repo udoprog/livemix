@@ -4,6 +4,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{EventTarget, HtmlInputElement};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::PressReadout;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -250,7 +251,7 @@ where
                             test="value-field-open"
                             onclick={link.callback(|_: MouseEvent| Msg::Open)}
                         >
-                            <icon name="pencil-square" class="menu-glyph" />
+                            <icon name="pencil-square" class={class::MENU_GLYPH} />
                             <span>{row}</span>
                         </MenuItem>
                     </ContextMenu>
@@ -280,7 +281,7 @@ where
         html! {
             <input
                 ref={self.field.clone()}
-                class={classes!("input-text", "value-field", props.field_class.clone(), unread.then_some("invalid"))}
+                class={classes!(class::INPUT_TEXT, class::VALUE_FIELD, props.field_class.clone(), unread.then_some(class::INVALID))}
                 type="text"
                 size="1"
                 value={typed}

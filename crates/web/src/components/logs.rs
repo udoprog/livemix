@@ -1,6 +1,7 @@
 //! What the server has been saying about itself, without going and finding a
 //! file.
 
+use crate::class;
 use crate::components::Well;
 use std::collections::VecDeque;
 
@@ -306,7 +307,7 @@ impl Component for Logs {
 
         let missed = (self.missed > 0).then(|| {
             html! {
-                <span class="form-hint inset" data-test="logs-missed">
+                <span class={classes!(class::FORM_HINT, class::INSET)} data-test="logs-missed">
                     {self.l10n.msg("logs-missed", &args([("missed", self.missed.to_string())]))}
                 </span>
             }
@@ -314,7 +315,7 @@ impl Component for Logs {
 
         let jump_missing = self.jump_missing.then(|| {
             html! {
-                <span class="form-hint inset" data-test="logs-jump-missing">
+                <span class={classes!(class::FORM_HINT, class::INSET)} data-test="logs-jump-missing">
                     {self.l10n.text("logs-jump-missing")}
                 </span>
             }
@@ -322,7 +323,7 @@ impl Component for Logs {
 
         let body = if shown.is_empty() {
             html! {
-                <p class="empty-page" data-test="logs-empty">
+                <p class={class::EMPTY_PAGE} data-test="logs-empty">
                     {self.l10n.text("logs-empty")}
                 </p>
             }
@@ -344,12 +345,12 @@ impl Component for Logs {
         });
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "logs-page")}>
+            <div class={classes!(stack(Gap::Tight), class::LOGS_PAGE)}>
                 {self.command_bar(ctx, level)}
 
                 <div class={plinth::tool_band(false, true)}>
                     <TextInput
-                        class="fill"
+                        class={class::FILL}
                         value={self.search.clone()}
                         placeholder={self.l10n.text("logs-search")}
                         title={self.l10n.text("logs-search-hint")}
@@ -362,7 +363,7 @@ impl Component for Logs {
                 {cost}
                 {missed}
                 {jump_missing}
-                <span class="form-hint inset" data-test="logs-count">{count}</span>
+                <span class={classes!(class::FORM_HINT, class::INSET)} data-test="logs-count">{count}</span>
 
                 <div
                     ref={self.list.clone()}
@@ -427,15 +428,15 @@ impl Logs {
         html! {
             <div
                 ref={node}
-                class={classes!("log-line", targeted.then_some("log-line-target"))}
+                class={classes!(class::LOG_LINE, targeted.then_some(class::LOG_LINE_TARGET))}
                 data-level={line.level.key()}
                 data-test={targeted.then_some("logs-target")}
                 key={line.seq.to_string()}
             >
-                <span class="log-at">{clock(line.at)}</span>
-                <span class={classes!("log-level", level_class(line.level))}>{self.l10n.text(level_key(line.level))}</span>
-                <span class="log-target">{line.target.clone()}</span>
-                <span class="log-message">{line.message.clone()}</span>
+                <span class={class::LOG_AT}>{clock(line.at)}</span>
+                <span class={classes!(class::LOG_LEVEL, level_class(line.level))}>{self.l10n.text(level_key(line.level))}</span>
+                <span class={class::LOG_TARGET}>{line.target.clone()}</span>
+                <span class={class::LOG_MESSAGE}>{line.message.clone()}</span>
             </div>
         }
     }
@@ -577,9 +578,9 @@ fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str, target: Optio
 /// The colour modifier of a level's name, if it has one.
 fn level_class(level: api::LogLevel) -> Option<&'static str> {
     match level {
-        api::LogLevel::Error => Some("error"),
-        api::LogLevel::Warn => Some("warn"),
-        api::LogLevel::Info => Some("info"),
+        api::LogLevel::Error => Some(class::ERROR),
+        api::LogLevel::Warn => Some(class::WARN),
+        api::LogLevel::Info => Some(class::INFO),
         api::LogLevel::Debug | api::LogLevel::Trace => None,
     }
 }

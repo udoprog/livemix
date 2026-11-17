@@ -1,3 +1,4 @@
+use crate::class;
 use web_sys::HtmlElement;
 use yew::prelude::*;
 
@@ -120,7 +121,7 @@ impl Component for Seam {
         html! {
             <div
                 ref={self.node.clone()}
-                class={classes!("seam", self.holding.is_some().then_some("seam-active"))}
+                class={classes!(class::SEAM, self.holding.is_some().then_some(class::SEAM_ACTIVE))}
                 style={format!("top: {}%", props.at * 100.0)}
                 title={props.title.clone()}
                 {onpointerdown}

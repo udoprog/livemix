@@ -9,6 +9,7 @@ use musli::{Decode, Encode};
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::PressReadout;
 use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
@@ -398,7 +399,11 @@ pub(crate) struct MeterProps {
 
 /// What a meter is drawn with, merged once; see [`Meter::class`].
 fn meter_class(props: &MeterProps) -> Classes {
-    classes!("meter", props.midi.then_some("midi"), props.class.clone())
+    classes!(
+        class::METER,
+        props.midi.then_some(class::MIDI),
+        props.class.clone()
+    )
 }
 
 /// The vertical bar beside a fader.
@@ -485,10 +490,10 @@ impl Component for Meter {
                 data-level={(bar.round() as i32).to_string()}
                 title={ctx.props().title.clone()}
             >
-                <section class="meter-cover" style={format!("height: {cover:.1}%")}></section>
+                <section class={class::METER_COVER} style={format!("height: {cover:.1}%")}></section>
 
                 if let Some(peak) = peak {
-                    <section class="meter-peak" style={format!("bottom: {peak:.1}%")}></section>
+                    <section class={class::METER_PEAK} style={format!("bottom: {peak:.1}%")}></section>
                 }
             </section>
         }
@@ -591,15 +596,15 @@ impl Component for LineMeter {
 
         html! {
             <line-meter
-                class={classes!(ctx.props().midi.then_some("midi"), ctx.props().class.clone())}
+                class={classes!(ctx.props().midi.then_some(class::MIDI), ctx.props().class.clone())}
                 style={&self.stops}
                 data-midi={said(ctx.props().midi)}
                 data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}>
-                <section class="cover" style={format!("left: {bar:.1}%; right: 0px;")}></section>
+                <section class={class::COVER} style={format!("left: {bar:.1}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
-                    <section class="peak" style={format!("left: {peak:.1}%")}></section>
+                    <section class={class::PEAK} style={format!("left: {peak:.1}%")}></section>
                 }
             </line-meter>
         }
@@ -721,11 +726,11 @@ fn peak_band(db: f32, headroom: Headroom) -> Option<&'static str> {
     if db == f32::NEG_INFINITY || db.is_nan() {
         None
     } else if db >= PEAK_OVER_DB {
-        Some("over")
+        Some(class::OVER)
     } else if db >= headroom.db() {
-        Some("warn")
+        Some(class::WARN)
     } else {
-        Some("under")
+        Some(class::UNDER)
     }
 }
 
@@ -1027,6 +1032,7 @@ mod tests {
         Headroom, MIDI_FLOOR, PEAK_OVER_DB, SPAN, Said, Silence, above, meter_stops, midi_position,
         peak_band, reading_position,
     };
+    use crate::class;
     use crate::gain;
 
     fn said(data: &[u8]) -> Said {
@@ -1215,14 +1221,14 @@ mod tests {
 
             assert_eq!(peak_band(f32::NEG_INFINITY, headroom), None);
             assert_eq!(peak_band(f32::NAN, headroom), None);
-            assert_eq!(peak_band(warn - 0.1, headroom), Some("under"));
+            assert_eq!(peak_band(warn - 0.1, headroom), Some(class::UNDER));
 
-            assert_eq!(peak_band(warn, headroom), Some("warn"));
-            assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), Some("warn"));
+            assert_eq!(peak_band(warn, headroom), Some(class::WARN));
+            assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), Some(class::WARN));
 
-            assert_eq!(peak_band(PEAK_OVER_DB, headroom), Some("over"));
-            assert_eq!(peak_band(6.0, headroom), Some("over"));
-            assert_eq!(peak_band(f32::INFINITY, headroom), Some("over"));
+            assert_eq!(peak_band(PEAK_OVER_DB, headroom), Some(class::OVER));
+            assert_eq!(peak_band(6.0, headroom), Some(class::OVER));
+            assert_eq!(peak_band(f32::INFINITY, headroom), Some(class::OVER));
         }
     }
 

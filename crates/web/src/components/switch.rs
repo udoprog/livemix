@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::Toggle;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -36,18 +37,18 @@ pub(crate) fn Switch(props: &Props) -> Html {
     let body = match &props.label {
         Some(label) if props.check => html! {
             <>
-                <span class="switch-box" aria-hidden="true">
+                <span class={class::SWITCH_BOX} aria-hidden="true">
                     if on {
-                        <icon name="check" class="switch-check-icon" />
+                        <icon name="check" class={class::SWITCH_CHECK_ICON} />
                     }
                 </span>
                 <span>{label.clone()}</span>
             </>
         },
         None if props.check => html! {
-            <span class="switch-box" aria-hidden="true">
+            <span class={class::SWITCH_BOX} aria-hidden="true">
                 if on {
-                    <icon name="check" class="switch-check-icon" />
+                    <icon name="check" class={class::SWITCH_CHECK_ICON} />
                 }
             </span>
         },
@@ -64,10 +65,10 @@ pub(crate) fn Switch(props: &Props) -> Html {
     html! {
         <Toggle
             class={classes!(
-                "form-switch",
+                class::FORM_SWITCH,
                 (!props.check).then(|| plinth::switch(on, false)),
-                props.check.then_some("form-switch-check"),
-                (props.check && props.label.is_none()).then_some("form-switch-bare"),
+                props.check.then_some(class::FORM_SWITCH_CHECK),
+                (props.check && props.label.is_none()).then_some(class::FORM_SWITCH_BARE),
             )}
             active={on}
             pressed={on}

@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, Face, Select, choices};
 
 #[derive(Properties, PartialEq)]
@@ -58,7 +59,7 @@ where
 
     html! {
         <menu
-            class={classes!("page-menu", props.class.clone())}
+            class={classes!(class::PAGE_MENU, props.class.clone())}
             data-test={props.test.clone()}
             data-choice={at}
             aria-label={props.prompt.clone()}

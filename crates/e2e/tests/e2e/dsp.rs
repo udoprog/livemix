@@ -18,19 +18,19 @@ const TOOLBAR_WINDOWS: &str = "[data-test='toolbar-windows']";
 
 /// The two charts. The second is what these tests are about; the first is here
 /// so that "both are drawn" is one assertion rather than an assumption.
-const CYCLE_CHART: &str = ".dsp-chart";
-const HEALTH_CHART: &str = ".dsp-health-plot";
+const CYCLE_CHART: &str = ".livemix-dsp-chart";
+const HEALTH_CHART: &str = ".livemix-dsp-health-plot";
 
 /// One lane of the expanded chart. A bar is always named by its family below:
 /// what a test can say about the condensed stack without knowing the language is
 /// which kind of trouble each band is.
-const HEALTH_LANE: &str = ".dsp-health-lane";
+const HEALTH_LANE: &str = ".livemix-dsp-health-lane";
 
 /// The three families the seeded history puts on the chart, as the stylesheet
 /// bands them — which is what a test can name without knowing the language.
-const MIX_BAR: &str = ".dsp-health-bar.dsp-family-mix";
-const DISK_BAR: &str = ".dsp-health-bar.dsp-family-disk";
-const CLOCK_BAR: &str = ".dsp-health-bar.dsp-family-clock";
+const MIX_BAR: &str = ".dsp-health-bar.livemix-dsp-family-mix";
+const DISK_BAR: &str = ".dsp-health-bar.livemix-dsp-family-disk";
+const CLOCK_BAR: &str = ".dsp-health-bar.livemix-dsp-family-clock";
 
 /// A section's head and the press that opens it.
 const HEALTH_SECTION: &str = "[data-test='dsp-section-health']";
@@ -286,8 +286,8 @@ pub async fn signal_legend_squares_follow_text_without_resizing_entity_swatches(
     _: &mut Session,
 ) -> Result<()> {
     open_dsp(driver).await?;
-    driver.wait_count(".dsp-legend-swatch", 3).await?;
-    assert_swatch_size(driver, ".dsp-legend-swatch", 0.75, "1px").await?;
+    driver.wait_count(".livemix-dsp-legend-swatch", 3).await?;
+    assert_swatch_size(driver, ".livemix-dsp-legend-swatch", 0.75, "1px").await?;
 
     driver
         .find_one_by("[data-test='mix-edit']")
@@ -313,17 +313,32 @@ pub async fn signal_legend_squares_follow_text_without_resizing_entity_swatches(
         .click()
         .await?;
     driver
-        .wait_count("[data-window='rta'] .rta-swatch", 1)
+        .wait_count("[data-window='rta'] .livemix-rta-swatch", 1)
         .await?;
-    assert_swatch_size(driver, "[data-window='rta'] .rta-swatch", 0.75, "1px").await?;
+    assert_swatch_size(
+        driver,
+        "[data-window='rta'] .livemix-rta-swatch",
+        0.75,
+        "1px",
+    )
+    .await?;
 
     driver.open_windows_run("toolbar-mixers").await?;
     driver
-        .wait_count("[data-test='mixers-open'] .swatch", 1)
+        .wait_count("[data-test='mixers-open'] .livemix-swatch", 1)
         .await?;
-    assert_swatch_size(driver, "[data-test='mixers-open'] .swatch", 0.85, "50%").await?;
+    assert_swatch_size(
+        driver,
+        "[data-test='mixers-open'] .livemix-swatch",
+        0.85,
+        "50%",
+    )
+    .await?;
     driver
-        .wait_count(".swatch.dsp-legend-swatch, .swatch.rta-swatch", 0)
+        .wait_count(
+            ".livemix-swatch.livemix-dsp-legend-swatch, .livemix-swatch.livemix-rta-swatch",
+            0,
+        )
         .await?;
     Ok(())
 }
@@ -404,13 +419,13 @@ pub async fn every_section_starts_shut(driver: &mut TestDriver, _: &mut Session)
     driver.wait_count(HEALTH_SECTION, 1).await?;
     driver.wait_count(CYCLES_TOGGLE, 1).await?;
 
-    driver.wait_count(".expander.open", 0).await?;
+    driver.wait_count(".livemix-expander.open", 0).await?;
 
     driver.find_one_by(CYCLES_TOGGLE).await?.click().await?;
-    driver.wait_count(".expander.open", 1).await?;
+    driver.wait_count(".livemix-expander.open", 1).await?;
 
     driver.find_one_by(HEALTH_TOGGLE).await?.click().await?;
-    driver.wait_count(".expander.open", 2).await?;
+    driver.wait_count(".livemix-expander.open", 2).await?;
 
     Ok(())
 }
@@ -433,7 +448,7 @@ pub async fn each_device_is_a_section_with_a_chart_of_its_own(
     let before = driver.find_all_texts(HEALTH_LANE).await?.len();
 
     driver
-        .find_one_by(&format!("{PLAYBACK_SECTION} .expander-toggle"))
+        .find_one_by(&format!("{PLAYBACK_SECTION} .livemix-expander-toggle"))
         .await?
         .click()
         .await?;
@@ -495,10 +510,10 @@ pub async fn a_charts_corner_readings_stay_inside_it(
 
     driver.wait_count(CYCLE_CHART, 1).await?;
 
-    let wrap = driver.find_one_by(".dsp-chart-wrap").await?;
+    let wrap = driver.find_one_by(".livemix-dsp-chart-wrap").await?;
     let wrap_rect = wrap.rect().await?;
 
-    let labels = driver.find_all(By::Css(".dsp-chart-label")).await?;
+    let labels = driver.find_all(By::Css(".livemix-dsp-chart-label")).await?;
 
     ensure!(
         !labels.is_empty(),
@@ -527,7 +542,7 @@ pub async fn a_narrow_panels_values_stay_inside_it(
     driver.set_window_size(1400, 1000).await?;
     open_dsp(driver).await?;
 
-    let headroom = driver.find_one_by(".dsp-headroom-value").await?;
+    let headroom = driver.find_one_by(".livemix-dsp-headroom-value").await?;
     let single_line = driver
         .computed(&headroom, "", "line-height")
         .await?
@@ -542,7 +557,7 @@ pub async fn a_narrow_panels_values_stay_inside_it(
     );
 
     for value in driver
-        .find_all(By::Css("[data-window='dsp'] .form-value"))
+        .find_all(By::Css("[data-window='dsp'] .livemix-form-value"))
         .await?
     {
         let scroll = value.prop("scrollWidth").await?.parse::<f64>()?;
@@ -562,8 +577,9 @@ pub async fn a_narrow_panels_values_stay_inside_it(
 /// The average series, and the ground it is drawn on. The bands either side of
 /// it are themed through `--dsp-band-color`; the line over them has to move
 /// with the same ground.
-const AVERAGE: &str = "[data-window='dsp'] .dsp-chart-column:first-of-type .dsp-chart-average";
-const CHART: &str = "[data-window='dsp'] .dsp-chart";
+const AVERAGE: &str =
+    "[data-window='dsp'] .livemix-dsp-chart-column:first-of-type .livemix-dsp-chart-average";
+const CHART: &str = "[data-window='dsp'] .livemix-dsp-chart";
 
 /// The tab titles, as `raise_tab` matches them - exactly, and it fails with the
 /// titles it did find when nothing matches, so a wrong name here is a named
@@ -638,8 +654,8 @@ pub async fn the_toolbars_counters_keep_their_width_as_their_digits_change(
     driver.wait_page("page-mix").await?;
 
     for (counter, readings) in [
-        (".toolbar-quantum", ["64", "512", "1024"]),
-        (".toolbar-count", ["6", "12", "999"]),
+        (".livemix-toolbar-quantum", ["64", "512", "1024"]),
+        (".livemix-toolbar-count", ["6", "12", "999"]),
     ] {
         driver.wait_count(counter, 1).await?;
 

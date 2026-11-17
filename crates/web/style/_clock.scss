@@ -1,7 +1,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.toolbar-quantum {
+@layer components {
+.livemix-toolbar-quantum {
     color: $hint-color;
     font-size: $font-size-form;
     font-weight: 500;
@@ -9,12 +10,13 @@
     min-width: 4ch;
 }
 
-.clock-options {
+.livemix-clock-options {
     min-width: 12rem;
 }
 
-.clock-option-custom {
-    .input-text {
+.livemix-clock-option-custom {
+    .livemix-input-text {
         width: 100%;
     }
+}
 }

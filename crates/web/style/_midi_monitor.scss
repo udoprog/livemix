@@ -2,12 +2,13 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.midi-monitor-page {
+@layer components {
+.livemix-midi-monitor-page {
     height: 100%;
     min-height: 0;
 }
 
-.midi-sources {
+.livemix-midi-sources {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
     gap: $padding;
@@ -17,11 +18,11 @@
     overflow: auto;
 }
 
-.midi-source {
+.livemix-midi-source {
     gap: $padding-xs;
 }
 
-.midi-source-head {
+.livemix-midi-source-head {
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
     background: none;
@@ -35,28 +36,28 @@
         background: $hover-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
     }
 }
 
-.midi-source-name {
+.livemix-midi-source-name {
     font-weight: bold;
     min-width: 0;
     overflow-wrap: anywhere;
 }
 
-.midi-source-count {
+.livemix-midi-source-count {
     color: $hint-color;
     font-size: $font-size-detail;
     white-space: nowrap;
 }
 
-.midi-controls {
+.livemix-midi-controls {
     gap: $padding-xxs;
 }
 
-.midi-control {
+.livemix-midi-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 3.5em minmax(4em, 6em);
     align-items: center;
@@ -72,53 +73,53 @@
     }
 }
 
-.midi-control-name {
+.livemix-midi-control-name {
     min-width: 0;
     color: $hint-color;
     overflow-wrap: anywhere;
 }
 
-.midi-control-value {
+.livemix-midi-control-value {
     text-align: right;
     color: $text-color;
     font-variant-numeric: tabular-nums;
 }
 
-.midi-control-bar {
+.livemix-midi-control-bar {
     height: 0.5rem;
     border-radius: $border-radius-sm;
     background: $sunken-color;
     overflow: hidden;
 }
 
-.midi-control-fill {
+.livemix-midi-control-fill {
     display: block;
     height: 100%;
     background: $hint-color;
 }
 
-.midi-control[data-moving='true'] > .midi-control-fill {
+.livemix-midi-control[data-moving='true'] > .livemix-midi-control-fill {
     background: $primary-color;
 }
 
-.midi-control[data-held='true'] {
-    > .midi-control-name,
-    > .midi-control-value {
+.livemix-midi-control[data-held='true'] {
+    > .livemix-midi-control-name,
+    > .livemix-midi-control-value {
         color: $text-color;
         font-weight: bold;
     }
 }
 
-.midi-monitor-status {
+.livemix-midi-monitor-status {
     @include toolbar;
 
-    > .form-hint {
+    > .livemix-form-hint {
         flex: 0 1 auto;
         min-width: 0;
     }
 }
 
-.midi-log {
+.livemix-midi-log {
     flex: 0 1 auto;
     min-height: 0;
     max-height: 24rem;
@@ -127,7 +128,7 @@
     @include well;
 }
 
-.midi-line {
+.livemix-midi-line {
     display: grid;
     // The said column keeps a readable minimum; device, ear and answers shrink first.
     grid-template-columns: auto minmax(0, auto) minmax(0, auto) minmax(8em, 1fr) minmax(0, auto) auto;
@@ -145,12 +146,12 @@
     }
 }
 
-.midi-at {
+.livemix-midi-at {
     color: $hint-color;
     white-space: nowrap;
 }
 
-.midi-device {
+.livemix-midi-device {
     color: var(--port-color, #{$hint-color});
     white-space: nowrap;
     max-width: 12em;
@@ -158,7 +159,7 @@
     text-overflow: ellipsis;
 }
 
-.midi-device-open {
+.livemix-midi-device-open {
     display: block;
     min-width: 0;
     margin: 0;
@@ -174,7 +175,7 @@
     }
 }
 
-.midi-answer {
+.livemix-midi-answer {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -196,13 +197,13 @@
         text-decoration: underline;
     }
 
-    &.off {
+    &.livemix-off {
         color: $hint-color;
         text-decoration: line-through;
     }
 }
 
-.midi-ear {
+.livemix-midi-ear {
     color: $hint-color;
     font-size: $font-size-detail;
     white-space: nowrap;
@@ -212,53 +213,54 @@
     opacity: 0.75;
 }
 
-.midi-said {
+.livemix-midi-said {
     min-width: 0;
     overflow-wrap: anywhere;
 }
 
-.midi-bytes {
+.livemix-midi-bytes {
     color: $hint-color;
     white-space: nowrap;
 }
 
-.midi-cell {
+.livemix-midi-cell {
     gap: $padding-lg;
 }
 
-.midi-subject {
+.livemix-midi-subject {
     flex: 1 1 auto;
     align-items: baseline;
 }
 
-.plinth-button.plinth-quiet.midi-deaf {
+.plinth-button.plinth-quiet.livemix-midi-deaf {
     min-height: 0;
     padding: 0;
 }
 
-.midi-narrowed {
+.livemix-midi-narrowed {
     color: $primary-color;
 }
 
-.joined-cell.midi-switch {
+.livemix-joined-cell.livemix-midi-switch {
     flex: none;
 }
 
-toggle.plinth-button.midi-learn {
+toggle.plinth-button.livemix-midi-learn {
     flex: none;
     gap: $text-gap-sm;
     padding: 0 $padding-lg;
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
     }
 }
 
-.plinth-button.value-select.port-field {
+.plinth-button.livemix-value-select.livemix-port-field {
     background: port-wash($port-tint, $raised-color);
     color: theme.lift(var(--port-color, currentColor), 35%);
 
     &:hover {
         background: port-wash($port-tint-keen, $raised-color);
     }
+}
 }

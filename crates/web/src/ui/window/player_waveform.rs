@@ -23,6 +23,7 @@ use super::{
     SnippetId, Waveform, WindowManager, classes, continuation_from, continues, fraction_of, html,
     now_ms, resolved, ws,
 };
+use crate::class;
 use crate::components::{follow_padding_fraction, follow_target};
 
 /// The column budget the player's waveform is fetched at before its bar has
@@ -706,7 +707,7 @@ impl WindowManager {
         html! {
             <span
                 ref={waveform.bar.clone()}
-                class={classes!("tracks-take-player-waveform", (zoom > 1.0).then_some("zoomed"))}
+                class={classes!(class::TRACKS_TAKE_PLAYER_WAVEFORM, (zoom > 1.0).then_some(class::ZOOMED))}
                 data-test="take-player-waveform"
                 role="slider"
                 tabindex="0"
@@ -740,13 +741,13 @@ impl WindowManager {
             >
                 <span
                     ref={waveform.scroller.clone()}
-                    class="tracks-take-player-scroll"
+                    class={class::TRACKS_TAKE_PLAYER_SCROLL}
                     data-test="take-player-scroll"
                     onscroll={ctx.link().callback(|_: web_sys::Event| Msg::PlayerWave(WaveMsg::Scrolled))}
                 >
                     <span
                         ref={waveform.track.clone()}
-                        class={classes!("tracks-take-player-track", (zoom > 1.0).then_some("zoomed"))}
+                        class={classes!(class::TRACKS_TAKE_PLAYER_TRACK, (zoom > 1.0).then_some(class::ZOOMED))}
                         data-test="take-player-track"
                         style={format!("width: {:.4}%", zoom * 100.0)}
                         {onpointerdown}
@@ -760,14 +761,14 @@ impl WindowManager {
                             {span}
                             viewport={0.0} />
                         <span
-                            class="tracks-take-player-head"
+                            class={class::TRACKS_TAKE_PLAYER_HEAD}
                             data-test="take-player-head"
                             style={format!("left: {played:.4}%")}
                         />
                     </span>
                 </span>
                 if seeking {
-                    <span class="player-seeking" role="status" aria-label={self.l10n.text("loading")}><icon name="arrow-path" class="action-spinner" /></span>
+                    <span class={class::PLAYER_SEEKING} role="status" aria-label={self.l10n.text("loading")}><icon name="arrow-path" class={class::ACTION_SPINNER} /></span>
                 }
             </span>
         }
@@ -803,7 +804,7 @@ impl WindowManager {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!on).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!on).then_some(class::DISABLED))}
                     disabled={!on}
                     title={label.clone()}
                     aria-label={label}
@@ -824,7 +825,7 @@ impl WindowManager {
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!ready).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (!ready).then_some(class::DISABLED))}
                     disabled={!ready}
                     aria-pressed={waveform.follow.to_string()}
                     title={follow.clone()}
@@ -846,8 +847,8 @@ impl WindowManager {
     fn player_status_view(&self, ctx: &Context<Self>, player: &PlayerOpen) -> Html {
         let Some(error) = &player.error else {
             return html! {
-                <span class="tracks-take-player-waveform" data-test="take-player-waveform">
-                    <span class="tracks-take-player-status" data-test="take-player-loading" role="status">
+                <span class={class::TRACKS_TAKE_PLAYER_WAVEFORM} data-test="take-player-waveform">
+                    <span class={class::TRACKS_TAKE_PLAYER_STATUS} data-test="take-player-loading" role="status">
                         <icon name="arrow-path" aria-hidden="true" />
                         {self.l10n.text("loading")}
                     </span>
@@ -859,18 +860,18 @@ impl WindowManager {
         let guidance = self.l10n.text(WindowManager::take_player_guidance(*error));
 
         html! {
-            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, false, false), "error-card")} data-test="take-player-error" role="alert">
-                <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
-                <span class="error-card-text" title={guidance.clone()}>{guidance}</span>
+            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, false, false), class::ERROR_CARD)} data-test="take-player-error" role="alert">
+                <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
+                <span class={class::ERROR_CARD_TEXT} title={guidance.clone()}>{guidance}</span>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, "error-card-action", retrying.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION, retrying.then_some(class::DISABLED))}
                     disabled={retrying}
                     aria-busy={retrying.to_string()}
                     data-test="player-retry"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::PlayerRetry)}
                 >
-                    <icon name="arrow-path" class={classes!("error-card-action-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
+                    <icon name="arrow-path" class={classes!(class::ERROR_CARD_ACTION_ICON, retrying.then_some(class::ACTION_SPINNER))} aria-hidden="true" />
                     <span>{self.l10n.text("player-retry")}</span>
                 </button>
             </div>
@@ -883,9 +884,9 @@ impl WindowManager {
     /// itself did not fail, there is just nothing to draw or play.
     fn player_no_audio_view(&self) -> Html {
         html! {
-            <span class="tracks-take-player-waveform" data-test="take-player-waveform">
+            <span class={class::TRACKS_TAKE_PLAYER_WAVEFORM} data-test="take-player-waveform">
                 <span
-                    class="tracks-take-player-status"
+                    class={class::TRACKS_TAKE_PLAYER_STATUS}
                     data-test="take-player-no-audio"
                 >
                     {self.l10n.text("tracks-take-player-no-audio")}

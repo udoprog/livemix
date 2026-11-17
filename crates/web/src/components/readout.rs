@@ -17,6 +17,7 @@
 use web_sys::{KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::press;
 
 #[derive(Properties, PartialEq)]
@@ -56,7 +57,7 @@ pub(crate) fn press_readout(props: &Props) -> Html {
 
     html! {
         <readout
-            class={classes!("clickable", props.class.clone())}
+            class={classes!(class::CLICKABLE, props.class.clone())}
             data-test={props.test.clone()}
             title={props.title.clone()}
             role="button"

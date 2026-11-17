@@ -6,6 +6,7 @@ use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{Choice, Number, NumberField, Select};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -163,7 +164,7 @@ impl Component for GridMenu {
                 {none}
 
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
-                <menu-item class="menu-form">
+                <menu-item class={class::MENU_FORM}>
                     <Select<f64>
                         soft=false
                         current={spacing.unwrap_or(0.0)}
@@ -188,31 +189,31 @@ impl Component for GridMenu {
                     </MenuItem>
                 </menu-group>
 
-                <menu-item class="menu-form">
-                    <div class="menu-field">
-                        <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
+                <menu-item class={class::MENU_FORM}>
+                    <div class={class::MENU_FIELD}>
+                        <span class={class::FORM_HINT}>{self.l10n.text("tracks-tempo-bpm")}</span>
                         <NumberField<f64>
                             soft=false
-                            class="input-short"
+                            class={class::INPUT_SHORT}
                             number={bpm}
                             on_commit={set(|t, v| t.bpm = v)}
                         />
                     </div>
 
-                    <div class="menu-field">
-                        <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
+                    <div class={class::MENU_FIELD}>
+                        <span class={class::FORM_HINT}>{self.l10n.text("tracks-tempo-meter")}</span>
 
                         <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                             <NumberField<u32>
                                 soft=false
-                                class="input-narrow"
+                                class={class::INPUT_NARROW}
                                 number={beats}
                                 on_commit={set_count(|t, v| t.beats = v)}
                             />
-                            <span class="tracks-tempo-over">{"/"}</span>
+                            <span class={class::TRACKS_TEMPO_OVER}>{"/"}</span>
                             <NumberField<u32>
                                 soft=false
-                                class="input-narrow"
+                                class={class::INPUT_NARROW}
                                 number={unit}
                                 on_commit={set_count(|t, v| t.unit = v)}
                             />

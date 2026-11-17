@@ -8,6 +8,7 @@ use plinth::{Align, Gap, Justify, PanelGround, cluster};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter, SampleSource,
     Toggle, form, midi_mapping_config, midi_mappings,
@@ -635,11 +636,11 @@ impl Component for Controllers {
             .collect::<Vec<_>>();
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 if let Some(only) = only {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}
-                        ground={PanelGround::Tint} class="form-wide"
+                        ground={PanelGround::Tint} class={class::FORM_WIDE}
                         test="controllers-filter"
                         clear_test="controllers-filter-clear"
                         onclear={link.callback(|()| Msg::Narrow(None))}
@@ -663,7 +664,7 @@ impl Component for Controllers {
                 }))}
                 <EntityTable
                     test="controllers-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     empty={rows.is_empty().then(|| self.l10n.text("controllers-none"))}
                     empty_test="controllers-none"
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
@@ -678,7 +679,7 @@ impl Component for Controllers {
                 }))}
                 <EntityTable
                     test="controllers-remote-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     empty={shared.is_empty().then(|| self.l10n.text("controllers-none-remote"))}
                     empty_test="controllers-none-remote"
                 >
@@ -736,7 +737,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -749,7 +750,7 @@ impl Controllers {
                     ));
                 })}
             >
-                <icon name="exclamation-triangle" class="danger" />
+                <icon name="exclamation-triangle" class={class::DANGER} />
             </button>
         })
     }
@@ -788,11 +789,11 @@ impl Controllers {
         html! {
             <div
                 class={classes!(
-                    "entity-row",
-                    "entity-row-reorder",
-                    "joined-row",
-                    carried.then_some("dragging"),
-                    landing.then_some("drop-target"),
+                    class::ENTITY_ROW,
+                    class::ENTITY_ROW_REORDER,
+                    class::JOINED_ROW,
+                    carried.then_some(class::DRAGGING),
+                    landing.then_some(class::DROP_TARGET),
                 )}
                 data-test="controller"
                 data-controller={id.to_string()}
@@ -818,7 +819,7 @@ impl Controllers {
                 })}
             >
                 <span
-                    class="joined-grip"
+                    class={class::JOINED_GRIP}
                     data-test="controller-grip"
                     draggable="true"
                     aria-hidden="true"
@@ -835,11 +836,11 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", narrowed.then_some("active"))}>
-                    <span class="controller-dot" aria-hidden="true" />
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, narrowed.then_some(class::ACTIVE))}>
+                    <span class={class::CONTROLLER_DOT} aria-hidden="true" />
                     <ControllerName
                         controller={id}
-                        class="controller-cell-name"
+                        class={class::CONTROLLER_CELL_NAME}
                         test="controller-name"
                         active={narrowed}
                         title={self.l10n.text("controllers-narrow-hint")}
@@ -847,10 +848,10 @@ impl Controllers {
                             Msg::Narrow((!narrowed).then_some(id))
                         })}
                     />
-                    <span class="controller-protocol" data-test="controller-protocol">
+                    <span class={class::CONTROLLER_PROTOCOL} data-test="controller-protocol">
                         {self.l10n.text(protocol_key(held.protocol))}
                     </span>
-                    <ControllerMeters controller={id} line=true class="controller-hit" />
+                    <ControllerMeters controller={id} line=true class={class::CONTROLLER_HIT} />
                 </div>
                 if let Some(control) = side(&self.global, id, Direction::Input) {
                     {self.device_problem_badge(
@@ -871,7 +872,7 @@ impl Controllers {
                 }
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                     data-test="controller-mappings"
                     title={self.l10n.text("controllers-mappings-hint")}
                     onclick={
@@ -886,7 +887,7 @@ impl Controllers {
                 </button>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                     data-test="controller-config"
                     title={self.l10n.text("controllers-config-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -896,12 +897,12 @@ impl Controllers {
                 <button
                     ref={anchor}
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                     data-test="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
                 >
-                    <icon name="trash" class="danger" />
+                    <icon name="trash" class={class::DANGER} />
                 </button>
 
                 {confirm}
@@ -951,16 +952,16 @@ impl Controllers {
 
         html! {
             <div
-                class="entity-row joined-row"
+                class={classes!(class::ENTITY_ROW, class::JOINED_ROW)}
                 data-test="controller-remote"
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell")}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL)}>
                     <icon name="globe-alt" aria-hidden="true" />
-                    <span class="fill">{name}</span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
-                        <span class="joined-fact" data-test="controller-from">
+                    <span class={class::FILL}>{name}</span>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
+                        <span class={class::JOINED_FACT} data-test="controller-from">
                             {self.l10n.msg(
                                 "controllers-from",
                                 &args([("machine", machine.to_string())]),
@@ -969,7 +970,7 @@ impl Controllers {
                     </div>
                 </div>
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", local.is_some().then_some("active"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, local.is_some().then_some(class::ACTIVE))}
                     test="controller-listen"
                     pressed={local.is_some()}
                     title={self.l10n.text("controllers-listen-hint")}
@@ -981,7 +982,7 @@ impl Controllers {
                 </Toggle>
                 if device.feedback {
                     <Toggle
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", driving.then_some("active"))}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, driving.then_some(class::ACTIVE))}
                         test="controller-drive"
                         pressed={driving}
                         disabled={elsewhere || local.is_none()}
@@ -1110,7 +1111,7 @@ pub(crate) fn missing_key(controller: ControllerId, gone: &'static str) -> &'sta
 pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
     let global = use_ctx::<Global>();
 
-    let class = classes!("controller-name", props.class.clone());
+    let class = classes!(class::CONTROLLER_NAME, props.class.clone());
 
     let (style, name) = match held(&global, props.controller) {
         Some(held) => (
@@ -1133,7 +1134,7 @@ pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
     let Some(onclick) = props.onclick.clone() else {
         return html! {
             <span
-                class={classes!(class, props.active.unwrap_or_default().then_some("active"))}
+                class={classes!(class, props.active.unwrap_or_default().then_some(class::ACTIVE))}
                 {style}
                 {title}
                 data-test={props.test.clone()}
@@ -1146,7 +1147,7 @@ pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
 
     html! {
         <Toggle
-            class={classes!(class, "controller-name-press")}
+            class={classes!(class, class::CONTROLLER_NAME_PRESS)}
             active={props.active.unwrap_or_default()}
             pressed={props.active}
             test={props.test.clone()}
@@ -1187,7 +1188,7 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
             None => (SampleSource::None, Rc::from([] as [SampleSource; 0])),
         };
 
-        let class = classes!(outgoing.then_some("outgoing"));
+        let class = classes!(outgoing.then_some(class::OUTGOING));
 
         match props.line {
             true => html! {
@@ -1205,7 +1206,7 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
 
     html! {
         <span
-            class={classes!("controller-meters", props.class.clone())}
+            class={classes!(class::CONTROLLER_METERS, props.class.clone())}
             data-test="controller-meters"
         >
             {bar(ears(Direction::Input), false)}

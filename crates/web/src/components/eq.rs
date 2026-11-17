@@ -7,6 +7,7 @@ use dsp::{ParamDesc, descriptor, eq};
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::plugin_curve::Viewport;
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -350,7 +351,7 @@ impl Component for EqPlot {
         let class = if props.plugin.enabled {
             "plugin-eq"
         } else {
-            "plugin-eq plugin-eq-bypassed"
+            "plugin-eq livemix-plugin-eq-bypassed"
         };
 
         html! {
@@ -424,9 +425,9 @@ fn handles(
             html! {
                 <div
                     class={classes!(
-                        "eq-handle",
-                        if enabled { "on" } else { "off" },
-                        (section == selected).then_some("selected"),
+                        class::EQ_HANDLE,
+                        if enabled { class::ON } else { class::OFF },
+                        (section == selected).then_some(class::SELECTED),
                     )}
                     style={format!("left: {x:.3}%; top: {y:.3}%")}
                     tabindex="0"
@@ -466,7 +467,7 @@ fn handles(
         let onpointerleave = link.callback(|_: PointerEvent| Msg::Drop);
 
         html! {
-            <div class="eq-handle-shield" {onpointermove} {onpointerup} {onpointerleave} />
+            <div class={class::EQ_HANDLE_SHIELD} {onpointermove} {onpointerup} {onpointerleave} />
         }
     });
 

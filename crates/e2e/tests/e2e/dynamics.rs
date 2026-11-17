@@ -9,7 +9,7 @@ const PORT_STRIP: &str = "strip[data-target-type='port']";
 
 /// The chain rail, the gap an effect is dropped into, and the compressor.
 const PLUGINS: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 
@@ -20,16 +20,17 @@ const SLOT_EXPANDER: &str = "[data-test='plugin-slot'][data-kind='builtin:expand
 /// The ratio row of whichever dynamics plugin is open, found by the control it
 /// *is* rather than by what it reads: every parameter row carries its own
 /// address, and a key is the tail of one.
-const RATIO: &str = ".plugin-param[data-control$='/ratio']";
-const RATIO_VALUE: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-value";
+const RATIO: &str = ".livemix-plugin-param[data-control$='/ratio']";
+const RATIO_VALUE: &str =
+    ".livemix-plugin-param[data-control$='/ratio'] .livemix-plugin-param-value";
 /// The slider itself. A parameter's control is the project's own `Slider` now,
 /// where it was a native `<input type="range">`, so what it holds is
 /// `aria-valuenow` and what says it is out of play is `aria-disabled`.
-const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] slider";
+const RATIO_SLIDER: &str = ".livemix-plugin-param[data-control$='/ratio'] slider";
 /// The reading opened as a field, which is what a press on it makes of it, and
 /// the row's own name, which is somewhere neutral to press to leave the field.
-const RATIO_FIELD: &str = ".plugin-param[data-control$='/ratio'] .value-field";
-const RATIO_NAME: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-name";
+const RATIO_FIELD: &str = ".livemix-plugin-param[data-control$='/ratio'] .livemix-value-field";
+const RATIO_NAME: &str = ".livemix-plugin-param[data-control$='/ratio'] .livemix-plugin-param-name";
 
 /// The press beside that slider. Only an expander's params carry a gate at
 /// all, and `plugins.rs` draws it as this chip rather than folding it into
@@ -39,19 +40,20 @@ const GATE: &str = "[data-test='plugin-gate']";
 /// The knee row, which an expander offers only while it is still a slope. A
 /// gate steps, and `dsp::expander_out_db` reads its knee as zero, so the row
 /// goes away with the press rather than sitting there doing nothing.
-const KNEE: &str = ".plugin-param[data-control$='/knee']";
+const KNEE: &str = ".livemix-plugin-param[data-control$='/knee']";
 
 /// How deep the gate goes, which is the other thing about an expander that has
 /// an end past which there is no number worth printing.
-const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] slider";
-const RANGE_VALUE: &str = ".plugin-param[data-control$='/range'] .plugin-param-value";
+const RANGE_SLIDER: &str = ".livemix-plugin-param[data-control$='/range'] slider";
+const RANGE_VALUE: &str =
+    ".livemix-plugin-param[data-control$='/range'] .livemix-plugin-param-value";
 
 /// The plot and the run of meters beside it.
-const PLOT: &str = ".transfer-plot";
-const READOUT: &str = ".transfer-readout";
+const PLOT: &str = ".livemix-transfer-plot";
+const READOUT: &str = ".livemix-transfer-readout";
 const BAR: &str = ".transfer-level";
-const VALUE: &str = ".transfer-readout-value";
-const UNIT: &str = ".transfer-readout-unit";
+const VALUE: &str = ".livemix-transfer-readout-value";
+const UNIT: &str = ".livemix-transfer-readout-unit";
 
 /// The slot's own trash button, only drawn while the rail is in add/remove
 /// mode; the same button a right-click's menu reaches by another door.
@@ -286,7 +288,7 @@ async fn assert_plugin_bounds(driver: &TestDriver) -> Result<()> {
     let editor = driver.find_one_by("[data-test='plugin-editor']").await?;
     let editor_font = editor.css("font-size").await?;
     let form_font = driver
-        .find_one_by("[data-test='plugin-editor'] .form")
+        .find_one_by("[data-test='plugin-editor'] .livemix-form")
         .await?
         .css("font-size")
         .await?;
@@ -319,7 +321,7 @@ async fn assert_plugin_bounds(driver: &TestDriver) -> Result<()> {
         scroll <= client + 1.0,
         "plugin content is {scroll}px in a {client}px panel"
     );
-    let controls = driver.find_all(By::Css("[data-test='plugin-editor'] slider, [data-test='plugin-editor'] .plugin-param-value, [data-test='plugin-editor'] .value-field, [data-test='plugin-gate'], .transfer, .plugin-port-row, .plugin-chain-map")).await?;
+    let controls = driver.find_all(By::Css("[data-test='plugin-editor'] slider, [data-test='plugin-editor'] .livemix-plugin-param-value, [data-test='plugin-editor'] .livemix-value-field, [data-test='plugin-gate'], .livemix-transfer, .livemix-plugin-port-row, .livemix-plugin-chain-map")).await?;
     ensure!(
         controls.len() > 12,
         "parameters, plot and port controls must all be present"
@@ -455,7 +457,7 @@ pub async fn a_removed_effects_windows_are_titled_so(
         .await?;
     driver.wait_count("[data-window^='routing:']", 1).await?;
 
-    if driver.count(".window-tabs .tab").await? > 0 {
+    if driver.count(".livemix-window-tabs .livemix-tab").await? > 0 {
         let desk = driver.tab_key("mix:").await?;
         driver.raise_tab_key(&desk).await?;
     }
@@ -699,7 +701,7 @@ pub async fn a_reading_the_parameter_cannot_read_is_marked_and_refused(
             .await?
             .attr("class")
             .await?
-            .contains("invalid"),
+            .contains("livemix-invalid"),
         "the field is not wearing the mark every other field in the desk wears"
     );
 
@@ -840,8 +842,8 @@ pub async fn the_row_resets_from_its_slider_and_from_its_name(
 
 /// The plugin's own window, found by the key every plugin panel carries, and
 /// the one-line row its title stands in.
-const PLUGIN_TITLE_ROW: &str = "[data-window^='plugin:'] .window-title-lone";
-const PLUGIN_TITLE_TEXT: &str = "[data-window^='plugin:'] .window-title-text";
+const PLUGIN_TITLE_ROW: &str = "[data-window^='plugin:'] .livemix-window-title-lone";
+const PLUGIN_TITLE_TEXT: &str = "[data-window^='plugin:'] .livemix-window-title-text";
 const PLUGIN_WINDOW: &str = "[data-window^='plugin:']";
 
 /// The strip's own menu, and the field a rename off it is read back off.
@@ -919,7 +921,7 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     ensure!(
         !class
             .split_whitespace()
-            .any(|c| c == "window-floating" || c == "window-maximized"),
+            .any(|c| c == "livemix-window-floating" || c == "livemix-window-maximized"),
         "the plugin's window is drawn as {class:?}, which is not the docked panel \
          this is about"
     );

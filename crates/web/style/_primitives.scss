@@ -2,7 +2,8 @@
 @use 'mixins' as *;
 @use 'theme';
 
-block-row.segmented.band-part {
+@layer base {
+block-row.livemix-segmented.livemix-band-part {
     @include bare-blocks;
 
     > block {
@@ -10,7 +11,7 @@ block-row.segmented.band-part {
     }
 }
 
-.section-head {
+.livemix-section-head {
     display: flex;
     align-items: center;
     gap: $padding;
@@ -18,7 +19,7 @@ block-row.segmented.band-part {
     padding: $padding-sm 0;
 }
 
-.section-head-title {
+.livemix-section-head-title {
     flex: 0 0 auto;
     min-width: 0;
 
@@ -26,7 +27,7 @@ block-row.segmented.band-part {
     @include helped;
 }
 
-.section-head-detail {
+.livemix-section-head-detail {
     flex: 1 1 auto;
     min-width: 0;
     text-align: end;
@@ -36,7 +37,7 @@ block-row.segmented.band-part {
     @include truncate;
 }
 
-.browse-head {
+.livemix-browse-head {
     display: flex;
     align-items: center;
     gap: $padding + $padding-xs;
@@ -44,43 +45,43 @@ block-row.segmented.band-part {
     padding: 0 $window-inset;
     font-size: $font-size-menu;
 
-    &.trailing {
+    &.livemix-trailing {
         padding-inline-end: $padding-sm;
     }
 
-    > .reveal {
+    > .livemix-reveal {
         opacity: 0;
     }
 
-    &:hover > .reveal,
-    &:focus-within > .reveal {
+    &:hover > .livemix-reveal,
+    &:focus-within > .livemix-reveal {
         opacity: 1;
     }
 }
 
-.browse-head-title {
+.livemix-browse-head-title {
     flex: 1;
     min-width: 0;
     font-weight: 600;
 }
 
-.well {
+.livemix-well {
     @include well;
 
-    &.scroll {
+    &.livemix-scroll {
         flex: 1 1 auto;
         min-height: 0;
         overflow: auto;
     }
 }
 
-.plinth-button.bar-size {
+.plinth-button.livemix-bar-size {
     height: $bar-control;
     min-height: $bar-control;
     padding: 0 $padding;
 }
 
-.plinth-button.plinth-danger.bar-action {
+.plinth-button.plinth-danger.livemix-bar-action {
     width: auto;
     height: $menu-row-height;
     min-height: $menu-row-height;
@@ -95,10 +96,11 @@ block-row.segmented.band-part {
 
     --icon-color: #{$hint-color};
 
-    &:not(.disabled):hover {
+    &:not(.livemix-disabled):hover {
         background: theme.alpha($danger-color, 18%);
         color: $danger-color;
 
         --icon-color: #{$danger-color};
     }
+}
 }

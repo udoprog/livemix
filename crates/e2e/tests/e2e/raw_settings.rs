@@ -14,7 +14,7 @@ const RAW_TABLE: &str = "[data-test='raw-table']";
 const RAW_KEY: &str = "[data-test='raw-key']";
 const RAW_REMOVE: &str = "[data-test='raw-remove']";
 const RAW_REMOVE_CONFIRM: &str = "[data-test='raw-remove-confirm']";
-const INVALID: &str = ".raw-field.invalid";
+const INVALID: &str = ".livemix-raw-field.livemix-invalid";
 
 /// The value of the row keyed `layout`, which is written the moment anything is
 /// arranged: opening this very window is enough.
@@ -70,7 +70,10 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
         .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
         .await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
     driver
         .find_one_by("[data-test='plugin-pick'][data-kind='builtin:eq']")
@@ -88,7 +91,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
     driver
         .wait_until("the effect to take its name", async || {
             Ok(driver
-                .find_one_by("[data-test='plugin-slot'] .chain-name")
+                .find_one_by("[data-test='plugin-slot'] .livemix-chain-name")
                 .await?
                 .text()
                 .await?
@@ -181,11 +184,14 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
             .await?;
     }
     driver
-        .wait_count("[data-test='plugin-slot'].post-fader.bypassed", 1)
+        .wait_count(
+            "[data-test='plugin-slot'].livemix-post-fader.livemix-bypassed",
+            1,
+        )
         .await?;
     ensure!(
         driver
-            .find_one_by("[data-test='plugin-slot'] .chain-name")
+            .find_one_by("[data-test='plugin-slot'] .livemix-chain-name")
             .await?
             .text()
             .await?
@@ -375,7 +381,7 @@ async fn raw_columns_fit(driver: &TestDriver) -> Result<()> {
     }
     for element in driver
         .find_all(By::Css(
-            "[data-test='raw-table'] .raw-field, [data-test='raw-table'] .raw-press",
+            "[data-test='raw-table'] .livemix-raw-field, [data-test='raw-table'] .livemix-raw-press",
         ))
         .await?
     {
@@ -615,8 +621,8 @@ const PORT_STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-
 const BUS_STRIP_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 
 /// The MIDI band a strip draws, which is one of the two things the flag decides.
-const PORT_MIDI_METER: &str = "strip[data-target-type='port'] .meter.midi";
-const BUS_MIDI_METER: &str = "strip[data-target-type='bus'] .meter.midi";
+const PORT_MIDI_METER: &str = "strip[data-target-type='port'] .livemix-meter.livemix-midi";
+const BUS_MIDI_METER: &str = "strip[data-target-type='bus'] .livemix-meter.livemix-midi";
 
 /// What a raw window's `data-window` starts with, per thing it is about. Two
 /// strips are visited here and each has a window of its own.

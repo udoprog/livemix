@@ -7,17 +7,17 @@ const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 const EQ: &str = "builtin:eq";
 
 /// What a chain slot on the mixer strip wears, which is the plugin's name where
 /// it has one and the kind's short tag otherwise.
-const SLOT_NAME: &str = "[data-test='plugin-slot'] .chain-name";
+const SLOT_NAME: &str = "[data-test='plugin-slot'] .livemix-chain-name";
 
 /// The tag on the fixed slot that marks where the fader stands in the chain.
-const FADER_NAME: &str = "[data-test='chain-fader'] .chain-name";
+const FADER_NAME: &str = "[data-test='chain-fader'] .livemix-chain-name";
 
 /// The name field, and the routing section holding everything about where the
 /// plugin's signal comes from and goes.
@@ -28,12 +28,12 @@ const WIDTH: &str = "[data-test='plugin-width-select']";
 /// One crossing between the strip and one of the plugin's ports, under the
 /// port's own row in the editor. The same `.link-toggle` the matrix draws, so it
 /// is found the same way.
-const CROSS: &str = "[data-test='plugin-chain-cross'] .link-toggle";
-const CROSS_ON: &str = "[data-test='plugin-chain-cross'] .link-toggle.on";
+const CROSS: &str = "[data-test='plugin-chain-cross'] .livemix-link-toggle";
+const CROSS_ON: &str = "[data-test='plugin-chain-cross'] .livemix-link-toggle.livemix-on";
 
 /// The same crossing on the matrix, where the chain stands as a line of its own.
-const CHAIN_CELL: &str = "[data-test='routing-chain-cell'] .link-toggle";
-const CHAIN_ON: &str = "[data-test='routing-chain-cell'] .link-toggle.on";
+const CHAIN_CELL: &str = "[data-test='routing-chain-cell'] .livemix-link-toggle";
+const CHAIN_ON: &str = "[data-test='routing-chain-cell'] .livemix-link-toggle.livemix-on";
 
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
@@ -51,7 +51,7 @@ pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_source
     const SYNTH: &str = "[data-test='plugin-pick'][data-kind='builtin:synth']";
     const GENERATOR: &str = "[data-test='plugin-pick'][data-kind='builtin:generator']";
     const EQ_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
-    const POWER: &str = "[data-test='plugin-slot'][data-kind='builtin:synth'] .chain-power";
+    const POWER: &str = "[data-test='plugin-slot'][data-kind='builtin:synth'] .livemix-chain-power";
     const BUS_FX: &str = "strip[data-target-type='bus'] [data-test='plugins']";
     const MIDI_BUS_FX: &str =
         "strip[data-target-type='bus'][data-signal='midi'] [data-test='plugins']";
@@ -61,7 +61,7 @@ pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_source
         driver.wait_count(GAP, 0).await?;
         driver.find_one_by(POWER).await?.click().await?;
         driver
-            .wait_count("[data-test='plugin-slot'].bypassed", bypassed)
+            .wait_count("[data-test='plugin-slot'].livemix-bypassed", bypassed)
             .await?;
         driver.find_one_by(MIDI_BUS_FX).await?.click().await?;
         driver.wait_count(GAP, 3).await?;
@@ -74,7 +74,7 @@ pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_source
         driver.wait_count(GENERATOR, 1).await?;
         driver.wait_count(EQ_PICK, usize::from(audio)).await?;
         driver.press_key(Key::Escape).await?;
-        driver.wait_count(".plugin-picker", 0).await?;
+        driver.wait_count(".livemix-plugin-picker", 0).await?;
         Ok(())
     }
 
@@ -148,12 +148,12 @@ async fn open_eq(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
-const PICKER: &str = ".plugin-picker";
-const SEARCH: &str = ".plugin-picker [data-test='plugin-search']";
-const PICKS: &str = ".plugin-picker [data-test='plugin-pick']";
-const FAMILIES: &str = ".plugin-picker [data-test='plugin-families']";
-const HEADINGS: &str = ".plugin-picker [data-test='plugin-family']";
-const NONE: &str = ".plugin-picker [data-test='plugin-none']";
+const PICKER: &str = ".livemix-plugin-picker";
+const SEARCH: &str = ".livemix-plugin-picker [data-test='plugin-search']";
+const PICKS: &str = ".livemix-plugin-picker [data-test='plugin-pick']";
+const FAMILIES: &str = ".livemix-plugin-picker [data-test='plugin-families']";
+const HEADINGS: &str = ".livemix-plugin-picker [data-test='plugin-family']";
+const NONE: &str = ".livemix-plugin-picker [data-test='plugin-none']";
 
 /// Open the effect picker on the first gap of `input1`'s chain, with the
 /// hand already in its search field.
@@ -233,7 +233,10 @@ pub async fn a_search_narrows_the_effect_picker(
     driver.press_key(Key::Down).await?;
     driver.press_key(Key::Up).await?;
     driver
-        .wait_count(&format!("{PICKS}.highlighted[data-kind='{}']", kinds[1]), 1)
+        .wait_count(
+            &format!("{PICKS}.livemix-highlighted[data-kind='{}']", kinds[1]),
+            1,
+        )
         .await?;
     driver.press_key(Key::Enter).await?;
 
@@ -444,7 +447,7 @@ pub async fn a_long_chain_at_rest_draws_its_whole_tags(
     const SHORT: (u32, u32) = (1280, 700);
     const LONG: usize = 12;
     const KINDS: [&str; 2] = ["builtin:compressor", EQ];
-    const CHAIN: &str = "strip[data-target-type='port'] .chain";
+    const CHAIN: &str = "strip[data-target-type='port'] .livemix-chain";
 
     driver.wait_page("page-mix").await?;
     driver.set_window_size(SHORT.0, SHORT.1).await?;
@@ -492,7 +495,7 @@ pub async fn arranging_a_chain_grows_it_rather_than_scroll(
 ) -> Result<()> {
     const SHORT: (u32, u32) = (1280, 700);
     const KINDS: [&str; 3] = ["builtin:compressor", EQ, "builtin:compressor"];
-    const ARRANGED: &str = "strip[data-target-type='port'] .chain.adding";
+    const ARRANGED: &str = "strip[data-target-type='port'] .livemix-chain.livemix-adding";
 
     driver.wait_page("page-mix").await?;
     driver.set_window_size(SHORT.0, SHORT.1).await?;
@@ -680,8 +683,8 @@ pub async fn the_chain_is_a_line_of_the_matrix(
 }
 
 /// The tap grid, and one crossing of it against a bus.
-const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
-const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
+const TAP_OFF: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle.livemix-off";
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle.livemix-on";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 
 /// **An effect on an input channel feeds a bus the way that channel's own send

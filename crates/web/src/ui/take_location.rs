@@ -5,6 +5,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::state::Global;
@@ -81,14 +82,14 @@ pub(crate) fn take_location(props: &Props) -> Html {
             </button>
             <button
                 type="button"
-                class={classes!(props.button_class.clone(), plinth::class::ICON, (*revealing).then_some("disabled"))}
+                class={classes!(props.button_class.clone(), plinth::class::ICON, (*revealing).then_some(class::DISABLED))}
                 data-test={props.reveal_test.clone()}
                 disabled={*revealing}
                 aria-busy={revealing.to_string()}
                 title={l10n.text("tracks-take-reveal")}
                 onclick={onclick_reveal}
             >
-                <icon name={if *revealing { "arrow-path" } else { "folder-open" }} class={classes!(props.icon_class.clone(), (*revealing).then_some("action-spinner"))} />
+                <icon name={if *revealing { "arrow-path" } else { "folder-open" }} class={classes!(props.icon_class.clone(), (*revealing).then_some(class::ACTION_SPINNER))} />
             </button>
         </>
     }

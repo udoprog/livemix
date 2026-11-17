@@ -9,6 +9,7 @@ use musli_web::web03::prelude::*;
 use plinth::{Gap, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{Locale, Phrases};
 use crate::state::{Change, Entry, GlobalTimings, Listener};
@@ -2197,7 +2198,8 @@ impl Component for App {
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<Phrases> context={self.l10n.clone()}>
                     <ContextProvider<crate::ui::Manual> context={self.manual.clone()}>
-                        <section class="container">
+                        <plinth::Styles css={crate::STYLESHEET} />
+                        <section class={class::CONTAINER}>
                             <Toolbar
                                 key="toolbar"
                                 connected={self.open}
@@ -2214,19 +2216,19 @@ impl Component for App {
                                 toolbar={self.toolbar.clone()}
                             />
 
-                            <div key="app-notices" class={classes!(stack(Gap::Tight), "app-notices")}>
+                            <div key="app-notices" class={classes!(stack(Gap::Tight), class::APP_NOTICES)}>
                                 <PersistNotice />
 
                                 if self.mismatch {
                                     <Banner
-                                        class="app-notice"
+                                        class={class::APP_NOTICE}
                                         test="protocol-mismatch"
                                         icon="exclamation-triangle"
                                         text={self.l10n.text("protocol-mismatch")}
                                     >
                                         <button
                                             type="button"
-                                            class={classes!(plinth::class::BUTTON, "app-notice-action")}
+                                            class={classes!(plinth::class::BUTTON, class::APP_NOTICE_ACTION)}
                                             data-test="protocol-reload"
                                             onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
                                         >
@@ -2253,7 +2255,7 @@ impl Component for App {
                                     onwebsocketerror={self.onwebsocketerror.clone()}
                                 />
                             } else {
-                                <div key="workspace-loading" class="workspace-loading">
+                                <div key="workspace-loading" class={class::WORKSPACE_LOADING}>
                                     <icon name="arrow-path" aria-hidden="true" />
                                     <span>{self.l10n.text("loading")}</span>
                                 </div>

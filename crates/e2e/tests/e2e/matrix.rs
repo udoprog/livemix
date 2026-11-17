@@ -27,8 +27,8 @@ const TO_LINE: &str = "[data-test='routing-line'][data-axis='to'][data-kind='dev
 /// The crossing that makes a graph link, and the state a made one wears. `.on`
 /// is the toggle's own class and covers a link adopted by a rule as well as a
 /// bare one, which is the difference this does not care about.
-const LINK_CELL: &str = "[data-test='routing-link-cell'] .link-toggle";
-const LINK_ON: &str = "[data-test='routing-link-cell'] .link-toggle.on";
+const LINK_CELL: &str = "[data-test='routing-link-cell'] .livemix-link-toggle";
+const LINK_ON: &str = "[data-test='routing-link-cell'] .livemix-link-toggle.livemix-on";
 
 /// The press that folds a device's endpoints away, on the side they are read
 /// down. **Only the live ones**: a device publishing a single endpoint has
@@ -67,8 +67,7 @@ const INSTRUMENT: &str = "Virtual Instrument";
 
 /// A kind switch left on with nothing to draw, which is how the bar says that
 /// the origin run above it has emptied the kinds below.
-const FROM_HIDDEN: &str =
-    "[data-test='routing-filters'][data-axis='from'] .matrix-filter[data-unreachable='true']";
+const FROM_HIDDEN: &str = "[data-test='routing-filters'][data-axis='from'] .livemix-matrix-filter[data-unreachable='true']";
 
 /// One MIDI input and one MIDI output on this desk, which is the least that
 /// puts a MIDI device on both sides of a real crossing. The signal is chosen
@@ -375,7 +374,7 @@ async fn ears(driver: &TestDriver) -> Result<Vec<usize>> {
         driver
             .wait_until("the line's menu to open", async || {
                 Ok(!driver
-                    .find_all(By::Css(".context-catcher"))
+                    .find_all(By::Css(".livemix-context-catcher"))
                     .await?
                     .is_empty())
             })
@@ -594,11 +593,13 @@ pub async fn each_filter_narrows_its_own_axis_and_stands_the_way_back(
 /// The crossing of one line of the machine with the one input strip, by the
 /// line's own address: `gn` for a whole device, `gp` for one of its ports.
 fn crossing(end: &str, id: u32) -> String {
-    format!("[data-test='routing-link-cell'][data-control*='link:{end}:{id}:'] .link-toggle")
+    format!(
+        "[data-test='routing-link-cell'][data-control*='link:{end}:{id}:'] .livemix-link-toggle"
+    )
 }
 
 fn crossing_on(end: &str, id: u32) -> String {
-    format!("{}.on", crossing(end, id))
+    format!("{}.livemix-on", crossing(end, id))
 }
 
 /// Every rule written, every device rule among them, and what the first one

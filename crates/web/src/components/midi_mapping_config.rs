@@ -4,6 +4,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     AddressField, BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField,
     Number, NumberField, RelatedItem, RelatedToolbar, Select, Swatch, Switch, Toggle, controllers,
@@ -322,12 +323,12 @@ impl Component for MidiMappingConfig {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let Some(mapping) = self.mapping(ctx) else {
             return html! {
-                <p class="empty-page">{self.l10n.text("midi-config-gone")}</p>
+                <p class={class::EMPTY_PAGE}>{self.l10n.text("midi-config-gone")}</p>
             };
         };
 
         html! {
-            <div class="form" data-test="midi-config">
+            <div class={class::FORM} data-test="midi-config">
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
                     host={ctx.props().menus.clone()}
@@ -399,7 +400,7 @@ impl MidiMappingConfig {
                        html! {
                            <AddressField
                                value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
-                               class="fill"
+                               class={class::FILL}
                                test="midi-config-address"
                                onchange={link.callback(Msg::TypeAddress)}
                            >
@@ -429,7 +430,7 @@ impl MidiMappingConfig {
                    )}
 
                    if gone {
-                       <span class="form-mistake" data-test="midi-config-missing">
+                       <span class={class::FORM_MISTAKE} data-test="midi-config-missing">
                            {self.l10n.text("midi-config-missing")}
                        </span>
                    }
@@ -476,17 +477,17 @@ impl MidiMappingConfig {
                 &self.l10n,
                 "midi-config-controller",
                 html! {
-                    <span class="joined">
+                    <span class={class::JOINED}>
                         <Select<api::ControllerId>
                             current={mapping.controller}
                             options={devices}
                             prompt={self.l10n.text("midi-config-controller")}
                             test="midi-config-controller"
-                            class="port-field"
+                            class={class::PORT_FIELD}
                             style={controllers::held(&self.global, mapping.controller).map(|held| AttrValue::from(held.style().port_style().to_string()))}
                             onchange={link.callback(Msg::SetController)} />
                         <Toggle
-                            class={classes!(plinth::class::BUTTON, "midi-learn")}
+                            class={classes!(plinth::class::BUTTON, class::MIDI_LEARN)}
                             active={learning}
                             pressed={learning}
                             disabled={blocked.is_some()}
@@ -711,7 +712,7 @@ impl MidiMappingConfig {
                     <Help text={self.l10n.text("midi-trigger-note-number-hint")} />
                 }),
                 html! {
-                    <span class="number-pair">
+                    <span class={class::NUMBER_PAIR}>
                         <NumberField<u8>
                             number={
                                 Number::new(Some(trigger.channel + 1), 1, 16)

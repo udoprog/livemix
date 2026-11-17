@@ -7,7 +7,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 async fn add_input(driver: &TestDriver) -> Result<()> {
@@ -42,22 +42,22 @@ async fn open_effect(driver: &TestDriver, kind: &str) -> Result<()> {
 
 /// One parameter's row, found by the key its control address ends in.
 fn row(key: &str) -> String {
-    format!(".plugin-param[data-control$='/{key}']")
+    format!(".livemix-plugin-param[data-control$='/{key}']")
 }
 
 /// What one numeric row reads.
 fn reading(key: &str) -> String {
-    format!("{} .plugin-param-value", row(key))
+    format!("{} .livemix-plugin-param-value", row(key))
 }
 
 /// What one choice row reads.
 fn choice(key: &str) -> String {
-    format!("{} [data-test='{key}'] .fill", row(key))
+    format!("{} [data-test='{key}'] .livemix-fill", row(key))
 }
 
 /// Type `typed` into a numeric row and wait for it to read `expect`.
 async fn type_value(driver: &TestDriver, key: &str, typed: &str, expect: &str) -> Result<()> {
-    let field = format!("{} .value-field", row(key));
+    let field = format!("{} .livemix-value-field", row(key));
 
     driver.find_one_by(&reading(key)).await?.click().await?;
     driver.wait_count(&field, 1).await?;
@@ -274,9 +274,9 @@ pub async fn a_de_essers_band_and_threshold_come_back(
     _: &mut Session,
 ) -> Result<()> {
     const DE_ESSER: &str = "builtin:de-esser";
-    const PLOT: &str = "[data-test='plugin-editor'] .transfer-plot";
+    const PLOT: &str = "[data-test='plugin-editor'] .livemix-transfer-plot";
     const LISTEN_ON: &str =
-        ".plugin-param[data-control$='/listen'] [data-test='listen'][aria-pressed='true']";
+        ".livemix-plugin-param[data-control$='/listen'] [data-test='listen'][aria-pressed='true']";
 
     driver.wait_page("page-mix").await?;
 

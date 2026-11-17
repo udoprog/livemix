@@ -2,30 +2,31 @@
 @use 'theme';
 @use 'mixins' as *;
 
-.projects-panel {
+@layer components {
+.livemix-projects-panel {
     height: min(36rem, 100%);
 }
 
-.projects-list {
+.livemix-projects-list {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: $padding;
 }
 
-.project-row {
+.livemix-project-row {
     min-width: 0;
     margin-bottom: 1px;
     border-radius: $border-radius-xl;
     font-size: $font-size-menu;
 
-    @include browse-row($merged: '.project-row');
+    @include browse-row($merged: '.livemix-project-row');
 
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
 
-.project-glyph {
+.livemix-project-glyph {
     --icon-color: #{$primary-color};
 
     width: $glyph-size;
@@ -33,11 +34,11 @@
     flex-shrink: 0;
 }
 
-.project-text {
+.livemix-project-text {
     &[draggable=true] { cursor: grab; }
 }
 
-.project-name {
+.livemix-project-name {
     flex: 0 1 auto;
     min-width: 0;
     font-weight: 500;
@@ -46,6 +47,7 @@
     white-space: nowrap;
 }
 
-.error-card.projects-import-problem {
+.livemix-error-card.livemix-projects-import-problem {
     margin: $padding $padding 0;
+}
 }

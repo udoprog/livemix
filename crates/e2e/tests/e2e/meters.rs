@@ -21,9 +21,11 @@ const READOUTS: &str = "strip[data-target-type='port'] [data-test='readouts']";
 /// The bars on those strips, by the mapping each reads its level through.
 /// `.meter` rather than a hook of its own: it already selects these, and a
 /// second way to name one thing is how two selectors come to disagree.
-const STRIP_BARS: &str = "strip[data-target-type='port'] meters .meter";
-const STRIP_MIDI_BARS: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
-const STRIP_AUDIO_BARS: &str = "strip[data-target-type='port'] meters .meter[data-midi='false']";
+const STRIP_BARS: &str = "strip[data-target-type='port'] meters .livemix-meter";
+const STRIP_MIDI_BARS: &str =
+    "strip[data-target-type='port'] meters .livemix-meter[data-midi='true']";
+const STRIP_AUDIO_BARS: &str =
+    "strip[data-target-type='port'] meters .livemix-meter[data-midi='false']";
 
 /// The routing matrix. **Two shapes of meter, and which one depends on the
 /// axis**: `side_line` draws a band that is not `vertical`, so the sources down
@@ -209,7 +211,7 @@ pub async fn a_meter_publishes_its_reading_to_the_page(
     );
     driver
         .wait_count(
-            &format!("{peak_selector}.under, {peak_selector}.warn, {peak_selector}.over"),
+            &format!("{peak_selector}.livemix-under, {peak_selector}.livemix-warn, {peak_selector}.livemix-over"),
             0,
         )
         .await?;

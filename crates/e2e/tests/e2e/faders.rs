@@ -14,7 +14,7 @@ const POSITION: &str = "aria-valuenow";
 
 /// The bus strip's solo button, and the same button once it is engaged.
 const BUS_SOLO: &str = "strip[data-target-type='bus'] [data-test='solo']";
-const BUS_SOLO_ACTIVE: &str = "strip[data-target-type='bus'] [data-test='solo'].active";
+const BUS_SOLO_ACTIVE: &str = "strip[data-target-type='bus'] [data-test='solo'].livemix-active";
 
 /// How long to watch the fader after the press. The revert this guards against
 /// arrives with the server's own restate rather than with the press, so the
@@ -103,7 +103,7 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
             .attr("class")
             .await?
             .split_whitespace()
-            .any(|class| class == "bipolar")
+            .any(|class| class == "livemix-bipolar")
     );
     let from = driver.computed(&level, "", "--range-from").await?;
     ensure!(
@@ -235,7 +235,7 @@ const BUS_THUMB: &str = "strip[data-target-type='bus'] fader-thumb";
 /// subpath is. The *drawing* is the thing being asked about either way — an
 /// attribute counting them for the sake of a test would be scaffolding, and one
 /// that could disagree with what is on screen.
-const BUS_MARKS: &str = "strip[data-target-type='bus'] .fader-tick";
+const BUS_MARKS: &str = "strip[data-target-type='bus'] .livemix-fader-tick";
 
 /// Two window heights far enough apart that the group has to give something up
 /// between them. The mixer's fader asks for four hundred pixels and holds it
@@ -301,13 +301,14 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
 
 /// The two rows a strip's spare height is decided between: the one the fader
 /// stands in, and the one the plugin chain fills.
-const BUS_FADER_ROW: &str = "strip[data-target-type='bus'] .strip-row[data-grow='fader']";
-const BUS_FILL_ROW: &str = "strip[data-target-type='bus'] .strip-row[data-grow='fill']";
+const BUS_FADER_ROW: &str = "strip[data-target-type='bus'] .livemix-strip-row[data-grow='fader']";
+const BUS_FILL_ROW: &str = "strip[data-target-type='bus'] .livemix-strip-row[data-grow='fill']";
 
 /// What opens the bus strip's chain for adding, where an effect is dropped in,
 /// what one lands as, and the pick that puts it there.
 const BUS_FX: &str = "strip[data-target-type='bus'] [data-test='plugins']";
-const BUS_GAP: &str = "strip[data-target-type='bus'] .chain.adding [data-test='plugin-drop-zone']";
+const BUS_GAP: &str =
+    "strip[data-target-type='bus'] .livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const BUS_SLOT: &str = "strip[data-target-type='bus'] [data-test='plugin-slot']";
 const EQ_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
 
@@ -428,7 +429,7 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
         driver.wait_count(BUS_SLOT, placed + 1).await?;
     }
 
-    let groups = driver.find_one_by(".groups").await?;
+    let groups = driver.find_one_by(".livemix-groups").await?;
     let slots = driver.find_all(By::Css(BUS_SLOT)).await?;
     let last = slots.last().context("last plugin")?;
     last.scroll_into_view().await?;
@@ -436,11 +437,14 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
 
     driver.find_one_by(BUS_FX).await?.click().await?;
     driver
-        .wait_count("strip[data-target-type='bus'] .chain.adding", 0)
+        .wait_count(
+            "strip[data-target-type='bus'] .livemix-chain.livemix-adding",
+            0,
+        )
         .await?;
 
     let rail = driver
-        .find_one_by("strip[data-target-type='bus'] .chain")
+        .find_one_by("strip[data-target-type='bus'] .livemix-chain")
         .await?;
     ensure!(
         extent(&rail, "scrollHeight").await? > extent(&rail, "clientHeight").await? + 1.0,
@@ -496,7 +500,7 @@ pub async fn very_short_strips_scroll_to_optional_bottom_controls(
         .await?;
 
     let trim = driver.find_one_by(TRIM).await?;
-    let groups = driver.find_one_by(".groups").await?;
+    let groups = driver.find_one_by(".livemix-groups").await?;
     inside_vertically(&trim, &groups).await?;
     driver.set_window_size(TALL.0, 450).await?;
     driver
@@ -547,9 +551,14 @@ async fn add_rail_strips(driver: &mut TestDriver) -> Result<()> {
         .await?
         .click()
         .await?;
-    driver.wait_count("strip .chain.empty", 1).await?;
     driver
-        .wait_count("strip .chain.empty [data-test='plugin-drop-zone']", 0)
+        .wait_count("strip .livemix-chain.livemix-empty", 1)
+        .await?;
+    driver
+        .wait_count(
+            "strip .livemix-chain.livemix-empty [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
     Ok(())
 }
@@ -577,7 +586,7 @@ async fn shared_rows_in_line(driver: &TestDriver, when: &str) -> Result<()> {
 }
 
 async fn rail_floors(driver: &TestDriver) -> Result<()> {
-    let rails = driver.find_all(By::Css("strip .chain")).await?;
+    let rails = driver.find_all(By::Css("strip .livemix-chain")).await?;
     ensure!(rails.len() == 5);
     for rail in rails {
         ensure!(
@@ -586,7 +595,7 @@ async fn rail_floors(driver: &TestDriver) -> Result<()> {
         );
     }
     for row in driver
-        .find_all(By::Css("strip .strip-row[data-grow='fill']"))
+        .find_all(By::Css("strip .livemix-strip-row[data-grow='fill']"))
         .await?
     {
         ensure!(
@@ -635,10 +644,10 @@ async fn rows(driver: &TestDriver) -> Result<Rows> {
 
 /// The run of meters on the one bus strip, and the bars in it.
 const BUS_METERS: &str = "strip[data-target-type='bus'] meters";
-const BUS_BARS: &str = "strip[data-target-type='bus'] meters .meter";
+const BUS_BARS: &str = "strip[data-target-type='bus'] meters .livemix-meter";
 
 /// A mono run anywhere on the desk, which is what a narrowed strip draws.
-const ANY_MONO: &str = "strip meters.mono";
+const ANY_MONO: &str = "strip meters.livemix-mono";
 
 /// **Every meter stands together on one side of the fader, in one run.**
 #[tracing::instrument(skip_all)]
@@ -755,7 +764,7 @@ fn px(value: &str) -> f64 {
 /// its menu makes of it. Both wear the same mark, because they are the same
 /// reading in two states; the element says which state.
 const BUS_POSITION: &str = "strip[data-target-type='bus'] readout[data-test='position']";
-const BUS_GAIN_FIELD: &str = "strip[data-target-type='bus'] .value-field";
+const BUS_GAIN_FIELD: &str = "strip[data-target-type='bus'] .livemix-value-field";
 
 /// The row the reading's own menu offers, and a row only the strip's own menu
 /// has. Which of the two is standing says whose menu the right button opened.
@@ -813,7 +822,7 @@ pub async fn the_gain_readings_keyboard_menu_preserves_its_unity_press(
         driver.wait_count(GAIN_MENU_ROW, 1).await?;
         let anchor = driver.find_one_by(BUS_POSITION).await?.rect().await?;
         let menu = driver
-            .find_one_by(".context-catcher > menu")
+            .find_one_by(".livemix-context-catcher > menu")
             .await?
             .rect()
             .await?;
@@ -958,7 +967,7 @@ pub async fn the_gain_readings_menu_is_not_the_strips(
         "the strip's own menu opened under the reading's"
     );
 
-    driver.wait_count(".context-catcher", 1).await?;
+    driver.wait_count(".livemix-context-catcher", 1).await?;
 
     driver.close_menu().await?;
     driver.wait_count(GAIN_MENU_ROW, 0).await?;
@@ -1119,7 +1128,7 @@ pub async fn a_gain_the_fader_cannot_read_is_marked_and_refused(
             .await?
             .attr("class")
             .await?
-            .contains("invalid"),
+            .contains("livemix-invalid"),
         "the field is not wearing the mark every other field in the desk wears"
     );
 

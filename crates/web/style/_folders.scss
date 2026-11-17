@@ -2,9 +2,10 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.folder { min-width: 0; margin-bottom: $padding; }
+@layer components {
+.livemix-folder { min-width: 0; margin-bottom: $padding; }
 
-.folder-heading {
+.livemix-folder-heading {
     min-height: $input-height;
     border-radius: $border-radius-lg;
     padding-inline-end: $padding-sm;
@@ -13,19 +14,19 @@
         background: $raised-color;
     }
 
-    > .segmented {
+    > .livemix-segmented {
         gap: $padding-xs;
         opacity: 0;
         transition: opacity $transition-fast;
     }
 
-    &:hover > .segmented,
-    &:focus-within > .segmented {
+    &:hover > .livemix-segmented,
+    &:focus-within > .livemix-segmented {
         opacity: 1;
     }
 }
 
-.folder-toggle {
+.livemix-folder-toggle {
     display: flex;
     align-items: center;
     min-width: 0;
@@ -48,25 +49,25 @@
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
-.folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.folder-count { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
-.folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
-.folder-add { color: $hint-color; }
-.folder.bare > .folder-heading { display: none; }
-.folder.selected > .folder-heading, .folder.picked > .folder-heading { background: $row-selected-color; }
-.folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
-.folder-items { padding: 0 0 $padding-sm; }
-.folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }
-.folder-empty.compact { padding: $padding-lg; font-size: $font-size-detail; }
+.livemix-folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.livemix-folder-count { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
+.livemix-folder-toggle > .livemix-folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
+.livemix-folder-add { color: $hint-color; }
+.livemix-folder.livemix-bare > .livemix-folder-heading { display: none; }
+.livemix-folder.livemix-selected > .livemix-folder-heading, .livemix-folder.livemix-picked > .livemix-folder-heading { background: $row-selected-color; }
+.livemix-folder.livemix-drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
+.livemix-folder-items { padding: 0 0 $padding-sm; }
+.livemix-folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }
+.livemix-folder-empty.livemix-compact { padding: $padding-lg; font-size: $font-size-detail; }
 
-.name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
-.name-editor-problem { flex-basis: 100%; margin: 0; color: $danger-color; font-size: $font-size-detail; }
-.name-editor > icon { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
-.name-editor input { min-width: 0; flex: 1; }
+.livemix-name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
+.livemix-name-editor-problem { flex-basis: 100%; margin: 0; color: $danger-color; font-size: $font-size-detail; }
+.livemix-name-editor > icon { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+.livemix-name-editor input { min-width: 0; flex: 1; }
 
-.folder-editor { padding: $padding-lg; border-bottom: 1px solid $border-color; }
+.livemix-folder-editor { padding: $padding-lg; border-bottom: 1px solid $border-color; }
 
-.explorer-nav {
+.livemix-explorer-nav {
     position: relative;
     padding: ($padding + $padding-xs) $padding-sm;
 
@@ -82,14 +83,14 @@
     }
 }
 
-.explorer-nav.flush {
+.livemix-explorer-nav.livemix-flush {
     padding-top: 0;
     padding-inline: 0;
 }
 
-.explorer-nav.narrow { flex-wrap: wrap; }
+.livemix-explorer-nav.livemix-narrow { flex-wrap: wrap; }
 
-.explorer-path {
+.livemix-explorer-path {
     display: flex;
     align-items: center;
     min-width: calc(#{2 * ($padding-sm + $padding)} + 1ch);
@@ -104,7 +105,7 @@
     scrollbar-width: none;
 }
 
-.plinth-button.explorer-path-part {
+.plinth-button.livemix-explorer-path-part {
     display: block;
     flex: 0 1 auto;
     min-width: 0;
@@ -140,13 +141,13 @@
         display: none;
     }
 }
-.explorer-path-part.drop-target { @include drop-target($offset: -$focus-ring-width, $radius: $border-radius); }
-.explorer-search {
+.livemix-explorer-path-part.livemix-drop-target { @include drop-target($offset: -$focus-ring-width, $radius: $border-radius); }
+.livemix-explorer-search {
     flex: 0 1000 16rem;
     min-width: 8rem;
     box-shadow: none;
 
-    > .input-text {
+    > .livemix-input-text {
         width: 100%;
         font-size: $font-size-menu;
 
@@ -155,14 +156,14 @@
         }
     }
 
-    > .plinth-button.disabled {
+    > .plinth-button.livemix-disabled {
         opacity: 1;
 
         --icon-color: #{$hint-color};
     }
 }
-.explorer-search.narrow { flex-basis: 100%; width: 100%; }
-.explorer-matches {
+.livemix-explorer-search.livemix-narrow { flex-basis: 100%; width: 100%; }
+.livemix-explorer-matches {
     position: absolute;
     z-index: 2;
     inset: calc(100% - #{$padding-xs}) $padding-sm auto auto;
@@ -177,7 +178,7 @@
 
     @include popover-surface;
 }
-.explorer-matches > .plinth-button {
+.livemix-explorer-matches > .plinth-button {
     width: 100%;
     min-width: 0;
     height: auto;
@@ -196,16 +197,16 @@
         background: $raised-high-color;
     }
 }
-.explorer-matches > .plinth-button.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
-.explorer-match-name { font-weight: 500; }
-.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: $font-size-detail; }
-.explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
-@media (max-width: 30rem) { .explorer-nav { flex-wrap: wrap; } .explorer-search { width: 100%; } }
+.livemix-explorer-matches > .plinth-button.livemix-explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
+.livemix-explorer-match-name { font-weight: 500; }
+.livemix-explorer-match-path, .livemix-explorer-search-empty { color: $hint-color; font-size: $font-size-detail; }
+.livemix-explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
+@media (max-width: 30rem) { .livemix-explorer-nav { flex-wrap: wrap; } .livemix-explorer-search { width: 100%; } }
 
-.folder-heading > .folder-glyph { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin-inline: $padding-lg 0; }
-.folder-heading > .name-editor { min-height: 2.6rem; padding: $padding-sm $padding-sm $padding-sm $padding-lg; }
+.livemix-folder-heading > .livemix-folder-glyph { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin-inline: $padding-lg 0; }
+.livemix-folder-heading > .livemix-name-editor { min-height: 2.6rem; padding: $padding-sm $padding-sm $padding-sm $padding-lg; }
 
-.selection-mark {
+.livemix-selection-mark {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -218,50 +219,50 @@
     box-shadow: inset 0 0 0 1.5px theme.alpha($hint-color, 70%);
     cursor: pointer;
 
-    &.checked { background: $primary-color; box-shadow: none; }
+    &.livemix-checked { background: $primary-color; box-shadow: none; }
     > icon { --icon-color: #{$dark-text-color}; width: 11px; height: 11px; }
 }
 
-.folder-picker {
+.livemix-folder-picker {
     height: min(32rem, 100%);
 }
 
-.folder-picker-body {
+.livemix-folder-picker-body {
     flex: 1;
     min-height: 0;
     padding: $padding $padding-lg 0;
 }
 
-menu.page-menu.folder-picker-places {
+menu.livemix-page-menu.livemix-folder-picker-places {
     flex: 0 0 10rem;
     width: 10rem;
     margin-block: ($padding + $padding-xs);
 }
 
-.folder-picker-browse {
+.livemix-folder-picker-browse {
     flex: 1;
     min-width: 0;
     min-height: 0;
 }
 
-.folder-picker-list {
+.livemix-folder-picker-list {
     flex: 1;
     min-height: 0;
     overflow: auto;
 }
 
-.folder-picker-note {
+.livemix-folder-picker-note {
     margin: 0;
     padding: $padding-sm $window-inset;
 
     @include empty-note;
 }
 
-.folder-picker-choose-name {
+.livemix-folder-picker-choose-name {
     @include truncate;
 }
 
-.plinth-button.folder-picker-choose {
+.plinth-button.livemix-folder-picker-choose {
     @include soft-field;
     @include soft-lit;
 
@@ -274,4 +275,5 @@ menu.page-menu.folder-picker-places {
     &:hover {
         background-color: theme.alpha($primary-color, 32%);
     }
+}
 }

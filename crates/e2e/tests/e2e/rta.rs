@@ -15,7 +15,7 @@ const BUS_ANALYZE: &str = "strip[data-target-type='bus'] [data-test='analyze']";
 
 /// The analyzer's own window, and the panel inside it.
 const RTA_WINDOW: &str = "[data-window='rta']";
-const RTA_PANEL: &str = "[data-window='rta'] .rta";
+const RTA_PANEL: &str = "[data-window='rta'] .livemix-rta";
 
 /// The analyzer's own close button, named through the window it is in: every
 /// panel on screen has one.
@@ -63,14 +63,14 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
 
 /// One source row, and the press on it that stops analyzing that source.
 const RTA_SOURCE: &str = "[data-window='rta'] [data-test='rta-source']";
-const RTA_SOURCE_NAME: &str = "[data-window='rta'] .rta-source-name";
+const RTA_SOURCE_NAME: &str = "[data-window='rta'] .livemix-rta-source-name";
 const RTA_SOURCE_REMOVE: &str = "[data-window='rta'] [data-test='rta-source-remove']";
 
 /// The plot's box standing empty, which is what the panel looks like on the
 /// default fixture: no audio processing runs, so no spectrum arrives. A
 /// test registered `(internal_audio)` runs processing without a soundcard -
 /// see `the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk`.
-const RTA_WAITING: &str = "[data-window='rta'] .rta-empty";
+const RTA_WAITING: &str = "[data-window='rta'] .livemix-rta-empty";
 
 /// **What is being analyzed is listed whether or not anything is arriving.**
 #[tracing::instrument(skip_all)]
@@ -121,7 +121,8 @@ const RTA_SOURCE_SHOWN: &str =
     "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='true']";
 const RTA_SOURCE_FILTERED: &str =
     "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='false']";
-const RTA_FILTERED_NAME: &str = "[data-window='rta'] .rta-source-name.rta-source-hidden";
+const RTA_FILTERED_NAME: &str =
+    "[data-window='rta'] .livemix-rta-source-name.livemix-rta-source-hidden";
 
 /// **Filtering a source out of the plot is not turning its analyzer off.**
 #[tracing::instrument(skip_all)]
@@ -413,16 +414,16 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
 /// The readout in the corner of a hovered plot, and the box it is drawn in. It
 /// sits on `--scrim-color`, which is the one ground on this desk that does not move
 /// with the theme.
-const RTA_READOUT: &str = "[data-window='rta'] .rta-readout";
+const RTA_READOUT: &str = "[data-window='rta'] .livemix-rta-readout";
 
 /// What the plot says while nothing is hovered, which stands on the plot itself
 /// rather than in a box, and the plot a pointer hovers to bring the readout up.
 const RTA_HINT: &str = "[data-window='rta'] [data-test='rta-hint']";
-const RTA_PLOT: &str = "[data-window='rta'] svg.rta-plot";
+const RTA_PLOT: &str = "[data-window='rta'] svg.livemix-rta-plot";
 
 /// Somewhere off the plot to park the pointer, so that stepping back onto the
 /// plot is a move the plot hears.
-const RTA_SOURCES: &str = "[data-window='rta'] .rta-sources";
+const RTA_SOURCES: &str = "[data-window='rta'] .livemix-rta-sources";
 
 /// **The readout is drawn for the scrim it stands on rather than for the desk
 /// around it.** Its ground is a fixed 80% black in both themes, so ink that
@@ -507,7 +508,7 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
 /// The plot itself, and the window's own float button. A docked analyzer holds
 /// its plot at a fixed height, so the room the bands around it take only shows
 /// once the window is floating and the plot is the part that stretches.
-const RTA_PLOT_WRAP: &str = "[data-window='rta'] .rta-plot-wrap";
+const RTA_PLOT_WRAP: &str = "[data-window='rta'] .livemix-rta-plot-wrap";
 const RTA_FLOAT: &str = "[data-window='rta'] [data-test='window-float']";
 const RTA_MAXIMIZE: &str = "[data-window='rta'] [data-test='window-maximize']";
 
@@ -576,7 +577,7 @@ pub async fn the_analyzer_gives_its_height_to_its_plot(
 }
 
 /// The plot's frequency labels.
-const RTA_FREQUENCY_LABEL: &str = "[data-window='rta'] .rta-frequency-label";
+const RTA_FREQUENCY_LABEL: &str = "[data-window='rta'] .livemix-rta-frequency-label";
 
 /// The texts and horizontal extents of the frequency labels, left to right.
 async fn frequency_labels(driver: &TestDriver) -> Result<Vec<(String, f64, f64)>> {

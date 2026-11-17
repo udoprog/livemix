@@ -1,6 +1,7 @@
 use super::*;
 use plinth::{Gap, stack};
 
+use crate::class;
 use crate::components::Block;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,22 +92,22 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
     };
 
     if props.form {
-        let refuse = Block::new("choice", refuse, l10n.text(refuse_title))
+        let refuse = Block::new(class::CHOICE, refuse, l10n.text(refuse_title))
             .icon("no-symbol")
             .body(html! { <span>{l10n.text(refuse_label)}</span> })
             .pressed(props.fold == api::Fold::Refuse)
             .onclick(choose(api::Fold::Refuse));
-        let natural = Block::new("choice", natural, l10n.text(title))
+        let natural = Block::new(class::CHOICE, natural, l10n.text(title))
             .icon(icon)
             .body(html! { <span>{l10n.text(label)}</span> })
             .pressed(props.fold == api::Fold::Natural)
             .onclick(choose(api::Fold::Natural));
 
         return html! {
-            <div class="form-field" data-test="track-mismatch-policy" data-boundary={boundary}>
+            <div class={class::FORM_FIELD} data-test="track-mismatch-policy" data-boundary={boundary}>
                 <div class={stack(Gap::Snug)}>
-                    <span class="form-hint">{message}</span>
-                    <block-row class="segmented fixed choice-track">
+                    <span class={class::FORM_HINT}>{message}</span>
+                    <block-row class={classes!(class::SEGMENTED, class::FIXED, class::CHOICE_TRACK)}>
                         {refuse.render()}
                         {natural.render()}
                     </block-row>

@@ -2,31 +2,33 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.joined {
+@layer compositions {
+.livemix-joined {
     @include joined;
 
-    > .input-text {
+    > .livemix-input-text {
         flex: 1 1 auto;
         min-width: 0;
     }
 }
 
-.number-stepper {
+.livemix-number-stepper {
     @include joined($height: false);
 }
 
-.entity-row.joined-row,
-.layout-row {
+.livemix-entity-row.livemix-joined-row,
+.livemix-layout-row {
     @include joined($height: false);
 }
 
-.raw-presses {
+.livemix-raw-presses {
     @include joined($height: false, $start: false);
 }
 
-.chip,
+.livemix-chip,
 toggle,
 inline-toggle,
 block {
     @include press-response;
+}
 }

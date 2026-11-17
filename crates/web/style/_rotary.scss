@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.rotary {
+@layer components {
+.livemix-rotary {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -20,29 +21,29 @@
     --rotary-track: #{$rotary-track-color};
     --rotary-color: #{$hint-color};
 
-    &.warn {
+    &.livemix-warn {
         --rotary-color: #{$warning-color};
     }
 
-    &.hot {
+    &.livemix-hot {
         --rotary-color: #{$danger-color};
     }
 
-    &.unavailable {
+    &.livemix-unavailable {
         opacity: 0.5;
         pointer-events: none;
         cursor: default;
     }
 }
 
-.rotary-fill {
+.livemix-rotary-fill {
     flex: 1 1 auto;
     width: 100%;
     min-width: 0;
     min-height: 0;
 }
 
-.rotary-dial {
+.livemix-rotary-dial {
     position: relative;
     flex: 0 0 auto;
     width: var(--rotary-size);
@@ -52,7 +53,7 @@
     border-radius: 50%;
 }
 
-.rotary-dial::before {
+.livemix-rotary-dial::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -78,11 +79,11 @@
         );
 }
 
-.rotary-dial.editing::before {
+.livemix-rotary-dial.livemix-editing::before {
     opacity: 0.45;
 }
 
-.rotary-pointer {
+.livemix-rotary-pointer {
     position: absolute;
     left: 50%;
     top: 12%;
@@ -96,20 +97,20 @@
     transform: rotate(var(--rotary-turn, 0deg));
 }
 
-.rotary.rotary-compact {
+.livemix-rotary.livemix-rotary-compact {
     font-size: $font-size-caption;
 
     --rotary-label-size: 1em;
 }
 
-.rotary-label {
+.livemix-rotary-label {
     font-weight: bold;
     font-size: var(--rotary-label-size, #{$text-lg});
     opacity: 0.6;
     letter-spacing: 0.02em;
 }
 
-.rotary-bubble {
+.livemix-rotary-bubble {
     position: absolute;
     left: 50%;
     bottom: calc(100% + #{$text-gap-sm});
@@ -131,7 +132,8 @@
     @include raised($lifted: true);
 }
 
-.rotary:hover > .rotary-bubble,
-.rotary.turning > .rotary-bubble {
+.livemix-rotary:hover > .livemix-rotary-bubble,
+.livemix-rotary.livemix-turning > .livemix-rotary-bubble {
     opacity: 1;
+}
 }

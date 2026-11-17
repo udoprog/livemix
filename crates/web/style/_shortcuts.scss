@@ -1,7 +1,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.shortcuts-group {
+@layer components {
+.livemix-shortcuts-group {
     padding: $padding-lg $padding-xs $padding-sm;
 
     &:not(:first-child) {
@@ -10,20 +11,20 @@
     }
 }
 
-.joined-cell.shortcuts-cell {
+.livemix-joined-cell.livemix-shortcuts-cell {
     flex-wrap: wrap;
     gap: $padding-sm $padding-lg;
     padding-block: $padding-sm;
 }
 
-.shortcuts-does {
+.livemix-shortcuts-does {
     flex: 1 1 10rem;
     min-width: 0;
     font-size: $font-size-menu;
     line-height: 1.35;
 }
 
-.shortcuts-chord {
+.livemix-shortcuts-chord {
     display: flex;
     flex: none;
     flex-wrap: wrap;
@@ -34,15 +35,15 @@
     margin-inline-start: auto;
 }
 
-.chord {
+.livemix-chord {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     white-space: nowrap;
 }
 
-kbd.key,
-.mouse-act {
+kbd.livemix-key,
+.livemix-mouse-act {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -58,38 +59,39 @@ kbd.key,
     font-weight: 500;
 }
 
-kbd.key {
+kbd.livemix-key {
     padding-top: 1px;
     border-bottom-width: 2px;
 }
 
-.mouse-act {
+.livemix-mouse-act {
     gap: $padding-sm;
     padding-left: $padding-sm + 1px;
 }
 
-.mouse-glyph {
+.livemix-mouse-glyph {
     width: 10px;
     height: 14px;
     flex: 0 0 auto;
 }
 
-.mouse-body {
+.livemix-mouse-body {
     fill: none;
     stroke: $hint-color;
     stroke-width: 1.1;
 }
 
-.mouse-lit {
+.livemix-mouse-lit {
     fill: $primary-color;
 }
 
-.chord-on,
-.chord-or {
+.livemix-chord-on,
+.livemix-chord-or {
     color: $hint-color;
     font-size: $font-size-caption;
 }
 
-.chord-on {
+.livemix-chord-on {
     margin-left: 3px;
+}
 }

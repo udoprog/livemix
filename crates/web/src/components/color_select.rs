@@ -1,6 +1,7 @@
 use api::{Color, Style};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::reset_button;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -135,7 +136,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!(plinth::class::BUTTON, props.tap.then_some("colour-tap"))}
+                class={classes!(plinth::class::BUTTON, props.tap.then_some(class::COLOUR_TAP))}
                 data-test={test.clone()}
                 aria-haspopup="menu"
                 aria-expanded={crate::ui::said(*open)}
@@ -146,7 +147,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                 }}
             >
                 <span
-                    class="swatch"
+                    class={class::SWATCH}
                     style={format!("--port-color: {band};")}
                     aria-hidden="true" />
                 if !props.tap {
@@ -170,11 +171,11 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                         })
                     }}
                 >
-                    <menu-group class="columns">
+                    <menu-group class={class::COLUMNS}>
                         <menu-label>{l10n.text("config-colour")}</menu-label>
-                        <span class="segmented">
+                        <span class={class::SEGMENTED}>
                             <input
-                                class="input-color"
+                                class={class::INPUT_COLOR}
                                 type="color"
                                 value={format!("#{:02x}{:02x}{:02x}", band.red(), band.green(), band.blue())}
                                 oninput={onpick}
@@ -189,9 +190,9 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
 
                         if props.text {
                             <menu-label>{l10n.text("colour-text")}</menu-label>
-                            <span class="segmented">
+                            <span class={class::SEGMENTED}>
                                 <input
-                                    class="input-color"
+                                    class={class::INPUT_COLOR}
                                     type="color"
                                     value={format!(
                                         "#{:02x}{:02x}{:02x}",
@@ -219,7 +220,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                             title={l10n.text("colour-random")}
                             onclick={onroll}
                         >
-                            <icon name="dice" class="menu-glyph" />
+                            <icon name="dice" class={class::MENU_GLYPH} />
                             <span>{l10n.text("colour-random")}</span>
                         </MenuItem>
 
@@ -228,7 +229,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                             title={l10n.text("colour-clear-all")}
                             onclick={onclearall}
                         >
-                            <icon name="backspace" class="menu-glyph" />
+                            <icon name="backspace" class={class::MENU_GLYPH} />
                             <span>{l10n.text("colour-clear-all")}</span>
                         </MenuItem>
                     </menu-group>

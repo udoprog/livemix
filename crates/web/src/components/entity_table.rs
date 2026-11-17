@@ -1,5 +1,6 @@
 //! A list where rows are edited, acted on, and added to.
 
+use crate::class;
 use yew::prelude::*;
 
 #[derive(Properties, PartialEq)]
@@ -62,13 +63,13 @@ pub(crate) fn EntityTable(props: &Props) -> Html {
         .map(|columns| format!("--entity-columns: {columns};"));
 
     html! {
-        <div class={classes!("entity-table", "form-wide", props.class.clone())} data-test={props.test.clone()} {style}>
+        <div class={classes!(class::ENTITY_TABLE, class::FORM_WIDE, props.class.clone())} data-test={props.test.clone()} {style}>
             if let Some(headings) = &props.headings {
-                <div class="entity-heads">{headings.clone()}</div>
+                <div class={class::ENTITY_HEADS}>{headings.clone()}</div>
             }
 
             if let Some(empty) = &props.empty {
-                <span class="entity-empty" data-test={props.empty_test.clone()}>
+                <span class={class::ENTITY_EMPTY} data-test={props.empty_test.clone()}>
                     {empty.clone()}
                 </span>
             }
@@ -78,7 +79,7 @@ pub(crate) fn EntityTable(props: &Props) -> Html {
             if let Some(onadd) = &props.onadd {
                 <button
                     type="button"
-                    class="entity-ghost"
+                    class={class::ENTITY_GHOST}
                     data-test={props.add_test.clone()}
                     title={props.add_title.clone()}
                     onclick={onadd.clone()}

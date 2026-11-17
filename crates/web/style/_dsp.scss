@@ -3,18 +3,19 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.dsp-headroom-value {
+@layer components {
+.livemix-dsp-headroom-value {
     font-size: $font-size-headline;
     font-weight: 600;
     line-height: 1;
 }
 
-.dsp-timing-share {
+.livemix-dsp-timing-share {
     font-variant-numeric: tabular-nums;
     font-size: $font-size-caption;
 }
 
-.dsp-bar {
+.livemix-dsp-bar {
     position: relative;
     height: $padding;
     overflow: hidden;
@@ -32,30 +33,30 @@
     }
 }
 
-.dsp-bar-fill {
+.livemix-dsp-bar-fill {
     height: 100%;
     transition:
         width $transition-slow ease-out,
         background-color $transition-slow linear;
 
-    &.clear {
+    &.livemix-clear {
         background: $success-color;
     }
 
-    &.tight {
+    &.livemix-tight {
         background: $warning-color;
     }
 
-    &.over {
+    &.livemix-over {
         background: $danger-color;
     }
 }
 
-.dsp-chart-wrap {
+.livemix-dsp-chart-wrap {
     position: relative;
 }
 
-.dsp-chart-label {
+.livemix-dsp-chart-label {
     position: absolute;
     right: $padding-sm;
     padding: $padding-xxs $padding-xs;
@@ -69,15 +70,15 @@
     user-select: none;
 }
 
-.dsp-chart-label-top {
+.livemix-dsp-chart-label-top {
     top: $padding-xs;
 }
 
-.dsp-chart-label-bottom {
+.livemix-dsp-chart-label-bottom {
     bottom: $padding-xs;
 }
 
-.dsp-chart {
+.livemix-dsp-chart {
     display: block;
     width: 100%;
     height: 6rem;
@@ -88,18 +89,18 @@
     user-select: none;
     touch-action: none;
 
-    &.dragging {
+    &.livemix-dragging {
         cursor: ew-resize;
     }
 }
 
-.dsp-chart-hover {
+.livemix-dsp-chart-hover {
     fill: $light-text-color;
     opacity: 0.08;
     pointer-events: none;
 }
 
-.dsp-chart-selection {
+.livemix-dsp-chart-selection {
     fill: theme.fade($link-color, 80%);
     stroke: $link-color;
     stroke-width: 1;
@@ -107,46 +108,46 @@
     pointer-events: none;
 }
 
-.dsp-chart-column {
+.livemix-dsp-chart-column {
     --dsp-band-color: #{$success-color};
 
-    &.tight {
+    &.livemix-tight {
         --dsp-band-color: #{$warning-color};
     }
 
-    &.over {
+    &.livemix-over {
         --dsp-band-color: #{$danger-color};
     }
 }
 
-.dsp-chart-fault {
+.livemix-dsp-chart-fault {
     fill: $danger-color;
     opacity: 0.35;
     pointer-events: none;
 }
 
-.dsp-chart-range {
+.livemix-dsp-chart-range {
     fill: var(--dsp-band-color);
     opacity: 0.45;
 }
 
-.dsp-chart-spread {
+.livemix-dsp-chart-spread {
     fill: var(--dsp-band-color);
     opacity: 0.55;
 }
 
-.dsp-chart-average {
+.livemix-dsp-chart-average {
     fill: $text-color;
 }
 
-.dsp-chart-deadline {
+.livemix-dsp-chart-deadline {
     stroke: $plot-rule-color;
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
 }
 
-.dsp-health-plot {
+.livemix-dsp-health-plot {
     display: block;
     width: 100%;
     height: 2.25rem;
@@ -154,62 +155,63 @@
     border-radius: $border-radius;
 }
 
-.dsp-health-lane {
+.livemix-dsp-health-lane {
     display: block;
     flex: 1 1 auto;
     min-width: 0;
     height: 1rem;
 }
 
-.dsp-health-row {
+.livemix-dsp-health-row {
     background: $plot-background-color;
     border-radius: $border-radius;
 }
 
-.dsp-family-mix {
+.livemix-dsp-family-mix {
     fill: $danger-color;
     background: $danger-color;
 }
 
-.dsp-family-clock {
+.livemix-dsp-family-clock {
     fill: $warning-color;
     background: $warning-color;
 }
 
-.dsp-family-disk {
+.livemix-dsp-family-disk {
     fill: $plot-accent-color;
     background: $plot-accent-color;
 }
 
-.dsp-family-transient {
+.livemix-dsp-family-transient {
     fill: $plot-grid-color;
     background: $plot-grid-color;
 }
 
-.dsp-legend {
+.livemix-dsp-legend {
     gap: $padding-sm $padding;
     font-size: $font-size-caption;
     color: $hint-color;
 }
 
-.dsp-legend-item {
+.livemix-dsp-legend-item {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
 }
 
-.expander-action {
+.livemix-expander-action {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
 }
 
-icon.expander-action-icon {
+icon.livemix-expander-action-icon {
     height: 1em;
 }
 
-.toolbar-count {
+.livemix-toolbar-count {
     min-width: 3ch;
     font-size: $font-size-form;
     font-variant-numeric: tabular-nums;
     font-weight: 500;
+}
 }

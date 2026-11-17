@@ -15,6 +15,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     BarHost, Channel, Choice, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource,
     Select, Toggle, channel_side, chip, graph, midi_devices, nodes,
@@ -363,7 +364,7 @@ impl Component for Rules {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-page")}>
+            <div class={classes!(stack(Gap::Tight), class::RULES_PAGE)}>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
                     host={ctx.props().menus.clone()}
@@ -371,7 +372,7 @@ impl Component for Rules {
                 />
                 {self.filter_bar(ctx)}
                 if sections.is_empty() {
-                    <p class="empty-page" data-test="rules-none">{self.l10n.text(nothing)}</p>
+                    <p class={class::EMPTY_PAGE} data-test="rules-none">{self.l10n.text(nothing)}</p>
                 } else {
                     {for sections}
                 }
@@ -490,26 +491,26 @@ impl Rules {
         });
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-section")} data-test="rules-devices">
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "rules-heading")}>
+            <div class={classes!(stack(Gap::Tight), class::RULES_SECTION)} data-test="rules-devices">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::RULES_HEADING)}>
                     <Channel
-                        class="rules-port"
+                        class={class::RULES_PORT}
                         style={p.style}
                         source={SampleSource::Port(p.id)}
                         {title}
                         data_test="rules-device-filter"
                         onclick={onfilter}
                     >
-                        <icon name={direction_icon(p.direction)} class="channel-glyph" />
+                        <icon name={direction_icon(p.direction)} class={class::CHANNEL_GLYPH} />
                         <span>{p.name.clone()}</span>
                     </Channel>
-                    <span class="rules-heading-kind">{self.l10n.text("rules-devices-heading")}</span>
+                    <span class={class::RULES_HEADING_KIND}>{self.l10n.text("rules-devices-heading")}</span>
                 </div>
                 {for rows}
                 if only.is_none() && p.kind.channels() > 0 {
                     <button
                         type="button"
-                        class="rules-ghost"
+                        class={class::RULES_GHOST}
                         title={self.l10n.text("rules-add-device-hint")}
                         data-test="rules-add-device"
                         onclick={onadd}
@@ -584,7 +585,7 @@ impl Rules {
 
         html! {
             <Select<Layout>
-                class="rules-layout"
+                class={class::RULES_LAYOUT}
                 {current}
                 {options}
                 prompt={self.l10n.text("rules-layout")}
@@ -601,8 +602,8 @@ impl Rules {
     fn device_notices(&self, link: GraphLinkId, device: &Device<'_>) -> Html {
         let notice = |test: &'static str, text: AttrValue| {
             html! {
-                <span class="rules-notice" data-test={test}>
-                    <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
+                <span class={class::RULES_NOTICE} data-test={test}>
+                    <icon name="exclamation-triangle" class={classes!(class::RULES_NOTICE_ICON, class::WARNING)} aria-hidden="true" />
                     {text}
                 </span>
             }
@@ -730,13 +731,13 @@ impl Rules {
                     .callback(move |_: MouseEvent| Msg::Remap(link, node_id));
 
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rules-wire")} data-test="rule-wires" key={node.id.to_string()}>
-                        <span class="rules-wire-device">{name}</span>
-                        <span class="rules-wire-text fill" data-test="rule-wire-text">{text}</span>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RULES_WIRE)} data-test="rule-wires" key={node.id.to_string()}>
+                        <span class={class::RULES_WIRE_DEVICE}>{name}</span>
+                        <span class={classes!(class::RULES_WIRE_TEXT, class::FILL)} data-test="rule-wire-text">{text}</span>
                         if !wired.is_empty() {
                             <button
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, plinth::class::QUIET, "rules-remap")}
+                                class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::RULES_REMAP)}
                                 title={self.l10n.text("rules-remap-hint")}
                                 data-test="rule-remap"
                                 onclick={onremap}
@@ -750,13 +751,13 @@ impl Rules {
             .collect::<Vec<_>>();
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-matches")} data-test="rule-matches">
-                <span class="rules-matches-heading">
+            <div class={classes!(stack(Gap::Tight), class::RULES_MATCHES)} data-test="rule-matches">
+                <span class={class::RULES_MATCHES_HEADING}>
                     {self.l10n.msg("rules-device-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-device-matches-hint")} />
                 </span>
                 if count == 0 {
-                    <span class="empty-note" data-test="rule-no-matches">
+                    <span class={class::EMPTY_NOTE} data-test="rule-no-matches">
                         {self.l10n.text("rules-device-matches-none")}
                     </span>
                 } else {
@@ -1003,10 +1004,10 @@ impl Rules {
         });
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-section")}>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "rules-heading")}>
+            <div class={classes!(stack(Gap::Tight), class::RULES_SECTION)}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::RULES_HEADING)}>
                     <Channel
-                        class={classes!("rules-port", (!present).then_some("rules-port-absent"))}
+                        class={classes!(class::RULES_PORT, (!present).then_some(class::RULES_PORT_ABSENT))}
                         {style}
                         source={SampleSource::Port(port)}
                         channel={channel as usize}
@@ -1015,12 +1016,12 @@ impl Rules {
                         data_test="rules-filter"
                         onclick={onfilter}
                     >
-                        <icon name={arrow} class="channel-glyph" />
+                        <icon name={arrow} class={class::CHANNEL_GLYPH} />
                         <span>{label.to_owned()}</span>
                     </Channel>
                     if !present {
-                        <span class="rules-absent" data-test="rules-absent">
-                            <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
+                        <span class={class::RULES_ABSENT} data-test="rules-absent">
+                            <icon name="exclamation-triangle" class={classes!(class::RULES_NOTICE_ICON, class::WARNING)} aria-hidden="true" />
                             {self.l10n.text("rules-channel-absent")}
                         </span>
                     }
@@ -1030,7 +1031,7 @@ impl Rules {
                     <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false)}>
                         <button
                             type="button"
-                            class="rules-ghost fill"
+                            class={classes!(class::RULES_GHOST, class::FILL)}
                             title={self.l10n.text("rules-add-hint")}
                             data-test="rule-add"
                             onclick={onadd}
@@ -1128,7 +1129,7 @@ impl Rules {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::QUIET, "rules-detail", (count == Some(0)).then_some("none"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::RULES_DETAIL, (count == Some(0)).then_some(class::NONE))}
                     aria-expanded={open.to_string()}
                     disabled={count.is_none()}
                     {title}
@@ -1141,7 +1142,7 @@ impl Rules {
                     }
                     <icon
                         name={if open { "chevron-down" } else { "chevron-right" }}
-                        class="rules-detail-icon"
+                        class={class::RULES_DETAIL_ICON}
                         aria-hidden="true"
                     />
                 </button>
@@ -1155,14 +1156,14 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press", "rules-action", (!on).then_some("off"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (!on).then_some(class::OFF))}
                     title={self.l10n.text(if on { "rules-enabled-hint" } else { "rules-disabled-hint" })}
                     test="rule-enabled"
                     active={on}
                     pressed={on}
                     onclick={onenabled}
                 >
-                    <icon name={if on { "bolt" } else { "bolt-slash" }} class="toggle-glyph" aria-hidden="true" />
+                    <icon name={if on { "bolt" } else { "bolt-slash" }} class={class::TOGGLE_GLYPH} aria-hidden="true" />
                 </Toggle>
             }
         };
@@ -1175,14 +1176,14 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press", "rules-action", held.then_some("exclusive"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, held.then_some(class::EXCLUSIVE))}
                     title={self.l10n.text(if held { "rules-exclusive-on-hint" } else { "rules-exclusive-off-hint" })}
                     test="rule-exclusive"
                     active={held}
                     pressed={held}
                     onclick={onexclusive}
                 >
-                    <icon name={if held { "lock-closed" } else { "lock-open" }} class="toggle-glyph" aria-hidden="true" />
+                    <icon name={if held { "lock-closed" } else { "lock-open" }} class={class::TOGGLE_GLYPH} aria-hidden="true" />
                 </Toggle>
             }
         };
@@ -1190,7 +1191,7 @@ impl Rules {
         let reapply = html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press", "rules-action", (enabled && failed).then_some("wanted"))}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (enabled && failed).then_some(class::WANTED))}
                 title={self.l10n.text("rules-reapply-hint")}
                 data-test="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
@@ -1202,7 +1203,7 @@ impl Rules {
         let remove = html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, plinth::class::QUIET, "row-press", "rules-action", links_itself.then_some("wanted"))}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, plinth::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, links_itself.then_some(class::WANTED))}
                 title={self.l10n.text("rules-remove-hint")}
                 data-test="rule-remove"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
@@ -1212,15 +1213,15 @@ impl Rules {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-rule", (!enabled).then_some("off"))} key={link.to_string()}>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rules-rule-line")}>
+            <div class={classes!(stack(Gap::Tight), class::RULES_RULE, (!enabled).then_some(class::OFF))} key={link.to_string()}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RULES_RULE_LINE)}>
                     <input
                         class={classes!(
-                            "input-text",
-                            "input-rule",
-                            "soft-field",
-                            parsed.is_err().then_some("invalid"),
-                            (!enabled).then_some("off"),
+                            class::INPUT_TEXT,
+                            class::INPUT_RULE,
+                            class::SOFT_FIELD,
+                            parsed.is_err().then_some(class::INVALID),
+                            (!enabled).then_some(class::OFF),
                         )}
                         type="text"
                         spellcheck="false"
@@ -1249,8 +1250,8 @@ impl Rules {
                 {self.standing(standing)}
 
                 if enabled && failed {
-                    <span class="rules-notice" data-test="rule-failed">
-                        <icon name="exclamation-triangle" class="rules-notice-icon danger" aria-hidden="true" />
+                    <span class={class::RULES_NOTICE} data-test="rule-failed">
+                        <icon name="exclamation-triangle" class={classes!(class::RULES_NOTICE_ICON, class::DANGER)} aria-hidden="true" />
                         {self.l10n.text("rules-link-failed")}
                     </span>
                 }
@@ -1260,8 +1261,8 @@ impl Rules {
                 }
 
                 if links_itself {
-                    <span class="rules-notice" data-test="rule-links-itself">
-                        <icon name="information-circle" class="rules-notice-icon" aria-hidden="true" />
+                    <span class={class::RULES_NOTICE} data-test="rule-links-itself">
+                        <icon name="information-circle" class={class::RULES_NOTICE_ICON} aria-hidden="true" />
                         {self.l10n.text("rules-links-itself")}
                     </span>
                 }
@@ -1317,8 +1318,8 @@ impl Rules {
         );
 
         html! {
-            <span class="rules-notice" data-test="rule-also-linked" data-unmoved={also.unmoved.map(unmoved_name)}>
-                <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
+            <span class={class::RULES_NOTICE} data-test="rule-also-linked" data-unmoved={also.unmoved.map(unmoved_name)}>
+                <icon name="exclamation-triangle" class={classes!(class::RULES_NOTICE_ICON, class::WARNING)} aria-hidden="true" />
                 {line}
                 if let Some(remedy) = remedy {
                     {" "}
@@ -1337,8 +1338,8 @@ impl Rules {
         };
 
         html! {
-            <span class="rules-notice" data-test={test}>
-                <icon name="bolt-slash" class="rules-notice-icon" aria-hidden="true" />
+            <span class={class::RULES_NOTICE} data-test={test}>
+                <icon name="bolt-slash" class={class::RULES_NOTICE_ICON} aria-hidden="true" />
                 {self.l10n.text(key)}
             </span>
         }
@@ -1352,14 +1353,14 @@ impl Rules {
 
         if text.trim().is_empty() {
             return html! {
-                <span class="rules-hint">{self.l10n.text("rules-empty")}</span>
+                <span class={class::RULES_HINT}>{self.l10n.text("rules-empty")}</span>
             };
         }
 
         html! {
             <>
-                <pre class="rules-marker" aria-hidden="true">{marker(text, error.span())}</pre>
-                <span class="rules-error" data-test="rule-error">{error.to_string()}</span>
+                <pre class={class::RULES_MARKER} aria-hidden="true">{marker(text, error.span())}</pre>
+                <span class={class::RULES_ERROR} data-test="rule-error">{error.to_string()}</span>
             </>
         }
     }
@@ -1398,13 +1399,13 @@ impl Rules {
         });
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "rules-matches")} data-test="rule-matches">
-                <span class="rules-matches-heading">
+            <div class={classes!(stack(Gap::Tight), class::RULES_MATCHES)} data-test="rule-matches">
+                <span class={class::RULES_MATCHES_HEADING}>
                     {self.l10n.msg("rules-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-matches-hint")} />
                 </span>
                 if count == 0 {
-                    <span class="empty-note" data-test="rule-no-matches">
+                    <span class={class::EMPTY_NOTE} data-test="rule-no-matches">
                         {self.l10n.text("rules-matches-none")}
                     </span>
                 } else {

@@ -7,14 +7,14 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
 
 const PLUGINS: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 
 const EDITOR: &str = "[data-test='plugin-editor']";
-const TRANSFER: &str = "[data-test='plugin-editor'] .transfer-plot";
-const TRANSFER_CURVE: &str = "[data-test='plugin-editor'] .transfer-curve";
-const READOUT: &str = "[data-test='plugin-editor'] .transfer-readout";
+const TRANSFER: &str = "[data-test='plugin-editor'] .livemix-transfer-plot";
+const TRANSFER_CURVE: &str = "[data-test='plugin-editor'] .livemix-transfer-curve";
+const READOUT: &str = "[data-test='plugin-editor'] .livemix-transfer-readout";
 
-const DELAY_STEMS: &str = "[data-test='plugin-plot'][data-kind='builtin:delay'] .plot-stem";
+const DELAY_STEMS: &str = "[data-test='plugin-plot'][data-kind='builtin:delay'] .livemix-plot-stem";
 
 /// The side of the transfer square, and the levels its edges stand for, as
 /// `plugin_curve` draws it.

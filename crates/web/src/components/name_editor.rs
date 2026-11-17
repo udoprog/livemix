@@ -5,6 +5,7 @@
 use web_sys::{HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::ui::{homes_of, refocus_later};
@@ -113,17 +114,17 @@ pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
     let placeholder = props.placeholder.clone().unwrap_or(props.label.clone());
 
     html! {
-        <form class="name-editor" data-test={props.test.clone()} {onsubmit} onclick={stop.clone()} oncontextmenu={stop}>
+        <form class={class::NAME_EDITOR} data-test={props.test.clone()} {onsubmit} onclick={stop.clone()} oncontextmenu={stop}>
             if let Some(icon) = &props.icon {
                 <icon name={icon.clone()} aria-hidden="true" />
             }
-            <input ref={input} class="input-text" type="text" data-test={props.field.clone()} aria-label={props.label.clone()} {placeholder} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
-            <span class="segmented">
-                <button type="submit" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, (!props.valid).then_some("disabled"))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
+            <input ref={input} class={class::INPUT_TEXT} type="text" data-test={props.field.clone()} aria-label={props.label.clone()} {placeholder} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
+            <span class={class::SEGMENTED}>
+                <button type="submit" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, (!props.valid).then_some(class::DISABLED))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
                 <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test={props.cancel.clone()} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
             </span>
             if let Some(problem) = &props.problem {
-                <p class="name-editor-problem" role="alert" data-test={format!("{}-problem", props.test)}>{problem.clone()}</p>
+                <p class={class::NAME_EDITOR_PROBLEM} role="alert" data-test={format!("{}-problem", props.test)}>{problem.clone()}</p>
             }
         </form>
     }

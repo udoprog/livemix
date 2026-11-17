@@ -5,6 +5,7 @@ use core::str::FromStr;
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 
@@ -312,7 +313,7 @@ where
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.soft.then_some("soft-field"), disabled.then_some("disabled"))}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, props.soft.then_some(class::SOFT_FIELD), disabled.then_some(class::DISABLED))}
                 title={l10n.text(title)}
                 data-test={test}
                 {disabled}
@@ -324,10 +325,10 @@ where
     };
 
     let field = html! {
-        <span class="number-stepper">
+        <span class={class::NUMBER_STEPPER}>
             {press(false)}
             <input
-                class={classes!("input-text", props.soft.then_some("soft-field"), unread.then_some("invalid"), props.class.clone())}
+                class={classes!(class::INPUT_TEXT, props.soft.then_some(class::SOFT_FIELD), unread.then_some(class::INVALID), props.class.clone())}
                 type="number"
                 min={number.min.clone()}
                 max={number.max.clone()}
@@ -350,9 +351,9 @@ where
     };
 
     html! {
-        <span class="input-unit" title={number.title.clone()}>
+        <span class={class::INPUT_UNIT} title={number.title.clone()}>
             {field}
-            <span class="input-unit-mark">{unit}</span>
+            <span class={class::INPUT_UNIT_MARK}>{unit}</span>
         </span>
     }
 }

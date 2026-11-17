@@ -2,6 +2,7 @@
 //! measured against, the constants they are clamped by, and the ordering a
 //! dock's windows are kept in.
 
+use crate::class;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -33,9 +34,9 @@ impl DockSide {
     /// The class that places this dock in the workspace row.
     pub(super) fn class(self) -> &'static str {
         match self {
-            DockSide::Left => "window-dock-left",
-            DockSide::Center => "window-dock-center",
-            DockSide::Right => "window-dock-right",
+            DockSide::Left => class::WINDOW_DOCK_LEFT,
+            DockSide::Center => class::WINDOW_DOCK_CENTER,
+            DockSide::Right => class::WINDOW_DOCK_RIGHT,
         }
     }
 
@@ -44,8 +45,8 @@ impl DockSide {
     /// with the left one rather than a third name nothing draws.
     pub(super) fn seam_class(self) -> &'static str {
         match self {
-            DockSide::Right => "window-dock-seam-right",
-            DockSide::Left | DockSide::Center => "window-dock-seam-left",
+            DockSide::Right => class::WINDOW_DOCK_SEAM_RIGHT,
+            DockSide::Left | DockSide::Center => class::WINDOW_DOCK_SEAM_LEFT,
         }
     }
 

@@ -4,6 +4,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{MixConfig, MixView, MixViewId, NameColour, form};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -96,7 +97,7 @@ impl Component for MixSettings {
         let link = ctx.link();
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 {form::setting(
                     &self.l10n,
                     "config-name",

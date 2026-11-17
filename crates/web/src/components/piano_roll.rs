@@ -13,6 +13,7 @@
 //! without holding a modifier first, which is why it is here rather than left to
 //! the colour a note is drawn in.
 
+use crate::class;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -305,9 +306,9 @@ impl Component for PianoRoll {
                 <span
                     key={pitch}
                     class={classes!(
-                        "piano-row",
-                        black.then_some("piano-row-black"),
-                        octave.then_some("piano-row-octave"),
+                        class::PIANO_ROW,
+                        black.then_some(class::PIANO_ROW_BLACK),
+                        octave.then_some(class::PIANO_ROW_OCTAVE),
                     )}
                     data-test="piano-row"
                     data-note={pitch.to_string()}
@@ -349,7 +350,7 @@ impl Component for PianoRoll {
                 Some(html! {
                     <span
                         key={format!("{}-{}-{}", note.channel, note.note, note.at)}
-                        class={classes!("piano-note", picked.then_some("picked"), (!owned).then_some("piano-note-continuation"))}
+                        class={classes!(class::PIANO_NOTE, picked.then_some(class::PICKED), (!owned).then_some(class::PIANO_NOTE_CONTINUATION))}
                         aria-disabled={(!owned).to_string()}
                         data-test="note"
                         data-note={drawn.note.to_string()}
@@ -366,8 +367,8 @@ impl Component for PianoRoll {
                         )}
                         onpointerdown={grab(Grab::Body)}
                     >
-                        <span class="piano-note-head" onpointerdown={grab(Grab::Head)} />
-                        <span class="piano-note-tail" onpointerdown={grab(Grab::Tail)} />
+                        <span class={class::PIANO_NOTE_HEAD} onpointerdown={grab(Grab::Head)} />
+                        <span class={class::PIANO_NOTE_TAIL} onpointerdown={grab(Grab::Tail)} />
                     </span>
                 })
             });
@@ -398,7 +399,7 @@ impl Component for PianoRoll {
                 Some(html! {
                     <span
                         key={format!("{}-{}-{}", note.channel, note.note, note.at)}
-                        class={classes!("piano-stem", picked.then_some("picked"))}
+                        class={classes!(class::PIANO_STEM, picked.then_some(class::PICKED))}
                         data-test="stem"
                         data-note={drawn.note.to_string()}
                         data-channel={drawn.channel.to_string()}
@@ -414,7 +415,7 @@ impl Component for PianoRoll {
         html! {
             <>
                 <span
-                    class={classes!("piano-roll", props.lane.then_some("piano-roll-lined"))}
+                    class={classes!(class::PIANO_ROLL, props.lane.then_some(class::PIANO_ROLL_LINED))}
                     data-test="piano-roll"
                 >
                     {for rows}
@@ -422,7 +423,7 @@ impl Component for PianoRoll {
                     {band_mark(props, span)}
                 </span>
                 if props.lane {
-                    <span class="piano-velocity" data-test="velocity-lane">
+                    <span class={class::PIANO_VELOCITY} data-test="velocity-lane">
                         {for stems}
                     </span>
                 }
@@ -454,7 +455,7 @@ fn band_mark(props: &PianoRollProps, span: u8) -> Html {
 
     html! {
         <span
-            class="tracks-band"
+            class={class::TRACKS_BAND}
             data-test="note-band"
             style={format!(
                 "left: {left:.4}%; width: {:.4}%; top: {top:.4}%; height: {:.4}%",

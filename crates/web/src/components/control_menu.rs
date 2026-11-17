@@ -5,6 +5,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{
     Confirm, ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget,
     controllers, midi_mappings, named,
@@ -380,7 +381,7 @@ impl ControlMenu {
             html! {
                 <MenuItem test="control-add" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
-                    <span class="fill">
+                    <span class={class::FILL}>
                         {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
                     </span>
                 </MenuItem>
@@ -394,7 +395,7 @@ impl ControlMenu {
             html! {
                 <MenuItem danger=true test="control-remove" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
-                    <span class="fill">
+                    <span class={class::FILL}>
                         {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
                     </span>
                 </MenuItem>
@@ -459,7 +460,7 @@ impl ControlMenu {
                     >
                         <icon
                             name="arrows-pointing-out"
-                            class="menu-glyph"
+                            class={class::MENU_GLYPH}
                             aria-hidden="true"
                         />
                         <span>{self.l10n.text("control-midi-range-done")}</span>
@@ -488,7 +489,7 @@ impl ControlMenu {
                         title={self.l10n.text("control-add-to-new-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
                     >
-                        <icon name="squares-plus" class="menu-glyph" aria-hidden="true" />
+                        <icon name="squares-plus" class={class::MENU_GLYPH} aria-hidden="true" />
                         <span>{self.l10n.text("control-add-to-new")}</span>
                     </MenuItem>
 
@@ -502,7 +503,7 @@ impl ControlMenu {
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Pin(!pinned))}
                         >
-                            <icon name="map-pin" class="menu-glyph" aria-hidden="true" />
+                            <icon name="map-pin" class={class::MENU_GLYPH} aria-hidden="true" />
                             <span>{self.l10n.text(if pinned {
                                 "control-systray-remove"
                             } else {
@@ -548,7 +549,7 @@ impl ControlMenu {
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
                         >
-                            <icon name="signal" class="menu-glyph" aria-hidden="true" />
+                            <icon name="signal" class={class::MENU_GLYPH} aria-hidden="true" />
                             <span>{self.l10n.text(if armed {
                                 "control-midi-learn-cancel"
                             } else {
@@ -585,12 +586,12 @@ impl ControlMenu {
                                     >
                                         <icon
                                             name="signal"
-                                            class="identity-glyph"
+                                            class={class::IDENTITY_GLYPH}
                                             aria-hidden="true"
                                         />
                                         <controllers::ControllerName
                                             {controller}
-                                            class="fill identity-name"
+                                            class={classes!(class::FILL, class::IDENTITY_NAME)}
                                             fallback={self.l10n.text(controllers::missing_key(
                                                 controller,
                                                 "control-midi-mapping-orphan",
@@ -598,10 +599,10 @@ impl ControlMenu {
                                         />
                                     </MenuItem>
 
-                                    <span class="segmented identity-actions">
+                                    <span class={classes!(class::SEGMENTED, class::IDENTITY_ACTIONS)}>
                                         <button
                                             type="button"
-                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
+                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS)}
                                             data-test="control-midi-mapping-open"
                                             title={self.l10n.text("control-midi-mapping-open-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
@@ -614,7 +615,7 @@ impl ControlMenu {
                                         if ranged {
                                             <button
                                                 type="button"
-                                                class={classes!(plinth::class::BUTTON, "identity-press")}
+                                                class={classes!(plinth::class::BUTTON, class::IDENTITY_PRESS)}
                                                 data-test="control-midi-range"
                                                 title={self.l10n.text("control-midi-range-hint")}
                                                 onclick={link.callback(move |_: MouseEvent| {
@@ -633,7 +634,7 @@ impl ControlMenu {
                                                 .then(|| self.clear_anchor.clone())
                                                 .unwrap_or_default()}
                                             type="button"
-                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, "identity-press")}
+                                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, class::IDENTITY_PRESS)}
                                             data-test="control-midi-mapping-clear"
                                             title={self.l10n.text("control-midi-mapping-clear-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
@@ -658,7 +659,7 @@ impl ControlMenu {
                             title={self.l10n.text("control-reset-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
                         >
-                            <icon name="arrow-path" class="menu-glyph" aria-hidden="true" />
+                            <icon name="arrow-path" class={class::MENU_GLYPH} aria-hidden="true" />
                             <span>{self.l10n.text("control-reset")}</span>
                         </MenuItem>
                     }
@@ -668,7 +669,7 @@ impl ControlMenu {
                         test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        <icon name="clipboard-document" class="menu-glyph" aria-hidden="true" />
+                        <icon name="clipboard-document" class={class::MENU_GLYPH} aria-hidden="true" />
                         <span>{self.l10n.text("control-copy-address")}</span>
                     </MenuItem>
                 </menu-group>

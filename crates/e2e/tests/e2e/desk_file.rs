@@ -220,7 +220,7 @@ const MIX_FILE: &str = "[data-test='mix-file']";
 const MIX_EXPORT: &str = "[data-test='mix-export']";
 const MIX_SETTINGS: &str = "[data-test='mix-settings']";
 const MIX_NAME: &str = "[data-test='mix-name']";
-const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
+const MIX_TITLE: &str = "[data-window^='mix:'] .livemix-window-title-text";
 
 /// The export dialog's row for one mixer, its name and its switch.
 const EXPORT_MIXER: &str = "[data-test='desk-export-mixer']";
@@ -396,8 +396,7 @@ const MIX_IMPORT: &str = "[data-test='mix-import']";
 const MIX_IMPORT_FILE: &str = "[data-test='mix-import-file']";
 
 /// Replace standing last in the import footer as its main press.
-const IMPORT_REPLACE_MAIN: &str =
-    "[data-test='desk-file-footer'] > [data-test='desk-import-replace'].desk-file-go:last-child";
+const IMPORT_REPLACE_MAIN: &str = "[data-test='desk-file-footer'] > [data-test='desk-import-replace'].livemix-desk-file-go:last-child";
 
 /// **A mixer's File menu imports a saved mixer in place of that one.**
 ///

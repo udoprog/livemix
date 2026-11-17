@@ -17,6 +17,7 @@ use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEven
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::Dialog;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
@@ -496,7 +497,13 @@ impl Projects {
             let editing = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some());
+                .is_some_and(|target| {
+                    target
+                        .closest(".livemix-name-editor")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
 
             if editing {
                 return None;
@@ -559,12 +566,12 @@ impl Projects {
         let batch = self.selection.acting_on(id).len() > 1;
 
         html! {
-            <article ref={menu_anchor.clone()} class={classes!("project-row", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
-                <div class="browse-head">
+            <article ref={menu_anchor.clone()} class={classes!(class::PROJECT_ROW, selected.then_some(class::SELECTED))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+                <div class={class::BROWSE_HEAD}>
                     if self.selection.picked().len() > 1 {
                         {self.selection.mark(id)}
                     } else {
-                        <icon name="rectangle-stack" class="project-glyph" aria-hidden="true" />
+                        <icon name="rectangle-stack" class={class::PROJECT_GLYPH} aria-hidden="true" />
                     }
                     if editing {
                         <NameEditor
@@ -581,15 +588,15 @@ impl Projects {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <div ref={remove_anchor.clone()} class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), "fill", "project-text")} draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
-                            <span class="project-name" data-test="project-name">{name.clone()}</span>
+                        <div ref={remove_anchor.clone()} class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), class::FILL, class::PROJECT_TEXT)} draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
+                            <span class={class::PROJECT_NAME} data-test="project-name">{name.clone()}</span>
                         </div>
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }
-                        <span class="sort-cell sort-cell-modified" data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
-                        <span class="sort-cell sort-cell-size" data-test="project-lanes" title={detail}>{project.tracks}</span>
-                        <button ref={open_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::QUIET, "row-press", "reveal", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
+                        <span class={classes!(class::SORT_CELL, class::SORT_CELL_MODIFIED)} data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
+                        <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="project-lanes" title={detail}>{project.tracks}</span>
+                        <button ref={open_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::QUIET, class::ROW_PRESS, class::REVEAL, open_blocked.then_some(class::DISABLED))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
                     }
@@ -631,10 +638,10 @@ impl Projects {
             <ContextMenu icon="rectangle-stack" restore_focus=true {at} anchor={menu_anchor} prompt={prompt} on_close={link.callback(|()| Msg::Menu(None))}>
                 <menu-group>
                     <MenuItem test="project-menu-open" disabled={open_blocked} title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}>
-                        <icon name="arrow-up-tray" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-open")}
+                        <icon name="arrow-up-tray" class={class::MENU_GLYPH} aria-hidden="true" />{self.l10n.text("project-open")}
                     </MenuItem>
                     <MenuItem test="project-menu-rename" disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>
-                        <icon name="pencil-square" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-menu-rename")}
+                        <icon name="pencil-square" class={class::MENU_GLYPH} aria-hidden="true" />{self.l10n.text("project-menu-rename")}
                     </MenuItem>
                 </menu-group>
 
@@ -653,7 +660,7 @@ impl Projects {
 
                 <menu-group>
                     <MenuItem test="project-menu-remove" danger=true disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmRemove(Some(id))])}>
-                        <icon name="trash" class="menu-glyph danger" aria-hidden="true" />{self.l10n.text("project-remove-action")}
+                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{self.l10n.text("project-remove-action")}
                     </MenuItem>
                 </menu-group>
             </ContextMenu>
@@ -917,12 +924,12 @@ impl Projects {
         };
 
         html! {
-            <div class="error-card projects-import-problem" role="alert" data-test="projects-import-problem">
-                <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
-                <span class="error-card-text" title={problem.clone()}>{problem}</span>
+            <div class={classes!(class::ERROR_CARD, class::PROJECTS_IMPORT_PROBLEM)} role="alert" data-test="projects-import-problem">
+                <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
+                <span class={class::ERROR_CARD_TEXT} title={problem.clone()}>{problem}</span>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, "error-card-action")}
+                    class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION)}
                     data-test="projects-import-again"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::ChooseImport)}
                 >
@@ -934,7 +941,7 @@ impl Projects {
 }
 
 fn busy_icon(name: &'static str, busy: bool) -> Html {
-    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("library-spinner"))} aria-hidden="true" /> }
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some(class::LIBRARY_SPINNER))} aria-hidden="true" /> }
 }
 
 impl Component for Projects {
@@ -1395,7 +1402,7 @@ impl Component for Projects {
         if let Some(landing) = self.land.take() {
             land(
                 &panel,
-                ".projects-list",
+                ".livemix-projects-list",
                 "[data-test='projects-parent']",
                 &landing,
             );
@@ -1459,12 +1466,12 @@ impl Component for Projects {
                 test="projects"
                 icon="folder-open"
                 title={self.l10n.text("projects-title")}
-                class="projects-panel"
+                class={class::PROJECTS_PANEL}
                 panel={self.panel.clone()}
                 onkeydown={onkeydown}
                 actions={html! {
                     <>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, self.importing.then_some("disabled"))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, self.importing.then_some(class::DISABLED))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
                         {busy_icon("document-arrow-up", self.importing)}
                     </button>
                     <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
@@ -1474,10 +1481,10 @@ impl Component for Projects {
                 }}
                 on_close={ctx.props().on_close.clone()}
             >
-                    <input ref={self.import_input.clone()} type="file" class="offscreen" accept=".json,application/json" data-test="projects-import-file" onchange={link.callback(|_: Event| Msg::ImportPicked)} />
+                    <input ref={self.import_input.clone()} type="file" class={class::OFFSCREEN} accept=".json,application/json" data-test="projects-import-file" onchange={link.callback(|_: Event| Msg::ImportPicked)} />
                     {self.import_problem_card(ctx)}
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
-                    <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
+                    <div class={class::PROJECTS_LIST} data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
                         if !self.failed && !self.projects.is_empty() {
                             <SortHeader
                                 test="projects"
@@ -1490,11 +1497,11 @@ impl Component for Projects {
                             />
                         }
                         if self.failed {
-                            <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
+                            <p class={class::FOLDER_EMPTY} role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {
-                            <p class="folder-empty" role="status">{self.l10n.text("projects-loading")}</p>
+                            <p class={class::FOLDER_EMPTY} role="status">{self.l10n.text("projects-loading")}</p>
                         } else if self.projects.is_empty() && self.folders.is_empty() && !self.creating_folder {
-                            <p class="folder-empty" data-test="projects-none">{self.l10n.text("projects-none")}</p>
+                            <p class={class::FOLDER_EMPTY} data-test="projects-none">{self.l10n.text("projects-none")}</p>
                         } else {
                             {self.folders_view(ctx)}
                         }
@@ -1506,7 +1513,7 @@ impl Component for Projects {
                             count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))),
                             inset: true,
                             actions: html! {
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, "bar-action", selection_busy.then_some("disabled"))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
                                     <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
                                 </button>
                             },

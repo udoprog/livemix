@@ -40,7 +40,7 @@ const OPTION: &str = "[data-test='select-option']";
 /// What each open menu is headed by. The offered heights are bare numbers, so
 /// this is what says they are a count of rows and not of columns; the View menu
 /// standing behind them is headed too, which is why two are read here.
-const MENU_PROMPT: &str = "menu-header .menu-prompt";
+const MENU_PROMPT: &str = "menu-header .livemix-menu-prompt";
 
 /// The switch a cell draws for a control that switches. The cell around it is
 /// what a right-click is aimed at (every cell carries its address, whatever it
@@ -58,8 +58,8 @@ const WIDGET: &str = "[data-test='control-widget']";
 /// surface, and the bars those draw once it is there. A `Widget::Fader` is what
 /// a gain is offered as, and it and `Widget::Meter` are the two that draw any.
 const PORT_GAIN: &str = "strip[data-target-type='port'] [data-control$='/gain']";
-const SURFACE_MIDI_BARS: &str = "[data-test='surface'] meters .meter[data-midi='true']";
-const SURFACE_AUDIO_BARS: &str = "[data-test='surface'] meters .meter[data-midi='false']";
+const SURFACE_MIDI_BARS: &str = "[data-test='surface'] meters .livemix-meter[data-midi='true']";
+const SURFACE_AUDIO_BARS: &str = "[data-test='surface'] meters .livemix-meter[data-midi='false']";
 
 /// The strip's own menu and the meter preference in the dialog behind it, named
 /// exactly as `meters.rs` names them.
@@ -350,7 +350,7 @@ pub async fn a_long_choice_is_picked_from_a_menu(
     _: &mut Session,
 ) -> Result<()> {
     const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
     const SYNTH_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:synth']";
     const SYNTH_SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:synth']";
 
@@ -363,9 +363,9 @@ pub async fn a_long_choice_is_picked_from_a_menu(
     /// carries the address is still the row, which is what the menu walks up to
     /// find, so the right-click is aimed at the name in it.
     const CHANNEL_ROW: &str =
-        "[data-test='plugin-editor'] .plugin-param[data-control$='/midi-channel']";
+        "[data-test='plugin-editor'] .livemix-plugin-param[data-control$='/midi-channel']";
     const CHANNEL_NAME: &str = "[data-test='plugin-editor'] \
-        .plugin-param[data-control$='/midi-channel'] .plugin-param-name";
+        .livemix-plugin-param[data-control$='/midi-channel'] .livemix-plugin-param-name";
     const CHANNEL_PICK: &str = "[data-test='plugin-editor'] [data-test='midi-channel']";
 
     /// The cell the channel lands in, the button it draws, and the last of the
@@ -740,7 +740,10 @@ pub async fn a_plugin_parameter_carries_an_address(
         .await?;
 
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
 
     driver
@@ -755,8 +758,8 @@ pub async fn a_plugin_parameter_carries_an_address(
         .click()
         .await?;
 
-    const PARAM: &str = "[data-test='plugin-editor'] .plugin-param";
-    const ADDRESSED: &str = "[data-test='plugin-editor'] .plugin-param[data-control]";
+    const PARAM: &str = "[data-test='plugin-editor'] .livemix-plugin-param";
+    const ADDRESSED: &str = "[data-test='plugin-editor'] .livemix-plugin-param[data-control]";
 
     let rows = driver.find_all(By::Css(PARAM)).await?.len();
     ensure!(rows > 0, "the reverb draws no parameters");
@@ -784,7 +787,7 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     /// by the control it carries: a stereo channel's menu holds a balance knob
     /// beside it, and either would answer to `.rotary` alone.
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -845,8 +848,8 @@ pub async fn a_knob_is_a_slider_that_is_drawn_round(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
-    const BUBBLE: &str = ".rotary[data-control$='/trim'] .rotary-bubble";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
+    const BUBBLE: &str = ".livemix-rotary[data-control$='/trim'] .livemix-rotary-bubble";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -949,7 +952,7 @@ pub async fn a_control_is_put_back_to_its_detent_by_the_keyboard(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -1023,7 +1026,7 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
     const HEADER: &str = "menu menu-header";
 
     driver.wait_page("page-mix").await?;
@@ -1037,7 +1040,7 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     driver.wait_count(MENU, 0).await?;
 
     driver
-        .find_one_by(".context-catcher")
+        .find_one_by(".livemix-context-catcher")
         .await?
         .context_click()
         .await?;
@@ -1053,9 +1056,9 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const KNOBS: &str = ".rotary[data-control]";
-    const CAPTION: &str = ".rotary[data-control] .rotary-label";
-    const CELL_CAPTION: &str = "[data-test='surface-cell'] .rotary-label";
+    const KNOBS: &str = ".livemix-rotary[data-control]";
+    const CAPTION: &str = ".livemix-rotary[data-control] .livemix-rotary-label";
+    const CELL_CAPTION: &str = "[data-test='surface-cell'] .livemix-rotary-label";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -1109,9 +1112,9 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
     const HEADER: &str = "[data-test='control-menu'] menu-header";
-    const HELP: &str = "[data-test='control-menu'] menu-header .form-help";
+    const HELP: &str = "[data-test='control-menu'] menu-header .livemix-form-help";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -1155,9 +1158,9 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
-    const DIAL: &str = ".rotary[data-control$='/trim'] .rotary-dial";
-    const FILLED: &str = ".rotary-fill .rotary-dial";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
+    const DIAL: &str = ".livemix-rotary[data-control$='/trim'] .livemix-rotary-dial";
+    const FILLED: &str = ".livemix-rotary-fill .livemix-rotary-dial";
 
     driver.set_window_size(1400, 1000).await?;
     driver.wait_page("page-mix").await?;
@@ -1216,7 +1219,7 @@ pub async fn a_range_can_be_drawn_as_a_slider(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
     const SLID: &str = "[data-test='control'][data-widget='slider']";
     const SLIDER: &str = "[data-test='control'][data-widget='slider'] slider";
     const CHOOSE: &str = "[data-test='control-widget'][data-choice='slider']";
@@ -1286,8 +1289,9 @@ pub async fn a_bipolar_control_draws_from_its_detent_and_not_from_the_end(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control$='/trim']";
-    const DIAL: &str = "[data-test='surface'] .rotary[data-control$='/trim'] .rotary-dial";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
+    const DIAL: &str =
+        "[data-test='surface'] .livemix-rotary[data-control$='/trim'] .livemix-rotary-dial";
     const SLIDER: &str = "[data-test='control'][data-widget='slider'] slider";
     const TRAVEL: &str = "[data-test='control'][data-widget='slider'] slider-travel";
     const CHOOSE: &str = "[data-test='control-widget'][data-choice='slider']";
@@ -1437,8 +1441,8 @@ pub async fn a_rotary_keeps_unfilled_travel_visible_in_both_themes(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const TRIM: &str = ".rotary[data-control$='/trim']";
-    const DIAL: &str = "[data-test='surface'] .rotary-dial";
+    const TRIM: &str = ".livemix-rotary[data-control$='/trim']";
+    const DIAL: &str = "[data-test='surface'] .livemix-rotary-dial";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -1655,7 +1659,7 @@ pub async fn a_surfaces_settings_are_behind_its_cog(
     const COG: &str = "[data-test='surface-settings']";
     const WINDOW: &str = "[data-window^='surface-settings:']";
     const NAME: &str = "[data-test='surface-name']";
-    const TAB: &str = "[data-tab^='surface:'] .tab-text";
+    const TAB: &str = "[data-tab^='surface:'] .livemix-tab-text";
     const ROW: &str = "[data-test='surfaces-open']";
 
     driver.wait_page("page-mix").await?;
@@ -1686,7 +1690,7 @@ pub async fn a_surfaces_settings_are_behind_its_cog(
 /// changes colour under the pointer; the button is what the pointer has to be
 /// on for it to.
 const SURFACE_REMOVE: &str = "[data-test='surface-remove']";
-const SURFACE_REMOVE_GLYPH: &str = "[data-test='surface-remove'] .surface-remove-glyph";
+const SURFACE_REMOVE_GLYPH: &str = "[data-test='surface-remove'] .livemix-surface-remove-glyph";
 
 /// **The bin's glyph reads against the ground it is standing on once the
 /// pointer is on it.** Hovering the bin fills it with `--danger-color`, so the
@@ -1781,7 +1785,10 @@ pub async fn an_effects_switch_is_worked_from_a_surface(
         .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
         .await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
     driver
         .press_nth("[data-test='plugin-pick'][data-kind='builtin:reverb']", 0)

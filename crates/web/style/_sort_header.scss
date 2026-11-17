@@ -1,11 +1,12 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 $sort-modified-width: 5rem;
 $sort-size-width: 3.75rem;
 $sort-gap: $padding + $padding-xs;
 
-.sort-header {
+.livemix-sort-header {
     position: sticky;
     top: 0;
     z-index: 1;
@@ -17,14 +18,14 @@ $sort-gap: $padding + $padding-xs;
     @include section-label;
 }
 
-.sort-header.lead-press { --sort-lead: #{$row-press-height + $padding + $padding-xs}; }
-.sort-header.lead-press-nested { --sort-lead: #{$row-press-height + $padding + $padding-xs + $padding-sm}; }
-.sort-header.lead-glyph { --sort-lead: #{$glyph-size + $padding + $padding-xs}; }
-.sort-header.lead-text { --sort-lead: #{$padding-lg - $window-inset}; }
-.sort-header.trail-press { --sort-trail: #{$row-press-height + $padding + $padding-xs}; }
-.sort-header.trail-text { --sort-trail: #{$padding-sm - $window-inset}; }
+.livemix-sort-header.livemix-lead-press { --sort-lead: #{$row-press-height + $padding + $padding-xs}; }
+.livemix-sort-header.livemix-lead-press-nested { --sort-lead: #{$row-press-height + $padding + $padding-xs + $padding-sm}; }
+.livemix-sort-header.livemix-lead-glyph { --sort-lead: #{$glyph-size + $padding + $padding-xs}; }
+.livemix-sort-header.livemix-lead-text { --sort-lead: #{$padding-lg - $window-inset}; }
+.livemix-sort-header.livemix-trail-press { --sort-trail: #{$row-press-height + $padding + $padding-xs}; }
+.livemix-sort-header.livemix-trail-text { --sort-trail: #{$padding-sm - $window-inset}; }
 
-.sort-heading {
+.livemix-sort-heading {
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -49,32 +50,32 @@ $sort-gap: $padding + $padding-xs;
         color: $text-color;
     }
 
-    &.active {
+    &.livemix-active {
         color: $text-color;
     }
 }
 
-.sort-arrow {
+.livemix-sort-arrow {
     width: 12px;
     height: 12px;
     flex-shrink: 0;
 }
 
-.sort-heading-label {
+.livemix-sort-heading-label {
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.sort-heading-name {
+.livemix-sort-heading-name {
     flex: 1;
     justify-content: flex-start;
     padding-inline-start: var(--sort-lead, 0px);
 }
 
-.sort-heading-modified, .sort-cell-modified { flex: 0 0 $sort-modified-width; }
-.sort-heading-size, .sort-cell-size { flex: 0 0 $sort-size-width; }
+.livemix-sort-heading-modified, .livemix-sort-cell-modified { flex: 0 0 $sort-modified-width; }
+.livemix-sort-heading-size, .livemix-sort-cell-size { flex: 0 0 $sort-size-width; }
 
-.sort-cell {
+.livemix-sort-cell {
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -85,4 +86,5 @@ $sort-gap: $padding + $padding-xs;
     font-variant-numeric: tabular-nums;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
 }

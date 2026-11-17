@@ -5,6 +5,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::{Locale, Phrases};
 use crate::ui::{ContextMenu, MenuItem};
@@ -37,7 +38,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
         <>
             <button
                 ref={anchor.clone()}
-                class="lang-select"
+                class={class::LANG_SELECT}
                 title={current.label()}
                 onclick={on_toggle}
             >
@@ -59,7 +60,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
                         html! {
                             <MenuItem {active} onclick={on_click}>
-                                <flag code={lang.flag()} class="menu-glyph" />
+                                <flag code={lang.flag()} class={class::MENU_GLYPH} />
                                 <span>{lang.label()}</span>
                             </MenuItem>
                         }

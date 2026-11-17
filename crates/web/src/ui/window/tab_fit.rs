@@ -14,6 +14,7 @@
 use web_sys::{Element, HtmlElement, WheelEvent};
 use yew::{Callback, NodeRef};
 
+use crate::class;
 use crate::ui::SizeWatch;
 
 /// How much of each tab a row shows.
@@ -42,8 +43,8 @@ impl TabFit {
     pub(super) fn class(self) -> Option<&'static str> {
         match self {
             TabFit::Named => None,
-            TabFit::FrontNamed => Some("tabs-front-named"),
-            TabFit::Glyphs => Some("tabs-glyphs"),
+            TabFit::FrontNamed => Some(class::TABS_FRONT_NAMED),
+            TabFit::Glyphs => Some(class::TABS_GLYPHS),
         }
     }
 }
@@ -122,8 +123,8 @@ impl Hidden {
     /// The classes the row wears for the ends it fades at.
     pub(super) fn classes(self) -> [Option<&'static str>; 2] {
         [
-            self.start.then_some("tabs-hidden-start"),
-            self.end.then_some("tabs-hidden-end"),
+            self.start.then_some(class::TABS_HIDDEN_START),
+            self.end.then_some(class::TABS_HIDDEN_END),
         ]
     }
 
@@ -228,7 +229,7 @@ fn look(strip: &HtmlElement) -> (Seen, bool) {
 
 /// Scroll the row so the tab that is up stands wholly inside it.
 fn reveal(strip: &HtmlElement) {
-    let Ok(Some(up)) = strip.query_selector(":scope > .tab.active") else {
+    let Ok(Some(up)) = strip.query_selector(":scope > .livemix-tab.livemix-active") else {
         return;
     };
 

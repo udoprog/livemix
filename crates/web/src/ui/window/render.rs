@@ -11,6 +11,7 @@ use super::{
     SessionId, Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind,
     WindowManager, args, classes, controllers, html, menu_key, nodes,
 };
+use crate::class;
 use plinth::{Align, Gap, Justify, cluster, stack};
 
 impl WindowManager {
@@ -38,7 +39,7 @@ impl WindowManager {
 
                 html! {
                     <MenuItem {test} {onclick}>
-                        <icon name={icon} class="menu-glyph" aria-hidden="true" />
+                        <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
                         <span>{label}</span>
                     </MenuItem>
                 }
@@ -256,7 +257,7 @@ impl WindowManager {
                 }
                 None => match self.aim_of(WindowKind::Config, |ui| ui.config_target) {
                     Some(gone) => html! {
-                        <p class="empty-page" data-test="config-gone">
+                        <p class={class::EMPTY_PAGE} data-test="config-gone">
                             {self.l10n.msg(
                                 "config-gone",
                                 &args([("noun", self.l10n.text(gone.noun()).to_string())]),
@@ -264,7 +265,7 @@ impl WindowManager {
                         </p>
                     },
                     None => html! {
-                        <p class="empty-page">{self.l10n.text("config-empty")}</p>
+                        <p class={class::EMPTY_PAGE}>{self.l10n.text("config-empty")}</p>
                     },
                 },
             },
@@ -326,7 +327,7 @@ impl WindowManager {
                     }
                 }
                 None => html! {
-                    <p class="empty-page">{self.l10n.text("session-empty")}</p>
+                    <p class={class::EMPTY_PAGE}>{self.l10n.text("session-empty")}</p>
                 },
             },
         }
@@ -404,7 +405,7 @@ impl WindowManager {
 
                     html! {
                         <div
-                            class={classes!("window-resize-handle", format!("window-resize-{edge}"))}
+                            class={classes!(class::WINDOW_RESIZE_HANDLE, format!("livemix-window-resize-{edge}"))}
                             {onmousedown}
                         />
                     }
@@ -416,9 +417,9 @@ impl WindowManager {
 
         let title = tabs.is_none().then(|| {
             html! {
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "window-title-lone")}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::WINDOW_TITLE_LONE)}>
                     {self.window_icon(kind)}
-                    <span class="window-title-text lone">{self.window_title(kind)}</span>
+                    <span class={classes!(class::WINDOW_TITLE_TEXT, class::LONE)}>{self.window_title(kind)}</span>
                 </div>
             }
         });
@@ -431,20 +432,20 @@ impl WindowManager {
         let (class, style) = if ui.maximized || narrowed {
             (
                 classes!(
-                    "window",
+                    class::WINDOW,
                     stack(Gap::None),
-                    "window-maximized",
-                    dragging.then_some("window-dragging"),
+                    class::WINDOW_MAXIMIZED,
+                    dragging.then_some(class::WINDOW_DRAGGING),
                 ),
                 None,
             )
         } else if ui.floating {
             (
                 classes!(
-                    "window",
+                    class::WINDOW,
                     stack(Gap::None),
-                    "window-floating",
-                    dragging.then_some("window-dragging"),
+                    class::WINDOW_FLOATING,
+                    dragging.then_some(class::WINDOW_DRAGGING),
                 ),
                 Some(format!(
                     "left: {}px; top: {}px; width: {}px; height: {}px; z-index: {};",
@@ -458,9 +459,9 @@ impl WindowManager {
         } else {
             (
                 classes!(
-                    "window",
+                    class::WINDOW,
                     stack(Gap::None),
-                    dragging.then_some("window-dragging")
+                    dragging.then_some(class::WINDOW_DRAGGING)
                 ),
                 share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
@@ -479,7 +480,7 @@ impl WindowManager {
 
         let close = html! {
             <InlineToggle
-                class="window-btn"
+                class={class::WINDOW_BTN}
                 title={self.l10n.text("window-close")}
                 test="window-close"
                 onclick={on_close}
@@ -491,7 +492,7 @@ impl WindowManager {
         let restore = self.misplaced(kind, &ui).then(|| {
             html! {
                 <InlineToggle
-                    class="window-btn"
+                    class={class::WINDOW_BTN}
                     title={self.l10n.text("window-restore-layout")}
                     test="restore-layout"
                     onclick={on_restore}
@@ -509,12 +510,12 @@ impl WindowManager {
                 style={style}
                 ref={self.window_ref(id)}
             >
-                <div class={classes!(stack(Gap::None), "window-panel")} onmousedown={on_focus}>
+                <div class={classes!(stack(Gap::None), class::WINDOW_PANEL)} onmousedown={on_focus}>
                     <div
                         class={classes!(
                             cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
-                            "window-title",
-                            joining.then_some("window-joining"))}
+                            class::WINDOW_TITLE,
+                            joining.then_some(class::WINDOW_JOINING))}
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
                         onauxclick={on_aux_close}
@@ -529,13 +530,13 @@ impl WindowManager {
                         {tabs}
 
                         <span
-                            class="actions window-actions"
+                            class={classes!(class::ACTIONS, class::WINDOW_ACTIONS)}
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                             onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
                             {restore}
                             <InlineToggle
-                                class="window-btn"
+                                class={class::WINDOW_BTN}
                                 pressed={ui.floating}
                                 test="window-float"
                                 title={toggle_title}
@@ -545,7 +546,7 @@ impl WindowManager {
                             </InlineToggle>
                             if !narrowed {
                             <InlineToggle
-                                class={classes!("window-btn", ui.maximized.then_some("active"))}
+                                class={classes!(class::WINDOW_BTN, ui.maximized.then_some(class::ACTIVE))}
                                 pressed={ui.maximized}
                                 test="window-maximize"
                                 title={self.l10n.text(if ui.maximized {
@@ -589,7 +590,7 @@ impl WindowManager {
 
         html! {
             <icon
-                name={kind.icon()} class="window-glyph"
+                name={kind.icon()} class={class::WINDOW_GLYPH}
                 {style}
                 aria-hidden="true" />
         }
@@ -947,9 +948,9 @@ impl WindowManager {
             .and_then(|drag| self.kind(drag.id))
             .map(|kind| {
                 html! {
-                    <div key="tab-ghost" class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "tab", "tab-ghost")} aria-hidden="true">
+                    <div key="tab-ghost" class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TAB, class::TAB_GHOST)} aria-hidden="true">
                         {self.window_icon(kind)}
-                        <span class="tab-text">{self.window_title(kind)}</span>
+                        <span class={class::TAB_TEXT}>{self.window_title(kind)}</span>
                     </div>
                 }
             });
@@ -1011,7 +1012,7 @@ impl WindowManager {
             let close = html! {
                 <button
                     type="button"
-                    class="tab-close"
+                    class={class::TAB_CLOSE}
                     title={self.l10n.text("window-close")}
                     data-test="tab-close"
                     onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -1032,9 +1033,9 @@ impl WindowManager {
                     ref={self.tab_ref(id)}
                     class={classes!(
                         cluster(Gap::Normal, Justify::Start, Align::Center, false, false),
-                        "tab",
-                        (front == Some(id)).then_some("active"),
-                        (carried == Some(id)).then_some("tab-dragging"))}
+                        class::TAB,
+                        (front == Some(id)).then_some(class::ACTIVE),
+                        (carried == Some(id)).then_some(class::TAB_DRAGGING))}
                     aria-selected={(front == Some(id)).to_string()}
                     data-tab={self.window_key(kind)}
                     title={self.window_title(kind)}
@@ -1048,7 +1049,7 @@ impl WindowManager {
                     {onclick}
                 >
                     {self.window_icon(kind)}
-                    <span class="tab-text">{self.window_title(kind)}</span>
+                    <span class={class::TAB_TEXT}>{self.window_title(kind)}</span>
                     {close}
                 </div>
             });
@@ -1070,7 +1071,7 @@ impl WindowManager {
                 ref={strip.clone()}
                 class={classes!(
                     cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
-                    "window-tabs",
+                    class::WINDOW_TABS,
                     fit.and_then(|fit| fit.class()),
                     hidden.classes())}
                 role="tablist"

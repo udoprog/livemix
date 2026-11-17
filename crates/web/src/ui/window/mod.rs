@@ -15,6 +15,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 #[cfg(test)]
 use crate::components::FIRST_VIEW;
 use crate::components::controllers;
@@ -1425,9 +1426,9 @@ impl WindowManager {
                     Some(WindowKind::Surface(_) | WindowKind::Tracks)
                 );
                 element.set_class_name(if flush {
-                    "window-body flush"
+                    "livemix-window-body livemix-flush"
                 } else {
-                    "window-body"
+                    class::WINDOW_BODY
                 });
                 element
             })
@@ -1451,7 +1452,7 @@ impl WindowManager {
                     .expect("a document")
                     .create_element("div")
                     .expect("a div element");
-                element.set_class_name("window-bar-menus");
+                element.set_class_name(class::WINDOW_BAR_MENUS);
 
                 let host = element.clone();
                 let watch = Closure::<dyn FnMut()>::new(move || sync_bar(&host));
@@ -3500,7 +3501,7 @@ impl Component for WindowManager {
             Some(html! {
                 <div
                     key="drag-catcher"
-                    class="window-drag-catcher"
+                    class={class::WINDOW_DRAG_CATCHER}
                     onmousemove={ctx.link().callback(Msg::DragMove)}
                     onmouseup={ctx.link().callback(|_| Msg::DragEnd(true))}
                     onmouseleave={ctx.link().callback(|_| Msg::DragEnd(false))}
@@ -3515,7 +3516,7 @@ impl Component for WindowManager {
             Some(html! {
                 <div
                     key="drag-catcher"
-                    class={classes!("window-drag-catcher", format!("window-resizing-{edge}"))}
+                    class={classes!(class::WINDOW_DRAG_CATCHER, format!("livemix-window-resizing-{edge}"))}
                     onmousemove={ctx.link().callback(Msg::ResizeMove)}
                     onmouseup={ctx.link().callback(|_| Msg::ResizeEnd)}
                     onmouseleave={ctx.link().callback(|_| Msg::ResizeEnd)}
@@ -3525,7 +3526,7 @@ impl Component for WindowManager {
             Some(html! {
                 <div
                     key="drag-catcher"
-                    class="window-drag-catcher window-resizing-west"
+                    class={classes!(class::WINDOW_DRAG_CATCHER, class::WINDOW_RESIZING_WEST)}
                     onmousemove={ctx.link().callback(Msg::DockResizeMove)}
                     onmouseup={ctx.link().callback(|_| Msg::DockResizeEnd)}
                     onmouseleave={ctx.link().callback(|_| Msg::DockResizeEnd)}
@@ -3536,7 +3537,7 @@ impl Component for WindowManager {
                 html! {
                     <div
                         key="drag-catcher"
-                        class="window-drag-catcher window-resizing-south"
+                        class={classes!(class::WINDOW_DRAG_CATCHER, class::WINDOW_RESIZING_SOUTH)}
                         onmousemove={ctx.link().callback(Msg::StackResizeMove)}
                         onmouseup={ctx.link().callback(|_| Msg::StackResizeEnd)}
                         onmouseleave={ctx.link().callback(|_| Msg::StackResizeEnd)}
@@ -3595,7 +3596,7 @@ impl Component for WindowManager {
                 html! {
                     <div
                         key="drop-region"
-                        class="window-dock-drop-region"
+                        class={class::WINDOW_DOCK_DROP_REGION}
                         style={divided.then(|| format!("flex: 0 0 {share}%;"))}
                     />
                 }
@@ -3637,12 +3638,12 @@ impl Component for WindowManager {
                         <div
                             key={format!("seam-{index}")}
                             class={classes!(
-                                "window-stack-seam",
+                                class::WINDOW_STACK_SEAM,
                                 self.stack_resize
                                     .is_some_and(|resize| {
                                         resize.side == side && resize.index == index
                                     })
-                                    .then_some("window-stack-seam-active"),
+                                    .then_some(class::WINDOW_STACK_SEAM_ACTIVE),
                             )}
                             title={self.l10n.text("window-resize-stack")}
                             onmousedown={ctx.link().callback(move |e: MouseEvent| {
@@ -3679,7 +3680,7 @@ impl Component for WindowManager {
 
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    <div key={format!("dock-{side}")} class={classes!(stack(Gap::Tight), "window-dock", side.class())} style={style}>
+                    <div key={format!("dock-{side}")} class={classes!(stack(Gap::Tight), class::WINDOW_DOCK, side.class())} style={style}>
                         { for nodes }
                     </div>
                 }
@@ -3696,11 +3697,11 @@ impl Component for WindowManager {
                     <div
                         key={format!("seam-{side}")}
                         class={classes!(
-                            "window-dock-seam",
+                            class::WINDOW_DOCK_SEAM,
                             side.seam_class(),
                             self.dock_resize
                                 .is_some_and(|resize| resize.side == side)
-                                .then_some("window-dock-seam-active"),
+                                .then_some(class::WINDOW_DOCK_SEAM_ACTIVE),
                         )}
                         title={self.l10n.text("window-resize-dock")}
                         onmousedown={ctx.link().callback(move |e: MouseEvent| {
@@ -3729,19 +3730,19 @@ impl Component for WindowManager {
                 html! {
                     <div
                         key="ghost"
-                        class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "window-ghost")}
+                        class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::WINDOW_GHOST)}
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >
                         {self.window_icon(kind)}
-                        <span class="tab-text">{self.window_title(kind)}</span>
+                        <span class={class::TAB_TEXT}>{self.window_title(kind)}</span>
                     </div>
                 }
             });
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "workspace-row")} ref={self.row_ref.clone()}>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::WORKSPACE_ROW)} ref={self.row_ref.clone()}>
                 { left }
-                <div key="center" class={classes!(cluster(Gap::None, Justify::Start, Align::Stretch, false, false), "workspace-center")}>
+                <div key="center" class={classes!(cluster(Gap::None, Justify::Start, Align::Stretch, false, false), class::WORKSPACE_CENTER)}>
                     { left_seam }
                     { center }
                     { right_seam }
@@ -5052,5 +5053,5 @@ fn sync_bar(host: &web_sys::Element) {
 
     let _ = bar
         .class_list()
-        .toggle_with_force("bare", host.child_element_count() == 0);
+        .toggle_with_force(class::BARE, host.child_element_count() == 0);
 }

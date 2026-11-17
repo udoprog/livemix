@@ -53,8 +53,8 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 
     driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
-    driver.wait_count("strip meters .meter", 12).await?;
-    driver.wait_count("strip meters.mono", 0).await?;
+    driver.wait_count("strip meters .livemix-meter", 12).await?;
+    driver.wait_count("strip meters.livemix-mono", 0).await?;
 
     let mut bands = Vec::new();
 

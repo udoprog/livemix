@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.offscreen {
+@layer utilities {
+.livemix-offscreen {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -14,32 +15,32 @@
     white-space: nowrap;
 }
 
-.truncate {
+.livemix-truncate {
     @include truncate;
 }
 
-.contain {
+.livemix-contain {
     min-width: 0;
     max-width: 100%;
 }
 
-.indent {
+.livemix-indent {
     padding-inline-start: $padding-xl;
 }
 
-.fixed {
+.livemix-fixed {
     flex: 0 0 auto;
 }
 
-icon.primary {
+icon.livemix-primary {
     --icon-color: #{$primary-color};
 }
 
-icon.success {
+icon.livemix-success {
     --icon-color: #{$success-color};
 }
 
-icon.danger {
+icon.livemix-danger {
     --icon-color: #{$danger-color};
 
     menu-item:not(:hover) > & {
@@ -47,17 +48,17 @@ icon.danger {
     }
 }
 
-icon.inline {
+icon.livemix-inline {
     width: 0.9rem;
     height: 0.9rem;
     margin-inline-end: $padding-sm;
 }
 
-icon.hint {
+icon.livemix-hint {
     --icon-color: #{$hint-color};
 }
 
-icon.warning {
+icon.livemix-warning {
     --icon-color: #{$warning-color};
 }
 
@@ -69,4 +70,5 @@ icon.warning {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
     }
+}
 }

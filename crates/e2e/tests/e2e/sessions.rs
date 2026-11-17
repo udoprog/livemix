@@ -23,7 +23,7 @@ const MIX_WINDOW: &str = "[data-window^='mix:']";
 /// name up, and the picker's own reading of the session being looked through.
 const SESSION_NAME: &str = "[data-test='session-name']";
 const SESSION_NAME_RESET: &str = "[data-test='session-name-reset']";
-const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
+const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .livemix-session-name";
 
 /// Removing a session: the window's File menu, the press inside it that arms
 /// the removal, the one that means it, and the line of the confirmation that
@@ -36,9 +36,9 @@ const CONFIRM_COST: &str = "menu [data-test='confirm-cost']";
 
 /// Every session on offer in the picker, and the two halves of one option: the
 /// button that joins it, marked when it is the one being looked through.
-const SESSION_OPTIONS: &str = ".session-option";
-const SESSION_JOIN_CURRENT: &str = ".session-join.active";
-const SESSION_JOIN_OTHER: &str = ".session-join:not(.active)";
+const SESSION_OPTIONS: &str = ".livemix-session-option";
+const SESSION_JOIN_CURRENT: &str = ".livemix-session-join.livemix-active";
+const SESSION_JOIN_OTHER: &str = ".livemix-session-join:not(.livemix-active)";
 
 /// The way into a session's settings from its row, the glyph on it, and the one
 /// on the toolbar button. The glyphs are what the colouring is read off: an
@@ -51,7 +51,7 @@ const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] icon";
 /// through -- the one way to open the session window on a subject other than
 /// the one this client has joined.
 const SESSION_CONFIGURE_OTHER: &str =
-    ".session-option:not(.active) [data-test='session-configure']";
+    ".livemix-session-option:not(.livemix-active) [data-test='session-configure']";
 
 /// The session window's own raw-settings square, offered only when the
 /// window's subject is the session this client has joined -- `RawTarget::Session`
@@ -77,7 +77,7 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 /// so it is the session's, which makes the titlebar the cheapest place to read
 /// whether a session-scoped setting actually moved with the join.
 const MIX_NAME: &str = "[data-test='mix-name']";
-const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
+const MIX_TITLE: &str = "[data-window^='mix:'] .livemix-window-title-text";
 
 /// Naming a mixer happens in its settings window now, reached through the cog
 /// in the mixer window's titlebar.
@@ -735,7 +735,7 @@ pub async fn a_crowded_session_pickers_rows_keep_their_height(
     driver.find_one_by(SESSION_SELECT).await?.click().await?;
     driver.wait_count(SESSION_OPTIONS, 12).await?;
 
-    let menu = driver.find_one_by(".session-menu").await?;
+    let menu = driver.find_one_by(".livemix-session-menu").await?;
     let scroll_height = menu.prop("scrollHeight").await?.parse::<f64>()?;
     let client_height = menu.prop("clientHeight").await?.parse::<f64>()?;
 

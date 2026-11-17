@@ -2,6 +2,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 range-strip {
     position: absolute;
     display: block;
@@ -22,7 +23,7 @@ range-strip {
         inset: (-$range-strip-reach) 0;
     }
 
-    &.vertical {
+    &.livemix-vertical {
         top: 0;
         bottom: 0;
         left: auto;
@@ -35,58 +36,58 @@ range-strip {
         }
     }
 
-    &.editing {
+    &.livemix-editing {
         pointer-events: auto;
         cursor: ew-resize;
 
         outline: 1px solid $meter-midi-color;
         outline-offset: 2px;
 
-        &:not(.round) {
+        &:not(.livemix-round) {
             inset: 0;
             width: auto;
             height: auto;
             background: none;
         }
 
-        &:not(.round)::before {
+        &:not(.livemix-round)::before {
             inset: 0;
         }
 
-        &:not(.round)::after {
+        &:not(.livemix-round)::after {
             content: '';
             position: absolute;
             border-radius: $range-strip-size;
             background: theme.fade($text-color, 85%);
         }
 
-        &.vertical:not(.round)::after {
+        &.livemix-vertical:not(.livemix-round)::after {
             top: 0;
             bottom: 0;
             right: 0;
             width: $range-strip-size;
         }
 
-        &:not(.vertical):not(.round)::after {
+        &:not(.livemix-vertical):not(.livemix-round)::after {
             left: 0;
             right: 0;
             bottom: 0;
             height: $range-strip-size;
         }
 
-        &.vertical:not(.round) > range-span {
+        &.livemix-vertical:not(.livemix-round) > range-span {
             left: auto;
             right: 0;
             width: $range-strip-size;
         }
 
-        &:not(.vertical):not(.round) > range-span {
+        &:not(.livemix-vertical):not(.livemix-round) > range-span {
             top: auto;
             bottom: 0;
             height: $range-strip-size;
         }
 
-        &.vertical {
+        &.livemix-vertical {
             cursor: ns-resize;
         }
 
@@ -106,7 +107,7 @@ range-span {
     top: 0;
     bottom: 0;
 
-    range-strip.vertical > & {
+    range-strip.livemix-vertical > & {
         left: 0;
         right: 0;
         top: auto;
@@ -114,7 +115,7 @@ range-span {
     }
 }
 
-range-strip.round {
+range-strip.livemix-round {
     inset: -$range-strip-reach;
 
     height: auto;
@@ -127,7 +128,7 @@ range-strip.round {
     }
 }
 
-range-strip.round > range-span {
+range-strip.livemix-round > range-span {
     inset: 0;
     border-radius: 50%;
 
@@ -153,7 +154,7 @@ range-strip[data-movable='true'] {
     }
 }
 
-range-strip.editing > range-span {
+range-strip.livemix-editing > range-span {
     box-shadow: 0 0 0 1px $primary-color;
 }
 
@@ -165,4 +166,5 @@ range-strip[data-inverted='true'] > range-span {
         theme.fade($primary-color, 45%) 3px,
         theme.fade($primary-color, 45%) 6px
     );
+}
 }

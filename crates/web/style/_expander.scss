@@ -1,26 +1,27 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.expander + .expander,
-.form-rule + .expander {
+@layer components {
+.livemix-expander + .livemix-expander,
+.livemix-form-rule + .livemix-expander {
     border-top: $ring-width solid $border-color;
 }
 
-.expander {
+.livemix-expander {
     grid-column: 1 / -1;
     min-width: 0;
 }
 
-.expander-toggle {
+.livemix-expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
 }
 
-icon.expander-toggle-icon {
+icon.livemix-expander-toggle-icon {
     height: 1em;
 }
 
-.expander-body {
+.livemix-expander-body {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
@@ -29,8 +30,9 @@ icon.expander-toggle-icon {
     padding-bottom: $padding;
 }
 
-.expander-body > .form-hint,
-.expander-body > .form-wide,
-.expander-body > .expander {
+.livemix-expander-body > .livemix-form-hint,
+.livemix-expander-body > .livemix-form-wide,
+.livemix-expander-body > .livemix-expander {
     grid-column: 1 / -1;
+}
 }

@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, Number, Select};
 use crate::l10n::Phrases;
 use crate::ui::Help;
@@ -16,7 +17,7 @@ pub(crate) const NARROW_BELOW: f64 = 30.0 * 16.0;
 /// beside its label. Both windows holding one read it from here, so a value
 /// that drops in the settings drops in a strip's settings at the same width.
 pub(crate) fn class(narrow: bool) -> Classes {
-    classes!("form", narrow.then_some("narrow"))
+    classes!(class::FORM, narrow.then_some(class::NARROW))
 }
 
 /// The class a form wears whose rows read a value back beside their control:
@@ -25,7 +26,7 @@ pub(crate) fn class(narrow: bool) -> Classes {
 /// grid as every other form is what puts their labels on the same line as the
 /// name and the routing above and below them.
 pub(crate) fn measured() -> Classes {
-    classes!("form", "measured")
+    classes!(class::FORM, class::MEASURED)
 }
 
 /// One named setting, restored to `reset` by a double-click anywhere in it.
@@ -72,7 +73,7 @@ pub(crate) fn switched_with_mark(
     control: Html,
     reset: Option<Callback<()>>,
 ) -> Html {
-    field(l10n, label, mark, control, reset, Some("switch"))
+    field(l10n, label, mark, control, reset, Some(class::SWITCH))
 }
 
 fn field(
@@ -92,8 +93,8 @@ fn field(
     };
 
     html! {
-        <div class={classes!("form-field", kind)} data-test={format!("setting-{label}")} {title} {ondblclick}>
-            <label class="form-label">
+        <div class={classes!(class::FORM_FIELD, kind)} data-test={format!("setting-{label}")} {title} {ondblclick}>
+            <label class={class::FORM_LABEL}>
                 {l10n.text(label)}
                 {mark}
             </label>
@@ -130,7 +131,7 @@ pub(crate) fn heading_with_test(l10n: &Phrases, key: &str, test: &str, help: Opt
 /// rather than resolved from it.
 pub(crate) fn named_heading(label: AttrValue, help: Option<Html>) -> Html {
     html! {
-        <h3 class="form-heading">
+        <h3 class={class::FORM_HEADING}>
             {label}
             {help}
         </h3>
@@ -140,7 +141,7 @@ pub(crate) fn named_heading(label: AttrValue, help: Option<Html>) -> Html {
 /// [`named_heading`] with a fixed selector to hook a test to.
 pub(crate) fn named_heading_with_test(label: AttrValue, test: &str, help: Option<Html>) -> Html {
     html! {
-        <h3 class="form-heading" data-test={test.to_string()}>
+        <h3 class={class::FORM_HEADING} data-test={test.to_string()}>
             {label}
             {help}
         </h3>
@@ -167,8 +168,8 @@ pub(crate) fn closing_reading(label: AttrValue, value: Html) -> Html {
 
 fn reading_row(label: AttrValue, value: Html, closing: bool) -> Html {
     html! {
-        <div class={classes!("form-field", "reading", closing.then_some("closing"))}>
-            <span class="form-label">{label}</span>
+        <div class={classes!(class::FORM_FIELD, class::READING, closing.then_some(class::CLOSING))}>
+            <span class={class::FORM_LABEL}>{label}</span>
             {value}
         </div>
     }

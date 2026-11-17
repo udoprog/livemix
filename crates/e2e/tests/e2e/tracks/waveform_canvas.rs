@@ -64,7 +64,7 @@ async fn close_import_config(driver: &TestDriver) -> Result<()> {
 /// rectangle -- would otherwise satisfy a check that only looked for
 /// non-negative drawn pixels in every sampled column.
 async fn waveform_drawn_without_a_gap(driver: &TestDriver, columns: usize) -> Result<bool> {
-    let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+    let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
         return Ok(false);
     };
 
@@ -140,7 +140,7 @@ impl Drawn {
 }
 
 async fn drawn(driver: &TestDriver) -> Result<Drawn> {
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let size = driver.canvas_size(&canvas).await?;
     let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
     let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
@@ -202,7 +202,7 @@ pub async fn a_long_recordings_waveform_draws_past_its_former_incomplete_prefix(
         .snapshot("waveform-canvas-long-recording-far-end")
         .await?;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let columns = driver.canvas_columns(&canvas, 128).await?;
     ensure!(
         columns.iter().all(|&(_, top, _)| top >= 0.0),
@@ -318,7 +318,7 @@ async fn settled_columns(driver: &TestDriver, len: u64) -> Result<Vec<(f64, f64)
         .wait_until(
             format!("the waveform to settle at {len} frames"),
             async || {
-                let canvas = driver.find_one_by(".tracks-wave").await?;
+                let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
 
                 if canvas.attr("data-visible-end").await? != len.to_string()
                     || canvas
@@ -391,7 +391,7 @@ pub async fn a_growing_take_redraws_nothing_it_already_drew(
     resize(session, snippet_id, len).await?;
     let mut before = settled_columns(driver, len).await?;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let size = driver.canvas_size(&canvas).await?;
     let step = (len as f64 / size.css_width * 0.3) as u64;
     ensure!(step > 0, "a third of a pixel is no frames at {size:?}");
@@ -444,7 +444,7 @@ pub async fn a_narrow_and_a_wide_waveform_both_draw_without_gaps(
     driver.snapshot("waveform-canvas-docked-narrow").await?;
 
     let narrow_bucket: u32 = driver
-        .find_one_by(".tracks-wave")
+        .find_one_by(".livemix-tracks-wave")
         .await?
         .attr("data-peak-bucket")
         .await?
@@ -461,7 +461,7 @@ pub async fn a_narrow_and_a_wide_waveform_both_draw_without_gaps(
     driver.snapshot("waveform-canvas-wide").await?;
 
     let wide_bucket: u32 = driver
-        .find_one_by(".tracks-wave")
+        .find_one_by(".livemix-tracks-wave")
         .await?
         .attr("data-peak-bucket")
         .await?
@@ -504,7 +504,7 @@ pub async fn a_waveform_canvas_matches_its_box_and_device_pixel_ratio(
             .wait_until(
                 "the waveform canvas's backing buffer to catch up with its box",
                 async || {
-                    let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                    let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
                         return Ok(false);
                     };
                     let Ok(size) = driver.canvas_size(&canvas).await else {
@@ -525,7 +525,7 @@ pub async fn a_waveform_canvas_matches_its_box_and_device_pixel_ratio(
             })
             .await?;
 
-        let canvas = driver.find_one_by(".tracks-wave").await?;
+        let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
         let size = driver.canvas_size(&canvas).await?;
 
         // Run with E2E_SCALE=2 (or any other ratio) to exercise this on an
@@ -675,7 +675,7 @@ pub async fn zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to(
     );
 
     let columns = driver
-        .canvas_columns(&driver.find_one_by(".tracks-wave").await?, 128)
+        .canvas_columns(&driver.find_one_by(".livemix-tracks-wave").await?, 128)
         .await?;
 
     ensure!(
@@ -740,7 +740,7 @@ pub async fn zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to(
         .await?;
 
     let before = drawn(driver).await?;
-    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let lane = driver.find_one_by(".livemix-tracks-timeline").await?;
     let width = lane.rect().await?.width;
 
     driver.wheel_across(&lane, width * 3.0).await?;
@@ -772,7 +772,7 @@ pub async fn zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to(
     driver.snapshot("waveform-canvas-after-a-pan").await?;
 
     let columns = driver
-        .canvas_columns(&driver.find_one_by(".tracks-wave").await?, 64)
+        .canvas_columns(&driver.find_one_by(".livemix-tracks-wave").await?, 64)
         .await?;
 
     ensure!(
@@ -841,18 +841,21 @@ const COVERING_MAXIMIZE: &str = "[data-window='settings'] [data-test='window-max
 /// canvas sitting there correctly all along.
 async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result<()> {
     driver.reload().await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
     ensure!(
-        !driver.find_all(By::Css(".tracks-wave")).await?.is_empty(),
-        "at {at} a maximized window left no .tracks-wave in the document at \
+        !driver
+            .find_all(By::Css(".livemix-tracks-wave"))
+            .await?
+            .is_empty(),
+        "at {at} a maximized window left no .livemix-tracks-wave in the document at \
          all, so the covered canvas of card 9c4794ef cannot arise this way -- \
          the sighting read a real bounding box off one"
     );
 
     driver
         .wait_until("the covered waveform to receive its peaks", async || {
-            let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+            let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
                 return Ok(false);
             };
             Ok(!canvas
@@ -867,7 +870,7 @@ async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result
         .wait_until(
             "the covered waveform canvas's buffer to catch up with its box",
             async || {
-                let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
                     return Ok(false);
                 };
                 let Ok(size) = driver.canvas_size(&canvas).await else {
@@ -882,7 +885,7 @@ async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result
         )
         .await;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let size = driver.canvas_size(&canvas).await?;
 
     tracing::info!(?size, at, "the covered waveform canvas");
@@ -961,7 +964,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
     driver.open_window(COVERING_WINDOW).await?;
     driver.wait_count("[data-window='settings']", 1).await?;
     driver.press_nth(COVERING_MAXIMIZE, 0).await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
     covered_buffer_matches_its_box(driver, "1600x1000").await?;
     driver.snapshot("waveform-canvas-covered-wide").await?;
@@ -972,7 +975,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
 
     driver.set_window_size(1600, 1000).await?;
     driver.press_nth(COVERING_MAXIMIZE, 0).await?;
-    driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(".livemix-window-maximized", 0).await?;
 
     driver
         .wait_until("the uncovered waveform to draw without gaps", async || {
@@ -980,7 +983,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
         })
         .await?;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let size = driver.canvas_size(&canvas).await?;
     let expected = (size.css_width * size.device_pixel_ratio).round();
 
@@ -1016,7 +1019,11 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
     driver.reload().await?;
     driver.wait_count("[data-window='config']", 1).await?;
 
-    let squeezed = match driver.find_all(By::Css(".tracks-wave")).await?.first() {
+    let squeezed = match driver
+        .find_all(By::Css(".livemix-tracks-wave"))
+        .await?
+        .first()
+    {
         Some(canvas) => Some(driver.canvas_size(canvas).await?),
         None => None,
     };
@@ -1030,7 +1037,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
         .wait_until(
             "the waveform canvas to be measured once the lane has its width back",
             async || {
-                let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
                     return Ok(false);
                 };
                 let Ok(size) = driver.canvas_size(&canvas).await else {
@@ -1045,7 +1052,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
         )
         .await;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let size = driver.canvas_size(&canvas).await?;
 
     tracing::info!(
@@ -1084,7 +1091,7 @@ const QUIET_STOPS: usize = 5;
 /// canvas is not drawing real peaks yet. A column that is there but faint
 /// reads low here where `TestDriver::canvas_columns` counts any alpha at all.
 async fn weakest_column_alpha(driver: &TestDriver, columns: usize) -> Result<Option<u64>> {
-    let script = "const canvas = document.querySelector('.tracks-wave[data-peak-count]'); \
+    let script = "const canvas = document.querySelector('.livemix-tracks-wave[data-peak-count]'); \
          if (!canvas || canvas.width < 4 || canvas.height === 0) return null; \
          const w = canvas.width, h = canvas.height, n = arguments[0]; \
          const data = canvas.getContext('2d').getImageData(0, 0, w, h).data; \
@@ -1110,7 +1117,7 @@ async fn weakest_column_alpha(driver: &TestDriver, columns: usize) -> Result<Opt
 /// What `data-column-frames` says of the waveform canvas, for a failure
 /// report.
 async fn drawn_column_frames(driver: &TestDriver) -> Option<String> {
-    let canvas = driver.find_one_by(".tracks-wave").await.ok()?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await.ok()?;
     canvas.attr("data-column-frames").await.ok()
 }
 

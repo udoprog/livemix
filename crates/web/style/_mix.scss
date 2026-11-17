@@ -4,6 +4,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 channel {
     display: inline-flex;
     flex-direction: row;
@@ -36,7 +37,7 @@ channel {
         width: auto;
     }
 
-    &.vertical {
+    &.livemix-vertical {
         flex-direction: column;
         justify-content: flex-end;
         width: $input-height;
@@ -45,7 +46,7 @@ channel {
         margin-right: auto;
         padding: $padding-lg 0;
 
-        > .name {
+        > .livemix-name {
             @include vertical-text;
 
             white-space: nowrap;
@@ -56,7 +57,7 @@ channel {
             text-overflow: ellipsis;
         }
 
-        > .meter {
+        > .livemix-meter {
             position: absolute;
             top: 0;
             bottom: 0;
@@ -107,11 +108,11 @@ strip {
         animation: name-drift 8s ease-in-out infinite alternate;
     }
 
-    &.dragging {
+    &.livemix-dragging {
         @include carried;
     }
 
-    &.drop-target {
+    &.livemix-drop-target {
         @include drop-target;
     }
 
@@ -122,23 +123,23 @@ strip {
         flex: 0 0 auto;
     }
 
-    >.strip-row[data-grow='fader'] {
+    >.livemix-strip-row[data-grow='fader'] {
         flex: 0 1 $fader-height;
         min-height: $fader-height-min;
     }
 
-    >.strip-row[data-grow='fill'] {
+    >.livemix-strip-row[data-grow='fill'] {
         flex: 1 1 0;
         min-height: calc(#{$input-height} + #{$chain-height-min});
 
-        &.adding {
+        &.livemix-adding {
             flex-basis: auto;
             flex-shrink: 0;
         }
     }
 }
 
-.strip-cell {
+.livemix-strip-cell {
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
@@ -149,12 +150,12 @@ strip {
     }
 }
 
-block-row.segmented.strip-switches,
-block-row.segmented.strip-edit-presses {
+block-row.livemix-segmented.livemix-strip-switches,
+block-row.livemix-segmented.livemix-strip-edit-presses {
     @include press-row($fill: true);
 }
 
-readout.strip-reading {
+readout.livemix-strip-reading {
     @include reading;
     @include block-plain;
 
@@ -171,20 +172,20 @@ readout.strip-reading {
         border-bottom-right-radius: $border-radius;
     }
 
-    &.under {
+    &.livemix-under {
         @include block-variant($success-color, $hover: true);
     }
 
-    &.warn {
+    &.livemix-warn {
         @include block-variant($warning-color, $hover: true);
     }
 
-    &.over {
+    &.livemix-over {
         @include block-variant($danger-color, $hover: true);
     }
 }
 
-.input-text.value-field.strip-value {
+.livemix-input-text.livemix-value-field.livemix-strip-value {
     min-width: 0;
     width: 100%;
     height: math.div($input-height, 2);
@@ -198,7 +199,7 @@ readout.strip-reading {
     text-align: center;
 }
 
-.groups {
+.livemix-groups {
     gap: $padding-xl;
 
     flex: 1 1 auto;
@@ -207,12 +208,12 @@ readout.strip-reading {
     overflow: auto;
 }
 
-.group {
+.livemix-group {
     min-height: 0;
     min-width: auto;
 }
 
-.group-title {
+.livemix-group-title {
     max-width: $group-title-width-max;
 
     min-width: 0;
@@ -235,18 +236,18 @@ readout.strip-reading {
     }
 }
 
-.group-name {
+.livemix-group-name {
     min-width: 0;
     @include truncate;
     text-align: center;
 }
 
-.strips {
+.livemix-strips {
     flex: 1 1 auto;
     min-height: 0;
 }
 
-.pages {
+.livemix-pages {
     @include choice-track(page);
 
     flex: 0 0 auto;
@@ -256,7 +257,7 @@ readout.strip-reading {
     overflow-y: auto;
     scrollbar-width: thin;
 
-    > page.target {
+    > page.livemix-target {
         @include drop-target($offset: 0, $radius: $border-radius-lg);
     }
 }
@@ -276,11 +277,11 @@ page {
     user-select: none;
 }
 
-block-row.choice-track.mix-page-sizes {
+block-row.livemix-choice-track.livemix-mix-page-sizes {
     flex: 1 1 auto;
     background: theme.gloss($sunken-deep-color, -5%);
 
-    > block.choice {
+    > block.livemix-choice {
         flex: 1 1 0;
         justify-content: center;
         padding: 0;
@@ -296,7 +297,7 @@ strip-grip {
     z-index: 1;
     width: $padding-lg;
 
-    &.active::before {
+    &.livemix-active::before {
         opacity: 1;
     }
 }
@@ -315,13 +316,13 @@ add-strip {
     user-select: none;
 }
 
-.meter {
+.livemix-meter {
     display: block;
     position: relative;
     width: $meter-width;
     overflow: hidden;
 
-    meters.mono > & {
+    meters.livemix-mono > & {
         width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
     }
 
@@ -349,20 +350,20 @@ add-strip {
         );
     }
 
-    &.reverse {
+    &.livemix-reverse {
         transform: rotate(180deg);
     }
 
-    &.midi {
+    &.livemix-midi {
         &::before {
             background-image: linear-gradient(to top, $meter-midi-color 0 100%);
         }
 
-        > .meter-peak {
+        > .livemix-meter-peak {
             display: none;
         }
 
-        &.outgoing::before {
+        &.livemix-outgoing::before {
             background-image: linear-gradient(to top, $meter-midi-out-color 0 100%);
         }
     }
@@ -389,7 +390,7 @@ add-strip {
     }
 }
 
-.controller-meters {
+.livemix-controller-meters {
     display: flex;
     align-items: center;
     gap: $text-gap-xs;
@@ -427,21 +428,21 @@ line-meter {
         );
     }
 
-    &.midi {
+    &.livemix-midi {
         &::before {
             background-image: linear-gradient(to right, $meter-midi-color 0 100%);
         }
 
-        > .peak {
+        > .livemix-peak {
             display: none;
         }
 
-        &.outgoing::before {
+        &.livemix-outgoing::before {
             background-image: linear-gradient(to right, $meter-midi-out-color 0 100%);
         }
     }
 
-    >.cover {
+    >.livemix-cover {
         position: absolute;
         top: 0;
         left: 0;
@@ -451,7 +452,7 @@ line-meter {
         background: $meter-unlit-color;
     }
 
-    >.peak {
+    >.livemix-peak {
         position: absolute;
         top: 0;
         bottom: 0;
@@ -462,7 +463,7 @@ line-meter {
     }
 }
 
-.chain {
+.livemix-chain {
     padding: $padding-xxs;
     border-bottom-left-radius: $border-radius;
     border-bottom-right-radius: $border-radius;
@@ -473,7 +474,7 @@ line-meter {
     overflow-y: auto;
     scrollbar-width: thin;
 
-    &.empty {
+    &.livemix-empty {
         overflow: hidden;
     }
 }
@@ -488,7 +489,7 @@ chain-drop {
         background $transition-fast ease;
 }
 
-.chain-add {
+.livemix-chain-add {
     position: absolute;
     top: 50%;
     left: 50%;
@@ -499,43 +500,43 @@ chain-drop {
     transition: opacity $transition-fast ease;
 }
 
-.chain.adding chain-drop,
-.chain.dragging chain-drop {
+.livemix-chain.livemix-adding chain-drop,
+.livemix-chain.livemix-dragging chain-drop {
     flex-basis: 0.9rem;
 
-    > .chain-add {
+    > .livemix-chain-add {
         opacity: 0.55;
     }
 
-    &.pre-fader {
+    &.livemix-pre-fader {
         @include pre-fader-tint;
     }
 
-    &.post-fader {
+    &.livemix-post-fader {
         @include post-fader-tint;
     }
 }
 
-.chain.adding chain-drop:hover,
-.chain.adding chain-drop.picking,
-.chain.dragging chain-drop.target {
+.livemix-chain.livemix-adding chain-drop:hover,
+.livemix-chain.livemix-adding chain-drop.livemix-picking,
+.livemix-chain.livemix-dragging chain-drop.livemix-target {
     cursor: pointer;
 
-    > .chain-add {
+    > .livemix-chain-add {
         opacity: 1;
     }
 
-    &.pre-fader {
+    &.livemix-pre-fader {
         @include pre-fader-tint($fader-tint-keen);
     }
 
-    &.post-fader {
+    &.livemix-post-fader {
         @include post-fader-tint($fader-tint-keen);
     }
 }
 
 chain-slot {
-    &.dragging {
+    &.livemix-dragging {
         @include carried;
     }
 
@@ -551,16 +552,16 @@ chain-slot {
     background-color: $input-background-color;
     user-select: none;
 
-    &.bypassed {
+    &.livemix-bypassed {
         opacity: 0.45;
     }
 
-    &.chain-fader {
+    &.livemix-chain-fader {
         background-color: $sunken-deep-color;
         cursor: default;
     }
 
-    &:not(.chain-fader) {
+    &:not(.livemix-chain-fader) {
         cursor: grab;
 
         &:active {
@@ -572,7 +573,7 @@ chain-slot {
         }
     }
 
-    &.pre-fader {
+    &.livemix-pre-fader {
         @include pre-fader-tint;
 
         &:hover {
@@ -580,7 +581,7 @@ chain-slot {
         }
     }
 
-    &.post-fader {
+    &.livemix-post-fader {
         @include post-fader-tint;
 
         &:hover {
@@ -589,34 +590,34 @@ chain-slot {
     }
 }
 
-.chain-name {
+.livemix-chain-name {
     font-weight: bold;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.chain-power:hover {
+.livemix-chain-power:hover {
     --icon-color: #{$primary-color};
 }
 
-.chain-remove:hover {
+.livemix-chain-remove:hover {
     --icon-color: #{$danger-color};
 }
 
-.workspace {
+.livemix-workspace {
     height: 100%;
     min-height: 0;
 }
 
-block.plugins {
+block.livemix-plugins {
     gap: $text-gap;
 
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
 
-.plugin-count {
+.livemix-plugin-count {
     @include center;
 
     height: 80%;
@@ -626,20 +627,20 @@ block.plugins {
     background: $hover-color;
 }
 
-strip.hidden,
-strip.disconnected {
+strip.livemix-hidden,
+strip.livemix-disconnected {
     opacity: 0.55;
 }
 
-.strip-disconnected {
+.livemix-strip-disconnected {
     flex: none;
     height: 1.1em;
 }
 
 strip[data-units="1"] {
-    block.plugins > span:not(.plugin-count),
-    chain-slot:not(.chain-fader) .chain-slot-glyph,
-    chain-slot.chain-fader .chain-name {
+    block.livemix-plugins > span:not(.livemix-plugin-count),
+    chain-slot:not(.livemix-chain-fader) .livemix-chain-slot-glyph,
+    chain-slot.livemix-chain-fader .livemix-chain-name {
         display: none;
     }
 
@@ -649,7 +650,7 @@ strip[data-units="1"] {
     }
 }
 
-.chain.dragging chain-drop.target.copying {
+.livemix-chain.livemix-dragging chain-drop.livemix-target.livemix-copying {
     @include ring($primary-color);
 }
 
@@ -657,4 +658,5 @@ strip[data-units="1"] {
     strip > channel > span {
         animation: none;
     }
+}
 }

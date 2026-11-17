@@ -65,7 +65,10 @@ async fn add_reverb(driver: &TestDriver) -> Result<()> {
         .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
         .await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(
+            ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']",
+            0,
+        )
         .await?;
     driver
         .press_nth("[data-test='plugin-pick'][data-kind='builtin:reverb']", 0)

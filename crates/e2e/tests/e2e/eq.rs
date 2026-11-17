@@ -12,11 +12,11 @@ const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
 /// Adding a builtin, once the FX button has put the rail in add mode, is two
 /// presses: the gap to put it in, then the kind.
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EQ: &str = "builtin:eq";
 
 /// The handle of the section being worked on.
-const HANDLE: &str = ".eq-handle.selected";
+const HANDLE: &str = ".livemix-eq-handle.livemix-selected";
 
 /// How far the wheel is turned. Well past the threshold under which a trackpad's
 /// fractional deltas are a scroll passing over the control rather than a notch
@@ -25,8 +25,8 @@ const SPIN: f64 = 120.0;
 
 /// The row, among the controls of whichever section is being worked on, that
 /// says how sharp it is.
-const Q_ROW: &str = ".plugin-param[data-control$='.q']";
-const Q_VALUE: &str = ".plugin-param[data-control$='.q'] .plugin-param-value";
+const Q_ROW: &str = ".livemix-plugin-param[data-control$='.q']";
+const Q_VALUE: &str = ".livemix-plugin-param[data-control$='.q'] .livemix-plugin-param-value";
 
 /// **A handle is scrolled to set how sharp its band is.**
 #[tracing::instrument(skip_all)]

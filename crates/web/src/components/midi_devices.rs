@@ -6,6 +6,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, MenuItem};
@@ -627,7 +628,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
 
             html! {
                 <MenuItem
-                    class="menu-offer"
+                    class={class::MENU_OFFER}
                     disabled={onclick.is_none()}
                     test={format!(
                         "{}-{}",
@@ -637,8 +638,8 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                     onclick={onclick.unwrap_or_else(Callback::noop)}
                 >
                     <span class={classes!(
-                        "menu-lead",
-                        offer.device.is_some().then_some("menu-lead-inset"),
+                        class::MENU_LEAD,
+                        offer.device.is_some().then_some(class::MENU_LEAD_INSET),
                     )}>{offer.label.clone()}</span>
                     if let Some(device) = offer.device.clone() {
                         <menu-note>{device}</menu-note>
@@ -661,14 +662,14 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                         }
                         <menu-label>{l10n.text(heading)}</menu-label>
                     }
-                    <menu-group class="columns">{for offers.iter().map(&choice)}</menu-group>
+                    <menu-group class={class::COLUMNS}>{for offers.iter().map(&choice)}</menu-group>
                 </>
             }
         };
 
         let body = if rows.is_empty() {
             html! {
-                <p class="empty-page" data-test={format!("{}-none", props.test)}>
+                <p class={class::EMPTY_PAGE} data-test={format!("{}-none", props.test)}>
                     {l10n.text("midi-add-device-none")}
                 </p>
             }
@@ -704,7 +705,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class="add-device"
+                class={class::ADD_DEVICE}
                 data-test={props.test.clone()}
                 title={l10n.text("midi-add-device-hint")}
                 onclick={onopen}

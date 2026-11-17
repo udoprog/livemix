@@ -3,7 +3,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.workspace-loading {
+@layer components {
+.livemix-workspace-loading {
     grid-area: workspace;
     @include center;
     gap: $text-gap;
@@ -22,7 +23,7 @@
     }
 }
 
-.window-dock {
+.livemix-window-dock {
     position: relative;
     min-height: 0;
     max-width: 100vw;
@@ -39,12 +40,12 @@
     &-center {
         flex: 1 1 0;
 
-        > .window {
+        > .livemix-window {
             flex: 1 1 0;
         }
     }
 
-    > .window {
+    > .livemix-window {
         flex: 1 1 0;
         min-height: 0;
     }
@@ -59,7 +60,7 @@
     }
 }
 
-.window {
+.livemix-window {
     position: relative;
     min-height: 0;
 
@@ -93,13 +94,13 @@
         z-index: $layer-maximized;
         background: var(--background-color);
 
-        > .window-panel {
+        > .livemix-window-panel {
             border-radius: 0;
         }
     }
 }
 
-.window-panel {
+.livemix-window-panel {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
@@ -111,11 +112,11 @@
     overflow: hidden;
 }
 
-.window-joining {
+.livemix-window-joining {
     @include drop-ghost;
 }
 
-.window-ghost {
+.livemix-window-ghost {
     position: fixed;
     z-index: $layer-ghost;
     gap: $text-gap-sm;
@@ -135,7 +136,7 @@
     }
 }
 
-.window-stack-seam {
+.livemix-window-stack-seam {
     flex: 0 0 0;
     position: relative;
     z-index: 3;
@@ -167,7 +168,7 @@
     }
 }
 
-.window-title {
+.livemix-window-title {
     align-items: stretch;
     gap: $bar-gap;
     min-height: $heading-row-height;
@@ -183,7 +184,7 @@
         inset 0 (-$ring-width) 0 0 $border-color;
 }
 
-.window-title-lone {
+.livemix-window-title-lone {
     flex: 0 1 auto;
     align-self: stretch;
     gap: $padding;
@@ -192,12 +193,12 @@
     box-shadow: inset 0 (-2px) 0 0 $primary-color;
 }
 
-.window-title-text.lone {
+.livemix-window-title-text.livemix-lone {
     flex: 0 1 auto;
     color: $light-text-color;
 }
 
-.window-title-text {
+.livemix-window-title-text {
     flex: 1;
     min-width: 0;
     color: $heading-color;
@@ -205,22 +206,22 @@
     @include truncate;
 }
 
-.window-actions {
+.livemix-window-actions {
     display: inline-flex;
     align-self: center;
     gap: $padding-xs;
     margin-inline-start: auto;
 
-    > .window-btn {
+    > .livemix-window-btn {
         opacity: 1;
     }
 
-    > .window-btn:last-child:not(:first-child) {
+    > .livemix-window-btn:last-child:not(:first-child) {
         margin-inline-start: $padding-sm;
     }
 }
 
-.window-btn {
+.livemix-window-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -244,35 +245,35 @@
         --icon-color: #{$text-color};
     }
 
-    &.active {
+    &.livemix-active {
         opacity: 1;
         background: theme.alpha($primary-color, 35%);
         --icon-color: #{$light-text-color};
     }
 }
 
-.window-resize-handle {
+.livemix-window-resize-handle {
     position: absolute;
     z-index: 2;
 
-    &.window-resize-north,
-    &.window-resize-south {
+    &.livemix-window-resize-north,
+    &.livemix-window-resize-south {
         left: $padding;
         right: $padding;
         height: $padding;
     }
 
-    &.window-resize-west,
-    &.window-resize-east {
+    &.livemix-window-resize-west,
+    &.livemix-window-resize-east {
         top: $padding;
         bottom: $padding;
         width: $padding;
     }
 
-    &.window-resize-north-west,
-    &.window-resize-north-east,
-    &.window-resize-south-west,
-    &.window-resize-south-east {
+    &.livemix-window-resize-north-west,
+    &.livemix-window-resize-north-east,
+    &.livemix-window-resize-south-west,
+    &.livemix-window-resize-south-east {
         width: $padding-lg;
         height: $padding-lg;
     }
@@ -301,7 +302,7 @@ $resize-cursors: (
 );
 
 @each $edge, $sides in $resize-sides {
-    .window-resize-handle.window-resize-#{$edge} {
+    .livemix-window-resize-handle.livemix-window-resize-#{$edge} {
         @each $side in $sides {
             #{$side}: 0;
         }
@@ -309,23 +310,23 @@ $resize-cursors: (
 }
 
 @each $edge, $cursor in $resize-cursors {
-    .window-resize-handle.window-resize-#{$edge},
-    .window-drag-catcher.window-resizing-#{$edge} {
+    .livemix-window-resize-handle.livemix-window-resize-#{$edge},
+    .livemix-window-drag-catcher.livemix-window-resizing-#{$edge} {
         cursor: $cursor;
     }
 }
 
-.related-toolbar.windowed {
+.livemix-related-toolbar.livemix-windowed {
     margin-block-end: 0;
     padding: 0;
     background: $window-chrome-color;
 
-    &.bare {
+    &.livemix-bare {
         display: none;
     }
 }
 
-.related-button.windowed {
+.livemix-related-button.livemix-windowed {
     width: auto;
     height: $menu-row-height;
     aspect-ratio: auto;
@@ -344,12 +345,12 @@ $resize-cursors: (
     }
 }
 
-.related-labelled.windowed {
+.livemix-related-labelled.livemix-windowed {
     padding: 0 $window-inset;
     font-weight: 500;
 }
 
-.window-bar-menus {
+.livemix-window-bar-menus {
     display: flex;
     flex: 1 1 auto;
     flex-wrap: wrap;
@@ -359,21 +360,22 @@ $resize-cursors: (
     padding: $padding-sm $window-gutter;
 }
 
-.window-body {
+.livemix-window-body {
     flex: 1 1 auto;
     min-height: 0;
     padding: $padding $window-gutter;
     overflow: auto;
 
-    &.flush {
+    &.livemix-flush {
         padding: 0;
     }
 }
 
-.window-drag-catcher {
+.livemix-window-drag-catcher {
     position: fixed;
     inset: 0;
     z-index: $layer-drag-catcher;
     cursor: grabbing;
     background: transparent;
+}
 }

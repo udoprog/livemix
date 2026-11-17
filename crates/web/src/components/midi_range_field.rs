@@ -13,6 +13,7 @@
 use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Number, NumberField, Switch, form};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -88,17 +89,17 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         {form::heading(&l10n, "midi-config-range", None)}
 
         <div
-            class={classes!(stack(Gap::Snug), "form-wide")}
+            class={classes!(stack(Gap::Snug), class::FORM_WIDE)}
             data-test="midi-range-field"
             data-inverted={inverted.to_string()}
         >
-            <div class="range-field-track">
-                <div class={classes!("range-field-band", inverted.then_some("inverted"))} style={style} data-test="midi-range-band" />
+            <div class={class::RANGE_FIELD_TRACK}>
+                <div class={classes!(class::RANGE_FIELD_BAND, inverted.then_some(class::INVERTED))} style={style} data-test="midi-range-band" />
             </div>
 
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "range-field-ends")}>
-                <span class="range-field-end">{span.0}</span>
-                <span class="range-field-end">{span.1}</span>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::RANGE_FIELD_ENDS)}>
+                <span class={class::RANGE_FIELD_END}>{span.0}</span>
+                <span class={class::RANGE_FIELD_END}>{span.1}</span>
             </div>
         </div>
 
@@ -147,7 +148,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         if narrowed {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, "form-wide")}
+                class={classes!(plinth::class::BUTTON, class::FORM_WIDE)}
                 data-test="midi-range-whole"
                 onclick={on_whole}
             >

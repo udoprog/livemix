@@ -4,6 +4,7 @@ use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ControlAddress, RangeStrip};
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -358,13 +359,13 @@ impl Component for Rotary {
             <rotary
                 ref={&self.node}
                 class={classes!(
-                    "rotary",
+                    class::ROTARY,
                     heat(level),
-                    self.drag.is_some().then_some("turning"),
-                    props.disabled.then_some("unavailable"),
-                    props.fill.then_some("rotary-fill"),
-                    props.compact.then_some("rotary-compact"),
-                    self.learning.then_some("learning"),
+                    self.drag.is_some().then_some(class::TURNING),
+                    props.disabled.then_some(class::UNAVAILABLE),
+                    props.fill.then_some(class::ROTARY_FILL),
+                    props.compact.then_some(class::ROTARY_COMPACT),
+                    self.learning.then_some(class::LEARNING),
                     props.class.clone(),
                 )}
                 style={size}
@@ -398,7 +399,7 @@ impl Component for Rotary {
                 {onkeydown}
             >
                 <span
-                    class={classes!("rotary-dial", self.editing.then_some("editing"))}
+                    class={classes!(class::ROTARY_DIAL, self.editing.then_some(class::EDITING))}
                     style={format!(
                         "--rotary-turn: {turn:.1}deg; \
                          --rotary-from: {:.1}deg; --rotary-to: {:.1}deg",
@@ -406,7 +407,7 @@ impl Component for Rotary {
                         stop_of(travel.to),
                     )}
                 >
-                    <span class="rotary-pointer" />
+                    <span class={class::ROTARY_POINTER} />
 
                     if let Some(address) = props.address {
                         <RangeStrip
@@ -418,9 +419,9 @@ impl Component for Rotary {
                     }
                 </span>
 
-                <span class="rotary-label">{&props.label}</span>
+                <span class={class::ROTARY_LABEL}>{&props.label}</span>
 
-                <span class="rotary-bubble">{readout}</span>
+                <span class={class::ROTARY_BUBBLE}>{readout}</span>
 
             </rotary>
         }
@@ -540,9 +541,9 @@ fn level_of(value: i32, min: i32, max: i32, detent: i32) -> f32 {
 /// uses, because it is the same question: how close to the end of the range.
 fn heat(level: f32) -> &'static str {
     if level >= HOT {
-        "hot"
+        class::HOT
     } else if level >= WARN {
-        "warn"
+        class::WARN
     } else {
         "ok"
     }
@@ -553,6 +554,7 @@ mod tests {
     use yew::{AttrValue, Callback, Classes};
 
     use super::{Props, Readout, heat, key_to, level_of, stop_of, turn_of};
+    use crate::class;
     use crate::components::ControlAddress;
     use crate::gain;
     use crate::travel::Travel;
@@ -618,8 +620,8 @@ mod tests {
         assert_eq!(level_of(50, -100, 100, 0), 0.5);
 
         assert_eq!(heat(0.0), "ok");
-        assert_eq!(heat(0.7), "warn");
-        assert_eq!(heat(1.0), "hot");
+        assert_eq!(heat(0.7), class::WARN);
+        assert_eq!(heat(1.0), class::HOT);
     }
 
     /// **A knob answers the keys a fader answers.** The arrows are a step, the

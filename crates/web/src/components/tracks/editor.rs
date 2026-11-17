@@ -22,6 +22,7 @@
 //! the same thing about the same second.
 
 use super::*;
+use crate::class;
 use crate::components::band_part;
 use plinth::{Align, Gap, Justify, cluster, stack};
 
@@ -183,7 +184,12 @@ impl Tracks {
 
             let target = e.target_dyn_into::<web_sys::Element>()?;
 
-            if target.closest(".piano-note").ok().flatten().is_some() {
+            if target
+                .closest(".livemix-piano-note")
+                .ok()
+                .flatten()
+                .is_some()
+            {
                 return None;
             }
 
@@ -214,12 +220,12 @@ impl Tracks {
                     title={self.l10n.text("tracks-editor-seam")}
                     onseam={link.callback(Msg::EditorSeam)} />
                 <section
-                    class={classes!("tracks-editor", matches!(tool, RollTool::Paint).then_some("painting"))}
+                    class={classes!(class::TRACKS_EDITOR, matches!(tool, RollTool::Paint).then_some(class::PAINTING))}
                     data-test="note-editor"
                 >
                     {self.editor_bar(ctx, track)}
                     <section
-                        class="tracks-editor-body"
+                        class={class::TRACKS_EDITOR_BODY}
                         tabindex="0"
                         onwheel={notes::editor_wheel(link, track.id)}
                         onkeydown={self.surface_keys(ctx)}
@@ -228,10 +234,10 @@ impl Tracks {
                     >
                         {self.ruler(ctx, &self.editor_ruler, "note-editor-ruler", Callback::noop())}
                         {self.editor_head(ctx, track, pitch, editing)}
-                        <section class="tracks-editor-roll">
+                        <section class={class::TRACKS_EDITOR_ROLL}>
                             {self.grid_marks()}
                             if takes.is_empty() {
-                                <span class="tracks-editor-empty" data-test="note-editor-empty">
+                                <span class={class::TRACKS_EDITOR_EMPTY} data-test="note-editor-empty">
                                     {self.l10n.text("tracks-editor-empty")}
                                 </span>
                             } else {
@@ -261,35 +267,35 @@ impl Tracks {
         let keyboard = block_row_of(
             [
                 Block::new(
-                    "source",
+                    class::SOURCE,
                     "note-editor-pitch-out",
                     self.l10n.text("tracks-roll-out"),
                 )
                 .icon("magnifying-glass-minus")
                 .onclick(step(1, false)),
                 Block::new(
-                    "source",
+                    class::SOURCE,
                     "note-editor-pitch-in",
                     self.l10n.text("tracks-roll-in"),
                 )
                 .icon("magnifying-glass-plus")
                 .onclick(step(-1, false)),
                 Block::new(
-                    "source",
+                    class::SOURCE,
                     "note-editor-pitch-up",
                     self.l10n.text("tracks-roll-up"),
                 )
                 .icon("chevron-double-up")
                 .onclick(step(-1, true)),
                 Block::new(
-                    "source",
+                    class::SOURCE,
                     "note-editor-pitch-down",
                     self.l10n.text("tracks-roll-down"),
                 )
                 .icon("chevron-double-down")
                 .onclick(step(1, true)),
                 Block::new(
-                    "source",
+                    class::SOURCE,
                     "note-editor-pitch-fit",
                     self.l10n.text("tracks-notes-fit"),
                 )
@@ -304,11 +310,11 @@ impl Tracks {
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
-                <span class={classes!("tracks-editor-shut", plinth::toolbar_part(true))}>
+                <span class={classes!(class::TRACKS_EDITOR_SHUT, plinth::toolbar_part(true))}>
                     {block_row_of(
                         [
                             Block::new(
-                                "source",
+                                class::SOURCE,
                                 "note-editor-close",
                                 self.l10n.text("tracks-editor-close"),
                             )
@@ -332,13 +338,13 @@ impl Tracks {
                 .key("drag")
                 .hint(self.l10n.text("tracks-roll-tool-drag-hint"))
                 .glyph(html! {
-                    <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
+                    <icon name="hand-raised" class={class::BLOCK_GLYPH} aria-hidden="true" />
                 }),
             Choice::new(RollTool::Paint, self.l10n.text("tracks-roll-tool-paint"))
                 .key("paint")
                 .hint(self.l10n.text("tracks-roll-tool-paint-hint"))
                 .glyph(html! {
-                    <icon name="paint-brush" class="block-glyph" aria-hidden="true" />
+                    <icon name="paint-brush" class={class::BLOCK_GLYPH} aria-hidden="true" />
                 }),
         ];
 
@@ -377,12 +383,12 @@ impl Tracks {
         editing: Editing,
     ) -> Html {
         html! {
-            <div class={classes!(stack(Gap::Snug), "tracks-editor-head")}>
-                <span class="tracks-name tracks-editor-name" data-test="note-editor-name">
+            <div class={classes!(stack(Gap::Snug), class::TRACKS_EDITOR_HEAD)}>
+                <span class={classes!(class::TRACKS_NAME, class::TRACKS_EDITOR_NAME)} data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
                 {self.editor_head_body(ctx, track, editing)}
-                <span class="tracks-keys" data-test="note-keys">
+                <span class={class::TRACKS_KEYS} data-test="note-keys">
                     {self.editor_keys(ctx, pitch)}
                 </span>
             </div>
@@ -464,11 +470,11 @@ impl Tracks {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Snug), "tracks-editor-take-facts")} data-test="note-editor-take">
+            <div class={classes!(stack(Gap::Snug), class::TRACKS_EDITOR_TAKE_FACTS)} data-test="note-editor-take">
                 if let Some(recording) = recording {
                     <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                         <data
-                            class="tracks-editor-file fill"
+                            class={classes!(class::TRACKS_EDITOR_FILE, class::FILL)}
                             data-test="note-editor-file"
                             value={recording.file.clone()}
                             title={self.take_path(recording)}
@@ -483,7 +489,7 @@ impl Tracks {
                         />
                     </div>
                 }
-                <div class="segmented-column format" data-test="note-editor-take-info">
+                <div class={classes!(class::SEGMENTED_COLUMN, class::FORMAT)} data-test="note-editor-take-info">
                     {field(
                         &self.l10n,
                         "tracks-editor-take-at",
@@ -519,7 +525,7 @@ impl Tracks {
         let link = ctx.link();
 
         let what = |lengths: bool, test, title, on| {
-            Block::new("snap", test, self.l10n.text(title))
+            Block::new(class::SNAP, test, self.l10n.text(title))
                 .icon(match lengths {
                     true => "arrows-right-left",
                     false => "arrow-long-left",
@@ -565,17 +571,17 @@ impl Tracks {
         let config = self.global.tracks_config();
 
         Block::new(
-            "snap",
+            class::SNAP,
             "note-editor-quantize-grid",
             self.l10n.text("tracks-quantize-grid"),
         )
         .icon("view-columns")
-        .extra("lane-item")
+        .extra(class::LANE_ITEM)
         .fill()
         .anchor(self.quantize_anchor.clone())
         .unavailable(!config.has_grid())
         .body(html! {
-            <span class="lane-item-label" data-test="note-editor-quantize-interval">
+            <span class={class::LANE_ITEM_LABEL} data-test="note-editor-quantize-interval">
                 {quantize_label(&self.l10n, &config)}
             </span>
         })
@@ -629,7 +635,7 @@ impl Tracks {
             &args([("interval", quantize_label(&self.l10n, &config))]),
         );
 
-        Block::new("source", "note-editor-quantize", title)
+        Block::new(class::SOURCE, "note-editor-quantize", title)
             .icon("table-cells")
             .unavailable(!grid || !what)
             .onclick(ctx.link().callback(|_: MouseEvent| Msg::Quantize))
@@ -863,10 +869,10 @@ impl Tracks {
                     <span
                         key={note}
                         class={classes!(
-                            "piano-key",
-                            black.then_some("piano-key-black"),
-                            octave.then_some("piano-key-octave"),
-                            self.holding(note).then_some("held"),
+                            class::PIANO_KEY,
+                            black.then_some(class::PIANO_KEY_BLACK),
+                            octave.then_some(class::PIANO_KEY_OCTAVE),
+                            self.holding(note).then_some(class::HELD),
                         )}
                         style={format!("top: {top:.4}%; height: {row:.4}%")}
                         data-test="note-key"
@@ -890,7 +896,7 @@ impl Tracks {
                     >
                         if octave {
                             <span
-                                class="piano-key-name"
+                                class={class::PIANO_KEY_NAME}
                                 data-test="note-key-name"
                                 data-note={note.to_string()}
                             >{pitch_name(note)}</span>
@@ -948,7 +954,7 @@ impl Tracks {
 
                 html! {
                     <section
-                        class="tracks-take tracks-editor-take"
+                        class={classes!(class::TRACKS_TAKE, class::TRACKS_EDITOR_TAKE)}
                         data-test="editor-take"
                         data-snippet={snippet.id.to_string()}
                         key={placed.key()}
@@ -959,7 +965,7 @@ impl Tracks {
                     >
                         {for snippet.parts.iter().enumerate().map(|(at, part)| html! {
                             <span
-                                class="tracks-part"
+                                class={class::TRACKS_PART}
                                 data-test="editor-part"
                                 data-part={at.to_string()}
                                 key={at}

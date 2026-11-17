@@ -9,6 +9,7 @@ use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::clock::span_ms;
 use crate::components::{
     ConfigTarget, EntityTable, InlineToggle, Number, NumberField, StripName, StripTarget, Switch,
@@ -283,7 +284,7 @@ impl Component for LatencyList {
                 {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
                 <EntityTable
                     test="latency-outputs"
-                    class="joined-list latency-list"
+                    class={classes!(class::JOINED_LIST, class::LATENCY_LIST)}
                     empty={outputs.is_empty().then(|| self.l10n.text("latency-no-outputs"))}
                 >
                     {for outputs}
@@ -292,7 +293,7 @@ impl Component for LatencyList {
                 {crate::components::form::heading(&self.l10n, "latency-inputs", None)}
                 <EntityTable
                     test="latency-inputs"
-                    class="joined-list latency-list"
+                    class={classes!(class::JOINED_LIST, class::LATENCY_LIST)}
                     empty={inputs.is_empty().then(|| self.l10n.text("latency-no-inputs"))}
                 >
                     {for inputs}
@@ -322,21 +323,21 @@ impl LatencyList {
             let active_name = device.name.clone();
             let enabled_name = device.name.clone();
             html! {
-                <div class="entity-row joined-row" data-test="latency-external-device"
+                <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="latency-external-device"
                     data-device={device.name.clone()} key={device.name.clone()}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-cell")}>
-                        <span class={classes!("joined-name", "latency-name", (!counts).then_some("off"))}
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_CELL)}>
+                        <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME, (!counts).then_some(class::OFF))}
                             title={device.description.clone()}>{device.description.clone()}</span>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")}>
-                            <span class="joined-fact" data-test="latency-external-reading">{reading}</span>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)}>
+                            <span class={class::JOINED_FACT} data-test="latency-external-reading">{reading}</span>
                         </div>
                     </div>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-device-switch")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DEVICE_SWITCH)}>
                         <Switch on={device.active} test="latency-device-include" disabled={!enabled}
                             title={self.l10n.msg("latency-device-use", &named)}
                             onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
                     </div>
-                    <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", enabled.then_some("active"))}
+                    <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, enabled.then_some(class::ACTIVE))}
                         pressed={enabled} test="latency-device-enabled"
                         title={self.l10n.msg("latency-device-enabled", &named)}
                         onclick={link.callback(move |_: MouseEvent| Msg::SetEnabled(enabled_name.clone(), !enabled))}>
@@ -350,7 +351,7 @@ impl LatencyList {
                 {form::heading(&self.l10n, "latency-devices", Some(html! {
                     <crate::ui::Help text={self.l10n.text("latency-devices-hint")} />
                 }))}
-                <EntityTable test="latency-devices" class="joined-list latency-list"
+                <EntityTable test="latency-devices" class={classes!(class::JOINED_LIST, class::LATENCY_LIST)}
                     empty={empty.then(|| self.l10n.text("latency-no-devices"))}>
                     {for rows}
                 </EntityTable>
@@ -411,36 +412,36 @@ impl LatencyList {
 
         html! {
             <div
-                class="entity-row joined-row"
+                class={classes!(class::ENTITY_ROW, class::JOINED_ROW)}
                 data-test="latency-output"
                 style={port.style.port_style()}
                 key={id.to_string()}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "latency-cell")}>
-                    <span class="joined-name latency-name" data-test="latency-name">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
+                    <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME)} data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
-                            class="strip-ref-text"
+                            class={class::STRIP_REF_TEXT}
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")} title={facts_title}>
-                        <span class="joined-fact latency-device" data-test="latency-device">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
+                        <span class={classes!(class::JOINED_FACT, class::LATENCY_DEVICE)} data-test="latency-device">
                             {device}
                         </span>
                         if auto {
-                            <span class="joined-fact" data-test="latency-auto-delay-value">
-                                <span class="latency-reading-full">{added.clone()}</span>
-                                <span class="latency-reading-short">{added_short}</span>
+                            <span class={class::JOINED_FACT} data-test="latency-auto-delay-value">
+                                <span class={class::LATENCY_READING_FULL}>{added.clone()}</span>
+                                <span class={class::LATENCY_READING_SHORT}>{added_short}</span>
                             </span>
                         }
-                        <span class={classes!("joined-fact", "joined-fact-long", auto.then_some("latency-told-auto"))} data-test="latency-told">
-                            <span class="latency-reading-full">{told.clone()}</span>
-                            <span class="latency-reading-short">{compact_told}</span>
+                        <span class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG, auto.then_some(class::LATENCY_TOLD_AUTO))} data-test="latency-told">
+                            <span class={class::LATENCY_READING_FULL}>{told.clone()}</span>
+                            <span class={class::LATENCY_READING_SHORT}>{compact_told}</span>
                         </span>
                         {Self::effects_fact(effects)}
                     </div>
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "latency-delay")} title={self.l10n.text("config-output-delay")}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DELAY)} title={self.l10n.text("config-output-delay")}>
                     <NumberField<u32>
                         number={
                             Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
@@ -452,7 +453,7 @@ impl LatencyList {
                     />
                 </div>
 
-                <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", auto.then_some("active"))}
+                <InlineToggle class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, auto.then_some(class::ACTIVE))}
                     pressed={auto} title={format!("{}: {}. {}", self.l10n.text("config-auto-output-delay"), added, auto_hint)}
                     test="latency-auto-delay" onclick={link.callback(move |_: MouseEvent| Msg::SetAutoDelay(id, !auto))}>
                     <icon name="clock" />
@@ -460,7 +461,7 @@ impl LatencyList {
                 <button
                     ref={anchor}
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                     data-test="latency-policy"
                     data-policy={match port.report_latency {
                         None => "follow",
@@ -489,20 +490,20 @@ impl LatencyList {
 
         html! {
             <div
-                class="entity-row joined-row"
+                class={classes!(class::ENTITY_ROW, class::JOINED_ROW)}
                 data-test="latency-input"
                 style={port.style.port_style()}
                 key={port.id.to_string()}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "latency-cell")}>
-                    <span class="joined-name latency-name" data-test="latency-name">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
+                    <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME)} data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
-                            class="strip-ref-text"
+                            class={class::STRIP_REF_TEXT}
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts", "latency-facts")} title={facts_title}>
-                        <span class="joined-fact joined-fact-long" data-test="latency-told">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
+                        <span class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG)} data-test="latency-told">
                             {told}
                         </span>
                         {Self::effects_fact(effects)}
@@ -556,7 +557,7 @@ impl LatencyList {
         };
 
         html! {
-            <span class="joined-fact latency-effects" data-test="latency-effects">{effects}</span>
+            <span class={classes!(class::JOINED_FACT, class::LATENCY_EFFECTS)} data-test="latency-effects">{effects}</span>
         }
     }
 
@@ -566,7 +567,7 @@ impl LatencyList {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                 data-test="latency-settings"
                 title={self.l10n.text("latency-settings-hint")}
                 onclick={Callback::from(move |_: MouseEvent| {

@@ -4,6 +4,7 @@
 use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::strip_layout::{MAX_COLUMNS, MAX_ROWS, StripLayout, StripWidget};
 use crate::components::{Choice, Face, Select};
 use crate::ctx::link_ctx;
@@ -172,7 +173,7 @@ impl Component for LayoutEditor {
                 .chain(StripWidget::ALL.map(|widget| {
                     Choice::new(Some(widget), self.l10n.text(widget.label()))
                         .key(widget.name())
-                        .glyph(html! { <icon name={widget.icon()} class="menu-glyph" /> })
+                        .glyph(html! { <icon name={widget.icon()} class={class::MENU_GLYPH} /> })
                 }))
                 .collect::<Vec<_>>();
 
@@ -189,7 +190,7 @@ impl Component for LayoutEditor {
                     let label = label.clone();
 
                     let glyph = widget.map(|widget| {
-                        html! { <icon name={widget.icon()} class="layout-cell-glyph" /> }
+                        html! { <icon name={widget.icon()} class={class::LAYOUT_CELL_GLYPH} /> }
                     });
 
                     Callback::from(move |face: Face| {
@@ -205,7 +206,7 @@ impl Component for LayoutEditor {
                                 onkeydown={press()}
                             >
                                 {glyph.clone()}
-                                <span class="layout-cell-name">{label.clone()}</span>
+                                <span class={class::LAYOUT_CELL_NAME}>{label.clone()}</span>
                             </layout-cell>
                         }
                     })
@@ -223,7 +224,7 @@ impl Component for LayoutEditor {
                     html! {
                         <menu-group>
                             <MenuItem danger=true test="layout-remove-column" onclick={onremove}>
-                                <icon name="trash" class="menu-glyph danger" />
+                                <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
                                 <span>{remove_label.clone()}</span>
                             </MenuItem>
                         </menu-group>
@@ -250,14 +251,14 @@ impl Component for LayoutEditor {
             title.push_str(&self.l10n.text("strip-layout-row-drag"));
 
             let class = classes!(
-                "layout-row",
+                class::LAYOUT_ROW,
                 cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false),
                 self.row_drag
                     .is_some_and(|drag| drag.source == index)
-                    .then_some("dragging"),
+                    .then_some(class::DRAGGING),
                 self.row_drag
                     .is_some_and(|drag| drag.landing == Some(index))
-                    .then_some("drop-target"),
+                    .then_some(class::DROP_TARGET),
             );
 
             let carry_start = link.callback(move |event: DragEvent| {
@@ -295,7 +296,7 @@ impl Component for LayoutEditor {
                 >
                     <button
                         type="button"
-                        class="joined-grip"
+                        class={class::JOINED_GRIP}
                         ref={(self.row_menu == Some(index)).then(|| self.row_anchor.clone()).unwrap_or_default()}
                         data-test="layout-row-menu"
                         draggable="true"
@@ -312,7 +313,7 @@ impl Component for LayoutEditor {
                     if !full {
                         <button
                             type="button"
-                            class="layout-add"
+                            class={class::LAYOUT_ADD}
                             data-test="layout-add-column"
                             title={self.l10n.text("strip-layout-add-column")}
                             onclick={link.callback(move |_: MouseEvent| Msg::AddColumn(index))}
@@ -340,7 +341,7 @@ impl Component for LayoutEditor {
                             test="layout-row-up"
                             onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, false))}
                         >
-                            <icon name="arrow-up" class="menu-glyph" />
+                            <icon name="arrow-up" class={class::MENU_GLYPH} />
                             <span>{self.l10n.text("strip-layout-row-up")}</span>
                         </MenuItem>
 
@@ -349,7 +350,7 @@ impl Component for LayoutEditor {
                             test="layout-row-down"
                             onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, true))}
                         >
-                            <icon name="arrow-down" class="menu-glyph" />
+                            <icon name="arrow-down" class={class::MENU_GLYPH} />
                             <span>{self.l10n.text("strip-layout-row-down")}</span>
                         </MenuItem>
                     </menu-group>
@@ -362,7 +363,7 @@ impl Component for LayoutEditor {
                             test="layout-row-remove"
                             onclick={link.callback(move |_: MouseEvent| Msg::RemoveRow(index))}
                         >
-                            <icon name="trash" class="menu-glyph danger" />
+                            <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
                             <span>{self.l10n.text("strip-layout-row-remove")}</span>
                         </MenuItem>
                     </menu-group>
@@ -372,9 +373,9 @@ impl Component for LayoutEditor {
 
         html! {
             <>
-            <div class={classes!(stack(Gap::Snug), "layout-editor")} data-test={ctx.props().test.clone()}>
+            <div class={classes!(stack(Gap::Snug), class::LAYOUT_EDITOR)} data-test={ctx.props().test.clone()}>
                 if layout.rows().is_empty() {
-                    <span class="empty-note">{self.l10n.text("strip-layout-empty")}</span>
+                    <span class={class::EMPTY_NOTE}>{self.l10n.text("strip-layout-empty")}</span>
                 }
 
                 { for rows }
@@ -382,7 +383,7 @@ impl Component for LayoutEditor {
                 if layout.rows().len() < MAX_ROWS {
                     <button
                         type="button"
-                        class="layout-add-row"
+                        class={class::LAYOUT_ADD_ROW}
                         data-test="layout-add-row"
                         title={self.l10n.text("strip-layout-add-row")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddRow)}

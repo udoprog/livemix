@@ -1,6 +1,7 @@
 use plinth::{ButtonSize, Dismiss, Gap, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::later;
 
 #[derive(Properties, PartialEq)]
@@ -67,8 +68,8 @@ pub(crate) fn Dialog(props: &Props) -> Html {
             open=true
             {on_dismiss}
             title={props.title.clone()}
-            icon={html! { <icon name={props.icon.clone()} class="dialog-glyph" aria-hidden="true" /> }}
-            class={classes!("desk-dialog", props.class.clone())}
+            icon={html! { <icon name={props.icon.clone()} class={class::DIALOG_GLYPH} aria-hidden="true" /> }}
+            class={classes!(class::DESK_DIALOG, props.class.clone())}
             testid={props.test.clone()}
             close_testid={AttrValue::from(format!("{}-close", props.test))}
             head_actions={props.actions.clone()}
@@ -76,7 +77,7 @@ pub(crate) fn Dialog(props: &Props) -> Html {
             sheet=false
             close_size={ButtonSize::Regular}
         >
-            <div ref={props.panel.clone()} class={classes!(stack(Gap::None), plinth::class::GROW, "dialog-content")} tabindex="-1" data-autofocus="" {onkeydown}>
+            <div ref={props.panel.clone()} class={classes!(stack(Gap::None), plinth::class::GROW, class::DIALOG_CONTENT)} tabindex="-1" data-autofocus="" {onkeydown}>
                 {props.children.clone()}
             </div>
         </plinth::Dialog>

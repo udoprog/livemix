@@ -85,7 +85,7 @@ const CLOCK_SAID: &str = "[data-test='clock-said']";
 /// behind it, and the field for one that is not among them.
 const CLOCK_SIZE: &str = "[data-test='clock-size']";
 const CLOCK_SIZE_CUSTOM: &str = "[data-test='clock-size-custom']";
-const CLOCK_OPTIONS: &str = ".clock-options menu-item";
+const CLOCK_OPTIONS: &str = ".livemix-clock-options menu-item";
 const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 
 /// The sample rate, which is the same shape one row down: the answer, the list
@@ -106,10 +106,10 @@ const CONFIG_METER: &str = "[data-test='config-meter']";
 
 /// The label that row stands under, which says only what is being set: what
 /// moving the tap does is behind the mark beside it.
-const CONFIG_METER_LABEL: &str = "[data-test='setting-config-meter'] .form-label";
-const TAP_POINTS: &str = ".menu-choice";
-const TAP_POINT_ACTIVE: &str = ".menu-choice.active";
-const TAP_POINT_OTHER: &str = ".menu-choice:not(.active)";
+const CONFIG_METER_LABEL: &str = "[data-test='setting-config-meter'] .livemix-form-label";
+const TAP_POINTS: &str = ".livemix-menu-choice";
+const TAP_POINT_ACTIVE: &str = ".livemix-menu-choice.livemix-active";
+const TAP_POINT_OTHER: &str = ".livemix-menu-choice:not(.livemix-active)";
 
 /// The mixer's Edit toggle and what it reveals, for the one test here that
 /// needs a strip to open an edit window on.
@@ -122,7 +122,7 @@ const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
 
 /// The menu a strip's name opens wherever it is named off the mixer.
 const STRIP_REF_MENU: &str = "[data-test='strip-ref-menu']";
-const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
+const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .livemix-form-help";
 
 #[tracing::instrument(skip_all)]
 pub async fn solo_listening_settings_persist_without_retired_modes(
@@ -136,7 +136,7 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     solo_controls(driver).await?;
     driver.wait_count(NO_MONITORS, 1).await?;
     let overview = driver
-        .find_one_by("[data-test='solo-overview'] .form-help")
+        .find_one_by("[data-test='solo-overview'] .livemix-form-help")
         .await?
         .attr("aria-label")
         .await?;
@@ -214,7 +214,10 @@ pub async fn solo_explains_whether_it_can_be_heard_as_monitors_change(
     solo_controls(driver).await?;
     driver.wait_count(NO_MONITORS, 0).await?;
     driver
-        .wait_texts("[data-test='solo-monitors'] .member-token", ["output1"])
+        .wait_texts(
+            "[data-test='solo-monitors'] .livemix-member-token",
+            ["output1"],
+        )
         .await?;
     driver
         .wait_texts(
@@ -350,7 +353,8 @@ pub async fn a_strip_named_on_the_latency_page_opens_its_strip_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const NAMED: &str = "[data-test='latency-inputs'] [data-test='latency-name'] .strip-ref";
+    const NAMED: &str =
+        "[data-test='latency-inputs'] [data-test='latency-name'] .livemix-strip-ref";
 
     driver.wait_page("page-mix").await?;
     driver.find_one_by(MIX_EDIT).await?.click().await?;
@@ -556,7 +560,7 @@ pub async fn a_strips_effect_delay_is_shown_with_its_latency(
     _: &mut Session,
 ) -> Result<()> {
     const FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
     const LIMITER: &str = "[data-test='plugin-pick'][data-kind='builtin:limiter']";
     const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:limiter']";
     const EFFECTS: &str = "[data-test='latency-inputs'] [data-test='latency-effects']";
@@ -642,7 +646,7 @@ pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
 
     let enabled = |row: &str| format!("{row} [data-test='latency-device-enabled']");
     let include = |row: &str| format!("{row} [data-test='latency-device-include']");
-    let name = |row: &str| format!("{row} .latency-name");
+    let name = |row: &str| format!("{row} .livemix-latency-name");
 
     driver.wait_page("page-mix").await?;
     driver.find_one_by(MIX_EDIT).await?.click().await?;
@@ -679,7 +683,7 @@ pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
             .await?
             .attr("class")
             .await?
-            .contains("off"),
+            .contains("livemix-off"),
         "a disabled device's name is not dimmed"
     );
     ensure!(
@@ -807,12 +811,12 @@ async fn solo_controls(driver: &TestDriver) -> Result<()> {
     }
     driver
         .wait_texts(
-            "[data-test='setting-solo-level'] .form-label",
+            "[data-test='setting-solo-level'] .livemix-form-label",
             ["Listening level"],
         )
         .await?;
     let tap_help = driver
-        .find_one_by("[data-test='setting-solo-tap'] .form-help")
+        .find_one_by("[data-test='setting-solo-tap'] .livemix-form-help")
         .await?
         .attr("aria-label")
         .await?;
@@ -905,7 +909,9 @@ pub async fn every_page_draws_the_same_switch(
     let class = driver.find_one_by(RETURN).await?.attr("class").await?;
 
     ensure!(
-        class.split_whitespace().any(|name| name == "form-switch"),
+        class
+            .split_whitespace()
+            .any(|name| name == "livemix-form-switch"),
         "the tracks page draws a control of its own rather than the shared \
              switch: {class:?}"
     );
@@ -1274,16 +1280,16 @@ const HEADROOM: &str = "[data-test='meters-headroom']";
 const SILENCE: &str = "[data-test='meters-silence']";
 
 /// Every meters row, which is the same widget the tap point above them is.
-const METER_CHOOSERS: &str = "[data-test^='setting-meters-'] .plinth-button.value-select";
+const METER_CHOOSERS: &str = "[data-test^='setting-meters-'] .plinth-button.livemix-value-select";
 
 /// The answers a chooser puts in the menu it opens, and the one it is at.
 const OPTIONS: &str = "[data-test='select-option']";
-const OPTION_ACTIVE: &str = "[data-test='select-option'].active";
-const OPTION_OTHER: &str = "[data-test='select-option']:not(.active)";
+const OPTION_ACTIVE: &str = "[data-test='select-option'].livemix-active";
+const OPTION_OTHER: &str = "[data-test='select-option']:not(.livemix-active)";
 
 /// Any meter on the mixer behind the settings window. What is read off it is the
 /// property the stylesheet cuts its ladder at.
-const METER: &str = ".meter";
+const METER: &str = ".livemix-meter";
 
 /// **The levels a meter is read against are settings, and every meter follows
 /// them.**
@@ -1508,9 +1514,9 @@ pub async fn neither_desk_is_one_flat_sheet(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const WORKSPACE: &str = ".workspace-row";
-    const PANEL: &str = ".window-panel";
-    const TITLEBAR: &str = ".window-title";
+    const WORKSPACE: &str = ".livemix-workspace-row";
+    const PANEL: &str = ".livemix-window-panel";
+    const TITLEBAR: &str = ".livemix-window-title";
     const CONTROL: &str = "strip [data-test='strip-menu']";
     const MENU: &str = "menu";
     const MENU_ROW: &str = "menu block";
@@ -1655,7 +1661,10 @@ pub async fn the_http_api_answers_only_while_it_is_on(
     driver.snapshot("http-api-on").await?;
 
     driver
-        .press_nth("[data-test='setting-server-http-api'] .form-help-manual", 0)
+        .press_nth(
+            "[data-test='setting-server-http-api'] .livemix-form-help-manual",
+            0,
+        )
         .await?;
     driver
         .wait_texts("[data-test='help-title']", ["Command line and HTTP API"])
@@ -1740,9 +1749,11 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
     driver.wait_count(TAB_FOLDED, 1).await?;
     driver.wait_count(TAB_MENU, 0).await?;
 
-    driver.wait_count("button.settings-page-select", 1).await?;
     driver
-        .wait_count("button.tab[data-test='settings-tab']", 0)
+        .wait_count("button.livemix-settings-page-select", 1)
+        .await?;
+    driver
+        .wait_count("button.livemix-tab[data-test='settings-tab']", 0)
         .await?;
     let chooser = driver.find_one_by(TAB_FOLDED).await?;
     ensure!(chooser.css("display").await? == "flex");
@@ -1751,7 +1762,7 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
     chooser.send_keys("\u{e007}").await?;
     driver
         .wait_count(
-            "button.settings-page-select.active[aria-expanded='true']",
+            "button.livemix-settings-page-select.livemix-active[aria-expanded='true']",
             1,
         )
         .await?;
@@ -1760,7 +1771,10 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
         .await?;
     driver.close_menu().await?;
     driver
-        .wait_count("button.settings-page-select[aria-expanded='false']", 1)
+        .wait_count(
+            "button.livemix-settings-page-select[aria-expanded='false']",
+            1,
+        )
         .await?;
 
     driver.press_nth(MAXIMIZE, 0).await?;
@@ -1787,8 +1801,8 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
 
 /// The two docks a window is allowed to arrive in, and the reset that puts the
 /// arrangement back to the one livemix ships.
-const CENTER_DOCK: &str = ".window-dock-center";
-const RIGHT_DOCK: &str = ".window-dock-right";
+const CENTER_DOCK: &str = ".livemix-window-dock-center";
+const RIGHT_DOCK: &str = ".livemix-window-dock-right";
 const LAYOUT_RESET: &str = "[data-test='layout-reset']";
 const SETTINGS_FILE: &str = "[data-test='settings-file']";
 
@@ -1838,18 +1852,21 @@ pub async fn an_opened_window_lands_in_the_centre_or_on_the_right(
     }
 
     let center = driver
-        .find_all(By::Css(&format!("{CENTER_DOCK} > .window")))
+        .find_all(By::Css(&format!("{CENTER_DOCK} > .livemix-window")))
         .await?
         .len();
     let right = driver
-        .find_all(By::Css(&format!("{RIGHT_DOCK} > .window")))
+        .find_all(By::Css(&format!("{RIGHT_DOCK} > .livemix-window")))
         .await?
         .len();
     let left = driver
-        .find_all(By::Css(".window-dock-left > .window"))
+        .find_all(By::Css(".livemix-window-dock-left > .livemix-window"))
         .await?
         .len();
-    let floating = driver.find_all(By::Css(".window-floating")).await?.len();
+    let floating = driver
+        .find_all(By::Css(".livemix-window-floating"))
+        .await?
+        .len();
 
     ensure!(
         left == 0 && floating == 0,
@@ -1882,7 +1899,7 @@ pub async fn a_reset_forgets_where_a_window_was_put(
     driver.open_window(SETTINGS_ENTRY).await?;
 
     driver.press_nth(FLOAT, 0).await?;
-    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(".livemix-window-floating", 1).await?;
 
     reset_layout(driver, Some("settings-file-menu")).await?;
     driver.wait_count(SETTINGS_WINDOW, 0).await?;
@@ -1890,7 +1907,7 @@ pub async fn a_reset_forgets_where_a_window_was_put(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
-    driver.wait_count(".window-floating", 0).await?;
+    driver.wait_count(".livemix-window-floating", 0).await?;
     driver
         .wait_count(&format!("{RIGHT_DOCK} {SETTINGS_WINDOW}"), 1)
         .await?;
@@ -2020,7 +2037,7 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
 ) -> Result<()> {
     const WINDOW: &str = "[data-window='settings']";
     const MIX: &str = "[data-window^='mix:']";
-    const SIDE_DOCKS: &str = ".window-dock-left, .window-dock-right";
+    const SIDE_DOCKS: &str = ".livemix-window-dock-left, .livemix-window-dock-right";
 
     driver.wait_page("page-mix").await?;
 
@@ -2038,7 +2055,7 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
 
     driver.open_window(SETTINGS_ENTRY).await?;
     driver
-        .wait_count(&format!("{WINDOW}.window-maximized"), 1)
+        .wait_count(&format!("{WINDOW}.livemix-window-maximized"), 1)
         .await?;
     driver.wait_count(SIDE_DOCKS, 0).await?;
 
@@ -2061,21 +2078,21 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
 
     driver.set_style(&page, "width", "").await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window{WINDOW}"), 1)
+        .wait_count(&format!("{RIGHT_DOCK} > .livemix-window{WINDOW}"), 1)
         .await?;
-    driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(".livemix-window-maximized", 0).await?;
 
     driver
         .set_style(&page, "width", &format!("{PHONE}px"))
         .await?;
     driver
-        .wait_count(&format!("{WINDOW}.window-maximized"), 1)
+        .wait_count(&format!("{WINDOW}.livemix-window-maximized"), 1)
         .await?;
     driver.wait_count(SIDE_DOCKS, 0).await?;
 
     driver.close_window(WINDOW).await?;
     driver.wait_count(WINDOW, 0).await?;
-    driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(".livemix-window-maximized", 0).await?;
 
     let mix = driver.find_one_by(MIX).await?.rect().await?;
 
@@ -2313,8 +2330,8 @@ pub async fn a_controllers_colour_is_chosen_in_its_settings(
 ) -> Result<()> {
     const GEAR: &str = "[data-test='controller'] [data-test='controller-config']";
     const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
-    const DOT: &str = "[data-test='controller'] .controller-dot";
-    const FIELD: &str = "menu .segmented input[type='color']";
+    const DOT: &str = "[data-test='controller'] .livemix-controller-dot";
+    const FIELD: &str = "menu .livemix-segmented input[type='color']";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(CONTROLLERS_ENTRY).await?;
@@ -2443,7 +2460,7 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         .await?;
     ensure!(driver.find_one_by(VALUE).await?.value().await? == "8140");
     driver.wait_count("[data-test='server-unset']", 1).await?;
-    let panel = driver.find_one_by(".window-dock-center:has([data-window='settings']), .window-dock-right:has([data-window='settings'])").await?;
+    let panel = driver.find_one_by(".livemix-window-dock-center:has([data-window='settings']), .livemix-window-dock-right:has([data-window='settings'])").await?;
     for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
         driver
             .set_style(&panel, "flex", &format!("0 0 {width}"))
@@ -2452,10 +2469,16 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         for (selected, other, mode) in [(AUTO, FIXED, "auto"), (FIXED, AUTO, "fixed")] {
             driver.press_nth(selected, 0).await?;
             driver
-                .wait_count(&format!("{selected}.active[aria-pressed='true']"), 1)
+                .wait_count(
+                    &format!("{selected}.livemix-active[aria-pressed='true']"),
+                    1,
+                )
                 .await?;
             driver
-                .wait_count(&format!("{other}:not(.active)[aria-pressed='false']"), 1)
+                .wait_count(
+                    &format!("{other}:not(.livemix-active)[aria-pressed='false']"),
+                    1,
+                )
                 .await?;
             driver
                 .wait_count(&format!("{selected} icon[name='check']"), 1)
@@ -2491,11 +2514,11 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
             driver
                 .snapshot(&format!("server-port-{size}-{mode}-focus"))
                 .await?;
-            driver.set_class(&button, "disabled", true).await?;
+            driver.set_class(&button, "livemix-disabled", true).await?;
             driver
                 .snapshot(&format!("server-port-{size}-{mode}-disabled-style"))
                 .await?;
-            driver.set_class(&button, "disabled", false).await?;
+            driver.set_class(&button, "livemix-disabled", false).await?;
         }
     }
     driver.press_nth(AUTO, 0).await?;
@@ -2623,7 +2646,9 @@ pub async fn a_number_press_stops_at_the_range(
     let field = driver.find_one_by(VALUE).await?;
     field.clear().await?;
     field.send_keys("70000\u{e007}").await?;
-    driver.wait_count(&format!("{VALUE}.invalid"), 1).await?;
+    driver
+        .wait_count(&format!("{VALUE}.livemix-invalid"), 1)
+        .await?;
     ensure!(saved(3).await?, "a port out of range was saved");
 
     Ok(())
@@ -2693,8 +2718,8 @@ pub async fn the_network_fields_share_a_right_edge(
 
     let panel = driver
         .find_one_by(
-            ".window-dock-center:has([data-window='settings']), \
-             .window-dock-right:has([data-window='settings'])",
+            ".livemix-window-dock-center:has([data-window='settings']), \
+             .livemix-window-dock-right:has([data-window='settings'])",
         )
         .await?;
 
@@ -2804,7 +2829,7 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    let panel = driver.find_one_by(".window-dock-center:has([data-window='settings']), .window-dock-right:has([data-window='settings'])").await?;
+    let panel = driver.find_one_by(".livemix-window-dock-center:has([data-window='settings']), .livemix-window-dock-right:has([data-window='settings'])").await?;
     for (page, host) in [
         (SERVER_PAGE, "server-host"),
         (NETWORK_PAGE, "peers-udp-host"),
@@ -2871,15 +2896,15 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
             driver
                 .snapshot(&format!("{host}-{size}-known-focus"))
                 .await?;
-            driver.set_class(&known, "disabled", true).await?;
+            driver.set_class(&known, "livemix-disabled", true).await?;
             driver
                 .snapshot(&format!("{host}-{size}-known-disabled-style"))
                 .await?;
-            driver.set_class(&known, "disabled", false).await?;
+            driver.set_class(&known, "livemix-disabled", false).await?;
             driver.press_nth(&custom, 0).await?;
             driver.wait_count(&selected_row, 0).await?;
             driver
-                .wait_count(&format!("{custom}.active[aria-pressed='true']"), 1)
+                .wait_count(&format!("{custom}.livemix-active[aria-pressed='true']"), 1)
                 .await?;
             let button = driver.find_one_by(&custom).await?;
             let field = driver
@@ -2899,11 +2924,11 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
             driver
                 .snapshot(&format!("{host}-{size}-custom-focus"))
                 .await?;
-            driver.set_class(&button, "disabled", true).await?;
+            driver.set_class(&button, "livemix-disabled", true).await?;
             driver
                 .snapshot(&format!("{host}-{size}-custom-disabled-style"))
                 .await?;
-            driver.set_class(&button, "disabled", false).await?;
+            driver.set_class(&button, "livemix-disabled", false).await?;
             menu_holds(driver, &menu, &[button, field], &format!("{host} {size}")).await?;
             let offered = format!("[data-test='{host}-row']");
             driver.find_nth(&offered, 0).await?.focus().await?;
@@ -2941,7 +2966,7 @@ pub async fn every_settings_page_shares_one_label_column(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const FORM: &str = ".settings-page .form";
+    const FORM: &str = ".livemix-settings-page .livemix-form";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;

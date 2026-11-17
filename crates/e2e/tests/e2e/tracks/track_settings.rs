@@ -123,11 +123,15 @@ pub async fn lane_menu_removal_is_refused_if_recording_starts_after_confirmation
         .in_new_tab("tracks", async || {
             driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
             driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
-            driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+            driver
+                .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+                .await?;
             Ok(())
         })
         .await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
     driver.press_nth(CONFIRM, 0).await?;
     driver.wait_count("[data-test='toolbar-error']", 1).await?;
     ensure!(
@@ -139,7 +143,9 @@ pub async fn lane_menu_removal_is_refused_if_recording_starts_after_confirmation
             .contains("Stop its recording")
     );
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
     driver.snapshot("lane-remove-recording-refusal").await?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver
@@ -206,7 +212,7 @@ pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
         driver.set_style(&panel, "width", width).await?;
         driver
             .wait_count(
-                "[data-window='config'] .form.narrow",
+                "[data-window='config'] .livemix-form.livemix-narrow",
                 usize::from(label == "narrow"),
             )
             .await?;
@@ -252,7 +258,7 @@ pub async fn track_audio_layout_is_changeable_and_survives_reload(
     driver.choose("config-track-audio-layout", "mono").await?;
     driver
         .wait_texts(
-            "[data-test='track-mismatch-policy'] .active",
+            "[data-test='track-mismatch-policy'] .livemix-active",
             ["Sum down", "Spread across"],
         )
         .await?;
@@ -263,7 +269,7 @@ pub async fn track_audio_layout_is_changeable_and_survives_reload(
         driver.wait_count(CONFIG_WINDOW, 1).await?;
         driver.wait_texts(LAYOUT, [label]).await?;
     }
-    let dock = driver.find_one_by(".window-dock-right").await?;
+    let dock = driver.find_one_by(".livemix-window-dock-right").await?;
     driver.set_style(&dock, "flex", "0 0 560px").await?;
     driver.set_style(&dock, "width", "560px").await?;
     driver.snapshot("track-audio-layout-wide").await?;
@@ -283,7 +289,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     session: &mut Session,
 ) -> Result<()> {
     const POLICY: &str = "[data-test='track-mismatch-policy']";
-    const ACTIVE: &str = "[data-test='track-mismatch-policy'] .active";
+    const ACTIVE: &str = "[data-test='track-mismatch-policy'] .livemix-active";
     const SILENT: &str = "[data-test='lane-silent']";
     const ARM_DEAF: &str = "[data-test='arm'][aria-disabled='true']";
     import_take(driver, session).await?;
@@ -312,13 +318,13 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
         .wait_texts("[data-test='feed-fold']", ["Sum down"])
         .await?;
     let format = driver
-        .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
+        .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .livemix-form-value"))
         .await?;
     ensure!(
         format.get(1).map(String::as_str) == Some("2"),
         "capture reading must show track stereo width: {format:?}"
     );
-    let dock = driver.find_one_by(".window-dock-right").await?;
+    let dock = driver.find_one_by(".livemix-window-dock-right").await?;
     for (width, shot) in [
         ("560px", "track-mismatch-settings-wide"),
         ("320px", "track-mismatch-settings-narrow"),
@@ -547,10 +553,10 @@ pub async fn a_lanes_menu_routes_and_settings_agree(
     let landing = driver.find_nth("[data-test='lane-name']", 1).await?;
     driver.native_drag_over(&handle, &landing).await?;
     driver
-        .wait_count("[data-test='lane-head'].dragging", 1)
+        .wait_count("[data-test='lane-head'].livemix-dragging", 1)
         .await?;
     driver
-        .wait_count("[data-test='lane-head'].drop-target", 1)
+        .wait_count("[data-test='lane-head'].livemix-drop-target", 1)
         .await?;
     // geckodriver carries a native drag but emits no drop or dragend on
     // release. Verify its native start/target above, then exercise the drop.
@@ -561,7 +567,7 @@ pub async fn a_lanes_menu_routes_and_settings_agree(
         driver.native_release().await?;
     }
     driver
-        .wait_count("[data-test='lane-head'].dragging", 0)
+        .wait_count("[data-test='lane-head'].livemix-dragging", 0)
         .await?;
     driver
         .wait_until("normal lane drag to reorder", async || {
@@ -606,10 +612,10 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_menu(
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
     driver
-        .wait_count("[data-window='config'] .route-picker", 2)
+        .wait_count("[data-window='config'] .livemix-route-picker", 2)
         .await?;
     lane_menu(driver).await?;
-    driver.wait_count("menu .route-picker", 2).await?;
+    driver.wait_count("menu .livemix-route-picker", 2).await?;
     driver.close_menu().await?;
     driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
 
@@ -664,7 +670,8 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_menu(
 }
 
 /// Everything a lane head draws that has to be seen whole to be read or used.
-const HEAD_PARTS: &str = "[data-test='lane-head'] :is(.tracks-title, button, block, rotary)";
+const HEAD_PARTS: &str =
+    "[data-test='lane-head'] :is(.livemix-tracks-title, button, block, rotary)";
 
 /// **A lane head only draws what fits in it.** Every height either side of
 /// where the head changes what it shows, at the narrowest head there is, keeps

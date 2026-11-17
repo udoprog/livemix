@@ -6,6 +6,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::ui::press;
@@ -132,7 +133,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
         {
             let mut class = props.class.clone();
             class.push(plinth::class::PRIMARY);
-            class.push("active");
+            class.push(class::ACTIVE);
 
             html.push(html! {
                 <section {class}>{props.value.as_repr()}</section>
@@ -160,7 +161,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
 
                 html.push(html! {
                     <section
-                        class={classes!(class.clone(), (props.value == channel).then_some("active"))}
+                        class={classes!(class.clone(), (props.value == channel).then_some(class::ACTIVE))}
                         role="button"
                         tabindex="0"
                         {onclick}
@@ -174,8 +175,8 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
             Element::Aux => {
                 let class = classes!(
                     plinth::class::BUTTON,
-                    (matches!(props.value, Channel::Aux(..))).then_some("active"),
-                    "disabled",
+                    (matches!(props.value, Channel::Aux(..))).then_some(class::ACTIVE),
+                    class::DISABLED,
                 );
 
                 let onkeydown = Callback::from({
@@ -209,7 +210,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 html.push(html! {
                     <>
                         <section {class}>{l10n.text("channel-aux")}</section>
-                        <input class="input-text input-narrow" type="text" {onkeydown} {oninput} {value} />
+                        <input class={classes!(class::INPUT_TEXT, class::INPUT_NARROW)} type="text" {onkeydown} {oninput} {value} />
                     </>
                 });
             }

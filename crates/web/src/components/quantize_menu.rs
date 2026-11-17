@@ -13,6 +13,7 @@ use api::{NoteValue, TracksConfig};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{Choice, Number, Select, grid_label, include_current};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -204,7 +205,7 @@ impl Component for QuantizeMenu {
                 {follow}
 
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
-                <menu-item class="menu-form">
+                <menu-item class={class::MENU_FORM}>
                     <Select<f64>
                         soft=false
                         current={spacing}
@@ -218,7 +219,7 @@ impl Component for QuantizeMenu {
                 </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
-                <menu-item class="menu-form">
+                <menu-item class={class::MENU_FORM}>
                     <Select<u32>
                         soft=false
                         current={note.division}

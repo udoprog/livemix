@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.player-page {
+@layer components {
+.livemix-player-page {
     display: flex;
     flex-direction: column;
     gap: $padding-xl;
@@ -11,14 +12,14 @@
     overflow: auto;
 }
 
-.player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; font-size: $font-size-subject; }
-.player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
-.player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
-.player-empty p { margin: 0; }
-.player-file.primary { color: $heading-color; font: inherit; font-weight: 600; }
-.player-output-deaf { --icon-color: #{$warning-color}; }
+.livemix-player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; font-size: $font-size-subject; }
+.livemix-player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
+.livemix-player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
+.livemix-player-empty p { margin: 0; }
+.livemix-player-file.livemix-primary { color: $heading-color; font: inherit; font-weight: 600; }
+.livemix-player-output-deaf { --icon-color: #{$warning-color}; }
 
-.player-deaf {
+.livemix-player-deaf {
     align-items: flex-start;
     max-width: 18rem;
     margin: $padding-sm 0 0;
@@ -28,19 +29,19 @@
     line-height: $line-height-prose;
 }
 
-.player-deaf-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; --icon-color: #{$warning-color}; }
+.livemix-player-deaf-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; --icon-color: #{$warning-color}; }
 
-.player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
-.player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.player-clock > span { color: $hint-color; font-size: $font-size-detail; }
-.plinth-button.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
-.action-spinner { animation: workspace-spin 1s linear infinite; }
-.player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
+.livemix-player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
+.livemix-player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.livemix-player-clock > span { color: $hint-color; font-size: $font-size-detail; }
+.plinth-button.livemix-player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
+.livemix-action-spinner { animation: workspace-spin 1s linear infinite; }
+.livemix-player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
 @media (prefers-reduced-motion: reduce) {
-    .action-spinner { animation-duration: 2.5s; }
+    .livemix-action-spinner { animation-duration: 2.5s; }
 }
 
-.player-track {
+.livemix-player-track {
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -48,7 +49,7 @@
     min-width: 0;
 }
 
-.player-file {
+.livemix-player-file {
     min-width: 0;
     color: $hint-color;
     font-family: $monospace-font;
@@ -57,7 +58,7 @@
     @include truncate;
 }
 
-.take-playlist {
+.livemix-take-playlist {
     display: grid;
     grid-template-columns: 1.75em minmax(0, 1fr) auto auto;
     row-gap: $padding-xs;
@@ -67,7 +68,7 @@
     font-size: $font-size-menu;
 }
 
-.take-playlist-row {
+.livemix-take-playlist-row {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -78,14 +79,14 @@
     @include browse-row;
 
     &[aria-busy='true'] { opacity: 0.55; cursor: wait; }
-    &.dragging { @include carried; }
-    &.drop-target { @include drop-target($offset: -$focus-ring-width); }
+    &.livemix-dragging { @include carried; }
+    &.livemix-drop-target { @include drop-target($offset: -$focus-ring-width); }
 
-    &:hover > .take-playlist-remove,
-    &:focus-within > .take-playlist-remove { opacity: 1; }
+    &:hover > .livemix-take-playlist-remove,
+    &:focus-within > .livemix-take-playlist-remove { opacity: 1; }
 }
 
-.take-playlist-load {
+.livemix-take-playlist-load {
     @include bare-button;
 
     display: grid;
@@ -102,7 +103,7 @@
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
-.take-playlist-marker {
+.livemix-take-playlist-marker {
     display: flex;
     color: $hint-color;
     font-size: $font-size-detail;
@@ -111,28 +112,28 @@
     > icon { width: 12px; height: 12px; --icon-color: #{$primary-color}; }
 }
 
-.take-playlist-title {
+.livemix-take-playlist-title {
     min-width: 0;
     font-weight: 500;
 
     @include truncate;
 }
 
-.take-playlist-at {
+.livemix-take-playlist-at {
     flex: none;
     color: $hint-color;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
 }
 
-.take-playlist-length {
+.livemix-take-playlist-length {
     color: $hint-color;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
-.take-playlist-remove {
+.livemix-take-playlist-remove {
     @include row-action;
 
     grid-column: 4;
@@ -145,13 +146,13 @@
     &:hover, &:focus-visible { color: $danger-color; }
 }
 
-.take-playlist-gone {
+.livemix-take-playlist-gone {
     grid-column: 2 / 4;
     color: $hint-color;
     font-style: italic;
 }
 
-.take-playlist-empty {
+.livemix-take-playlist-empty {
     margin: 0;
 
     @include inset;
@@ -159,11 +160,12 @@
     @include empty-note;
 }
 
-.take-playlist-add {
+.livemix-take-playlist-add {
     @include ghost-add;
 
     width: 100%;
     margin-top: $padding-sm;
     padding: $padding-sm;
     border-radius: $border-radius-lg;
+}
 }

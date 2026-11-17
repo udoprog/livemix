@@ -120,7 +120,7 @@ const MIX_TABS: &str = "[data-tab^='mix:']";
 /// answer without opening anything — and it stands on the route's own rail, so
 /// every route on screen has one.
 const SOURCE_TAP: &str = "[data-test='source-tap']";
-const TAP_POINTS: &str = ".menu-choice";
+const TAP_POINTS: &str = ".livemix-menu-choice";
 
 /// The menu button on the one kind of route strip with no such tap: what a bus
 /// delivers is the finished mix, so there is nothing before it left to read.
@@ -129,7 +129,7 @@ const BUS_OUT_MENU: &str = "strip[data-target-type='bus-output'] [data-test='str
 /// One group's pages, and the one it is turned to. They stand at the head of the
 /// run they page rather than in its heading.
 const PAGE: &str = "[data-test='mix-page']";
-const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
+const PAGE_ACTIVE: &str = "[data-test='mix-page'].livemix-active";
 
 /// The menu button on an input strip, and on a send strip.
 const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
@@ -384,7 +384,7 @@ pub async fn receives_give_the_inputs_section_over_and_are_wired_up_in_place(
 
     driver.find_one_by(STRIP_LINK).await?.click().await?;
     driver
-        .wait_count("[data-test='strip-link'].active", 1)
+        .wait_count("[data-test='strip-link'].livemix-active", 1)
         .await?;
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -393,7 +393,7 @@ pub async fn receives_give_the_inputs_section_over_and_are_wired_up_in_place(
 
     driver.find_one_by(STRIP_LINK).await?.click().await?;
     driver
-        .wait_count("[data-test='strip-link'].active", 0)
+        .wait_count("[data-test='strip-link'].livemix-active", 0)
         .await?;
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -445,13 +445,13 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         driver.wait_count("[data-test='receives']", 1).await?;
         driver
             .wait_count(
-                "[data-test='sends'].disabled",
+                "[data-test='sends'].livemix-disabled",
                 usize::from(empty == "sends"),
             )
             .await?;
         driver
             .wait_count(
-                "[data-test='receives'].disabled",
+                "[data-test='receives'].livemix-disabled",
                 usize::from(empty == "receives"),
             )
             .await?;
@@ -504,7 +504,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
 
     driver
         .wait_count(
-            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            "strip[data-target-type='direct'] [data-test='strip-link'].livemix-active",
             1,
         )
         .await?;
@@ -550,7 +550,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
 
     driver
         .wait_count(
-            "strip[data-target-type='bus-output'] [data-test='strip-link'].active",
+            "strip[data-target-type='bus-output'] [data-test='strip-link'].livemix-active",
             1,
         )
         .await?;
@@ -594,7 +594,7 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
     driver.find_one_by(EDIT).await?.click().await?;
 
     const DIRECT_MENU: &str = "strip[data-target-type='direct'] [data-test='strip-menu']";
-    const TITLE: &str = ".window-title-text";
+    const TITLE: &str = ".livemix-window-title-text";
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
     driver.wait_texts(TITLE, ["Sends: input1"]).await?;
@@ -610,11 +610,11 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
                 .wait_count(&format!("menu [data-test='{action}']"), 1)
                 .await?;
             driver
-                .wait_count(&format!("menu [data-test='{action}'].disabled"), 0)
+                .wait_count(&format!("menu [data-test='{action}'].livemix-disabled"), 0)
                 .await?;
         }
         driver
-            .wait_count("menu [data-test='sends'].disabled", 1)
+            .wait_count("menu [data-test='sends'].livemix-disabled", 1)
             .await?;
         driver
             .wait_count("menu [data-test='strip-remove']", 0)
@@ -669,7 +669,7 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
         .await?;
     driver
         .wait_count(
-            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            "strip[data-target-type='direct'] [data-test='strip-link'].livemix-active",
             1,
         )
         .await?;
@@ -730,7 +730,9 @@ async fn watch_bus_from_input_sends(driver: &TestDriver, action: &str, title: &s
     driver.snapshot(&format!("send-menu-{action}")).await?;
     ensure!(
         driver
-            .find_all(By::Css(format!("menu [data-test='{action}'].disabled")))
+            .find_all(By::Css(format!(
+                "menu [data-test='{action}'].livemix-disabled"
+            )))
             .await?
             .is_empty(),
         "the send row named main must offer {action} for that bus"
@@ -738,7 +740,9 @@ async fn watch_bus_from_input_sends(driver: &TestDriver, action: &str, title: &s
     driver
         .press_nth(&format!("menu [data-test='{action}']"), 0)
         .await?;
-    driver.wait_texts(".window-title-text", [title]).await?;
+    driver
+        .wait_texts(".livemix-window-title-text", [title])
+        .await?;
     Ok(())
 }
 
@@ -786,7 +790,7 @@ pub async fn an_input_ports_sends_survive_the_lock(
 
     driver.press_nth(STRIP_LINK, 0).await?;
     driver
-        .wait_count("[data-test='strip-link'].active", 1)
+        .wait_count("[data-test='strip-link'].livemix-active", 1)
         .await?;
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -802,7 +806,7 @@ pub async fn an_input_ports_sends_survive_the_lock(
 /// appear while it is being used. `strips` selects the kind.
 async fn link_and_unlink(driver: &TestDriver, strips: &str) -> Result<()> {
     let link = format!("{strips} {STRIP_LINK}");
-    let active = format!("{strips} {STRIP_LINK}.active");
+    let active = format!("{strips} {STRIP_LINK}.livemix-active");
 
     driver.wait_count(&link, 1).await?;
     driver.wait_count(STRIP_EDIT_SHOWN, 0).await?;
@@ -897,7 +901,7 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
 ) -> Result<()> {
     // Solo, a window carries its own title rather than a tab's: [`MIX_TABS`]
     // stays 0 throughout, since re-aiming the one mixer never opens another.
-    const TITLE: &str = ".window-title-text";
+    const TITLE: &str = ".livemix-window-title-text";
 
     driver.wait_page("page-mix").await?;
 
@@ -983,7 +987,7 @@ pub async fn a_route_says_where_it_is_taken_from(
 
     driver
         .wait_count(
-            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            "strip[data-target-type='direct'] [data-test='strip-link'].livemix-active",
             1,
         )
         .await?;
@@ -996,14 +1000,14 @@ pub async fn a_route_says_where_it_is_taken_from(
     driver.press_nth(TAP_POINTS, 0).await?;
 
     driver
-        .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
+        .wait_count(&format!("{DIRECT_SOURCE} .livemix-tap.livemix-pre"), 1)
         .await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
     driver
-        .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
+        .wait_count(&format!("{DIRECT_SOURCE} .livemix-tap.livemix-pre"), 1)
         .await?;
 
     driver
@@ -1049,16 +1053,16 @@ pub async fn hiding_a_strip_shows_on_the_mixer_that_asked(
 
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver
-        .wait_count("[data-test='strip-shown']:not(.active)", 0)
+        .wait_count("[data-test='strip-shown']:not(.livemix-active)", 0)
         .await?;
-    driver.wait_count("strip.hidden", 0).await?;
+    driver.wait_count("strip.livemix-hidden", 0).await?;
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
 
     driver
-        .wait_count("[data-test='strip-shown']:not(.active)", 1)
+        .wait_count("[data-test='strip-shown']:not(.livemix-active)", 1)
         .await?;
 
-    driver.wait_count("strip.hidden", 1).await?;
+    driver.wait_count("strip.livemix-hidden", 1).await?;
     Ok(())
 }
 
@@ -1078,7 +1082,7 @@ pub async fn strip_visibility_is_saved_per_view_and_session_and_editing_can_rest
     driver.find_one_by(EDIT).await?.click().await?;
     driver.context_press_nth(BUS_MENU, 0).await?;
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
-    driver.wait_count("strip.hidden", 1).await?;
+    driver.wait_count("strip.livemix-hidden", 1).await?;
     driver.close_menu().await?;
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(BUS_STRIPS, 0).await?;
@@ -1118,7 +1122,7 @@ pub async fn strip_visibility_is_saved_per_view_and_session_and_editing_can_rest
         .click()
         .await?;
     driver
-        .find_one_by(".session-join:not(.active)")
+        .find_one_by(".livemix-session-join:not(.livemix-active)")
         .await?
         .click()
         .await?;
@@ -1130,13 +1134,13 @@ pub async fn strip_visibility_is_saved_per_view_and_session_and_editing_can_rest
     // Editing exposes the hidden strip without clearing its stored choice;
     // the eye restores it, and that restoration also survives a reload.
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count("strip.hidden", 1).await?;
+    driver.wait_count("strip.livemix-hidden", 1).await?;
     driver.context_press_nth(BUS_MENU, 0).await?;
     driver
-        .wait_count("[data-test='strip-shown']:not(.active)", 1)
+        .wait_count("[data-test='strip-shown']:not(.livemix-active)", 1)
         .await?;
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
-    driver.wait_count("strip.hidden", 0).await?;
+    driver.wait_count("strip.livemix-hidden", 0).await?;
     driver.close_menu().await?;
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(BUS_STRIPS, 1).await?;
@@ -1170,7 +1174,10 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         .await?;
 
     driver
-        .wait_count(&format!("{READOUTS} [data-test='peak'].clickable"), 1)
+        .wait_count(
+            &format!("{READOUTS} [data-test='peak'].livemix-clickable"),
+            1,
+        )
         .await?;
 
     for reset in [false, true] {
@@ -1235,9 +1242,13 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "rules").await?;
-    driver.wait_count(".window-tabs .tab", 2).await?;
+    driver
+        .wait_count(".livemix-window-tabs .livemix-tab", 2)
+        .await?;
 
-    driver.wait_count(".window-title > .window-tabs", 1).await?;
+    driver
+        .wait_count(".livemix-window-title > .livemix-window-tabs", 1)
+        .await?;
 
     async fn ground(driver: &TestDriver, selector: &str) -> Result<String> {
         driver
@@ -1247,7 +1258,11 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
             .await
     }
 
-    let resting = ground(driver, ".window-tabs .tab:not(.active)").await?;
+    let resting = ground(
+        driver,
+        ".livemix-window-tabs .livemix-tab:not(.livemix-active)",
+    )
+    .await?;
 
     ensure!(
         resting.contains("rgba(0, 0, 0, 0)"),
@@ -1266,12 +1281,12 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     };
 
     ensure!(
-        marked(".window-tabs .tab.active").await?,
+        marked(".livemix-window-tabs .livemix-tab.livemix-active").await?,
         "the tab that is up carries no mark along its foot"
     );
 
     ensure!(
-        !marked(".window-tabs .tab:not(.active)").await?,
+        !marked(".livemix-window-tabs .livemix-tab:not(.livemix-active)").await?,
         "a tab that is not up carries the mark of the one that is"
     );
 
@@ -1294,10 +1309,10 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
         measured(driver, selector, "height").await
     }
 
-    const BAR: &str = ".window-title:has(.window-tabs)";
+    const BAR: &str = ".livemix-window-title:has(.livemix-window-tabs)";
 
-    let tab = tall(driver, ".window-tabs .tab.active").await?;
-    let btn = tall(driver, &format!("{BAR} .window-btn")).await?;
+    let tab = tall(driver, ".livemix-window-tabs .livemix-tab.livemix-active").await?;
+    let btn = tall(driver, &format!("{BAR} .livemix-window-btn")).await?;
 
     ensure!(
         tab > btn,
@@ -1305,14 +1320,14 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     );
 
     let named = driver
-        .find_one_by(".window-tabs .tab.active")
+        .find_one_by(".livemix-window-tabs .livemix-tab.livemix-active")
         .await?
         .attr("title")
         .await?;
 
     ensure!(!named.is_empty(), "a tab carries no name to hover for");
 
-    const CLOSE: &str = ".window-tabs .tab.active .tab-close";
+    const CLOSE: &str = ".livemix-window-tabs .livemix-tab.livemix-active .livemix-tab-close";
 
     let down = tall(driver, CLOSE).await?;
     let across = measured(driver, CLOSE, "width").await?;
@@ -1329,7 +1344,9 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
 
     driver
         .wait_until("the names to give way before the tabs do", async || {
-            let tabs = driver.find_all(By::Css(".window-tabs .tab")).await?;
+            let tabs = driver
+                .find_all(By::Css(".livemix-window-tabs .livemix-tab"))
+                .await?;
             Ok(tabs.len() == 2)
         })
         .await?;
@@ -1359,7 +1376,10 @@ pub async fn a_strips_menu_opens_its_own_rules(
 
     driver.wait_count("[data-window^='rules:']", 1).await?;
     driver
-        .wait_texts(".window-tabs .tab.active .tab-text", ["Rules: input1"])
+        .wait_texts(
+            ".livemix-window-tabs .livemix-tab.livemix-active .livemix-tab-text",
+            ["Rules: input1"],
+        )
         .await?;
 
     driver.raise_tab("Mixer").await?;
@@ -1404,7 +1424,7 @@ pub async fn a_strip_is_disconnected_and_connected_again(
 
     driver
         .press_nth(
-            "[data-test='setting-config-disconnectable'] .form-help-manual",
+            "[data-test='setting-config-disconnectable'] .livemix-form-help-manual",
             0,
         )
         .await?;
@@ -1414,7 +1434,10 @@ pub async fn a_strip_is_disconnected_and_connected_again(
     driver.press_nth("[data-test='help-close']", 0).await?;
 
     driver
-        .press_nth("[data-test='setting-config-device'] .form-help-manual", 0)
+        .press_nth(
+            "[data-test='setting-config-device'] .livemix-form-help-manual",
+            0,
+        )
         .await?;
     driver
         .wait_texts("[data-test='help-title']", ["livemix and PipeWire"])
@@ -1432,12 +1455,12 @@ pub async fn a_strip_is_disconnected_and_connected_again(
     );
 
     driver.press_nth(CONNECTED, 0).await?;
-    driver.wait_count("strip.disconnected", 1).await?;
+    driver.wait_count("strip.livemix-disconnected", 1).await?;
     driver.wait_count(MARK, 1).await?;
 
     driver.reload().await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
-    driver.wait_count("strip.disconnected", 1).await?;
+    driver.wait_count("strip.livemix-disconnected", 1).await?;
     driver.wait_count(MARK, 1).await?;
 
     driver
@@ -1448,7 +1471,7 @@ pub async fn a_strip_is_disconnected_and_connected_again(
         .await?;
     driver.press_nth(OFFERED, 0).await?;
 
-    driver.wait_count("strip.disconnected", 0).await?;
+    driver.wait_count("strip.livemix-disconnected", 0).await?;
     driver.wait_count(MARK, 0).await?;
     driver.wait_count(CONNECTED, 0).await?;
     Ok(())
@@ -1586,11 +1609,14 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     driver.snapshot("config-dcas").await?;
 
     driver
-        .wait_count(".form.narrow [data-test='dca-table']", 1)
+        .wait_count(".livemix-form.livemix-narrow [data-test='dca-table']", 1)
         .await?;
     let table = driver.find_one_by(&scoped("dca-table")).await?;
     let tokens = driver
-        .find_all(By::Css(&format!("{} .dca-cell", scoped("dca-assigned"))))
+        .find_all(By::Css(&format!(
+            "{} .livemix-dca-cell",
+            scoped("dca-assigned")
+        )))
         .await?;
     let buttons = driver.find_all(By::Css(&scoped("dca-unlink"))).await?;
     ensure!(tokens.len() == 2 && buttons.len() == 2);
@@ -1629,7 +1655,10 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
         .press_nth("[data-test='strip-template-add']", 0)
         .await?;
     driver
-        .wait_count(".form.narrow [data-test='strip-templates-table']", 1)
+        .wait_count(
+            ".livemix-form.livemix-narrow [data-test='strip-templates-table']",
+            1,
+        )
         .await?;
     let field = driver
         .find_one_by("[data-test='strip-template-row'] [data-test='strip-template-name']")
@@ -1657,8 +1686,8 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
 ) -> Result<()> {
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const COLOUR: &str = "[data-test='setting-config-name']";
-    const OFFER: &str = "[data-test='dca-item'] .dca-token";
-    const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-cell";
+    const OFFER: &str = "[data-test='dca-item'] .livemix-dca-token";
+    const ASSIGNED: &str = "[data-test='dca-assigned'] .livemix-dca-cell";
 
     driver.wait_page("page-mix").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -1703,14 +1732,14 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
         .await?;
     let background = css_rgb(
         &driver
-            .find_one_by("menu .segmented:nth-of-type(1) input[type='color']")
+            .find_one_by("menu .livemix-segmented:nth-of-type(1) input[type='color']")
             .await?
             .value()
             .await?,
     )?;
     let foreground = css_rgb(
         &driver
-            .find_one_by("menu .segmented:nth-of-type(2) input[type='color']")
+            .find_one_by("menu .livemix-segmented:nth-of-type(2) input[type='color']")
             .await?
             .value()
             .await?,
@@ -1990,7 +2019,7 @@ pub async fn escape_over_a_strips_remove_confirm_closes_it_first(
 
     driver.press_key(Key::Escape).await?;
     driver.wait_count(REMOVE, 0).await?;
-    driver.wait_count(".context-catcher", 0).await?;
+    driver.wait_count(".livemix-context-catcher", 0).await?;
 
     driver.press_nth("[data-test='add-input']", 0).await?;
     driver.wait_count(INPUT_PORTS, 2).await?;
@@ -2041,13 +2070,13 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver.wait_count(INPUT_PORTS, 4).await?;
 
     let target = driver.find_all(By::Css(PAGE)).await?.remove(1);
-    driver.set_class(&target, "target", true).await?;
+    driver.set_class(&target, "livemix-target", true).await?;
     driver.snapshot("mix-pages-wide").await?;
-    let workspace = driver.find_one_by(".workspace").await?;
+    let workspace = driver.find_one_by(".livemix-workspace").await?;
     driver.set_style(&workspace, "width", "320px").await?;
     driver.snapshot("mix-pages-320").await?;
     driver.set_style(&workspace, "width", "").await?;
-    driver.set_class(&target, "target", false).await?;
+    driver.set_class(&target, "livemix-target", false).await?;
 
     open_view(driver).await?;
     driver
@@ -2232,7 +2261,7 @@ pub async fn a_send_strip_fills_the_height_it_is_given(
 
     let strip = driver.find_one_by(INPUT_STRIPS).await?.rect().await?;
 
-    let last = format!("{INPUT_STRIPS} > .strip-row:last-of-type");
+    let last = format!("{INPUT_STRIPS} > .livemix-strip-row:last-of-type");
     driver.wait_count(&last, 1).await?;
     let last = driver.find_one_by(&last).await?.rect().await?;
 
@@ -2271,7 +2300,9 @@ pub async fn a_channel_added_to_the_desk_is_stereo(
 
     let meters = format!("{INPUT_PORTS} meters");
     driver.wait_count(&meters, 1).await?;
-    driver.wait_count(&format!("{meters}.mono"), 0).await?;
+    driver
+        .wait_count(&format!("{meters}.livemix-mono"), 0)
+        .await?;
 
     Ok(())
 }
@@ -2325,35 +2356,42 @@ pub async fn the_toolbar_opens_another_mixer(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    driver.wait_count(".window-tabs .tab", 0).await?;
+    driver
+        .wait_count(".livemix-window-tabs .livemix-tab", 0)
+        .await?;
 
     driver
-        .wait_count("[data-window^='mix:'] .window-title-text", 1)
+        .wait_count("[data-window^='mix:'] .livemix-window-title-text", 1)
         .await?;
 
     driver.add_mixer().await?;
 
-    driver.wait_count(".window-tabs .tab", 2).await?;
+    driver
+        .wait_count(".livemix-window-tabs .livemix-tab", 2)
+        .await?;
 
     driver
-        .wait_count("[data-window^='mix:'] .window-title-text", 0)
+        .wait_count("[data-window^='mix:'] .livemix-window-title-text", 0)
         .await?;
     driver
-        .wait_count("[data-window^='mix:'] .window-title", 1)
+        .wait_count("[data-window^='mix:'] .livemix-window-title", 1)
         .await?;
 
     let background = driver
-        .find_one_by(".window-tabs .tab:not(.active) .tab-text")
+        .find_one_by(".livemix-window-tabs .livemix-tab:not(.livemix-active) .livemix-tab-text")
         .await?;
     let name = background.text().await?;
     background.click().await?;
 
     driver
-        .wait_texts(".window-tabs .tab.active .tab-text", [name.as_str()])
+        .wait_texts(
+            ".livemix-window-tabs .livemix-tab.livemix-active .livemix-tab-text",
+            [name.as_str()],
+        )
         .await?;
 
     driver
-        .find_one_by(".window-tabs .tab.active")
+        .find_one_by(".livemix-window-tabs .livemix-tab.livemix-active")
         .await?
         .click()
         .await?;
@@ -2411,7 +2449,9 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
         )
         .await?;
 
-    driver.wait_count("menu menu-item.active", 0).await?;
+    driver
+        .wait_count("menu menu-item.livemix-active", 0)
+        .await?;
 
     driver.press_nth("[data-test='toolbar-routing']", 0).await?;
 
@@ -2420,7 +2460,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.active", ["Routing"])
+        .wait_texts("menu menu-item.livemix-active", ["Routing"])
         .await?;
 
     driver.press_nth("[data-test='toolbar-player']", 0).await?;
@@ -2430,7 +2470,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.active", ["Player", "Routing"])
+        .wait_texts("menu menu-item.livemix-active", ["Player", "Routing"])
         .await?;
 
     driver.press_nth("[data-test='toolbar-library']", 0).await?;
@@ -2440,7 +2480,10 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.active", ["Player", "Library", "Routing"])
+        .wait_texts(
+            "menu menu-item.livemix-active",
+            ["Player", "Library", "Routing"],
+        )
         .await?;
 
     Ok(())
@@ -2453,8 +2496,8 @@ pub async fn the_windows_menu_marks_only_the_open_windows(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MARKED: &str = "menu menu-item:has(.menu-open-mark)";
-    const MARK: &str = "menu .menu-open-mark";
+    const MARKED: &str = "menu menu-item:has(.livemix-menu-open-mark)";
+    const MARK: &str = "menu .livemix-menu-open-mark";
 
     driver.wait_page("page-mix").await?;
 
@@ -2510,14 +2553,14 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
     driver.wait_page("page-mix").await?;
 
     let inner = driver
-        .find_one_by(".workspace")
+        .find_one_by(".livemix-workspace")
         .await?
         .prop("clientHeight")
         .await?
         .parse::<f64>()?;
 
     let groups = driver
-        .find_one_by(".groups")
+        .find_one_by(".livemix-groups")
         .await?
         .prop("offsetHeight")
         .await?
@@ -2540,19 +2583,19 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
 #[tracing::instrument(skip_all)]
 pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.wait_count(".workspace", 1).await?;
+    driver.wait_count(".livemix-workspace", 1).await?;
 
     driver
-        .find_one_by(".window .window-btn[title='Close']")
+        .find_one_by(".livemix-window .livemix-window-btn[title='Close']")
         .await?
         .click()
         .await?;
 
-    driver.wait_count(".workspace", 0).await?;
+    driver.wait_count(".livemix-workspace", 0).await?;
 
     driver.add_mixer().await?;
 
-    driver.wait_count(".workspace", 1).await?;
+    driver.wait_count(".livemix-workspace", 1).await?;
     Ok(())
 }
 
@@ -2570,7 +2613,7 @@ pub async fn a_maximized_window_covers_the_workspace(
 
     driver.wait_count("[data-window='settings']", 1).await?;
 
-    let row = driver.find_one_by(".workspace-row").await?;
+    let row = driver.find_one_by(".livemix-workspace-row").await?;
     let width = row.prop("clientWidth").await?.parse::<f64>()?;
     let height = row.prop("clientHeight").await?.parse::<f64>()?;
 
@@ -2578,15 +2621,17 @@ pub async fn a_maximized_window_covers_the_workspace(
 
     driver.add_mixer().await?;
 
-    driver.wait_count(".window-tabs .tab", 2).await?;
+    driver
+        .wait_count(".livemix-window-tabs .livemix-tab", 2)
+        .await?;
 
     driver
         .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
         .await?;
 
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
-    let box_ = driver.find_one_by(".window-maximized").await?;
+    let box_ = driver.find_one_by(".livemix-window-maximized").await?;
     let covered_w = box_.prop("offsetWidth").await?.parse::<f64>()?;
     let covered_h = box_.prop("offsetHeight").await?.parse::<f64>()?;
 
@@ -2608,10 +2653,11 @@ pub async fn a_maximized_window_covers_the_workspace(
 }
 
 /// The tabs of a box, and the ghost of where a dragged one would land.
-const TABS: &str = ".window-tabs .tab";
-const TAB_GHOST: &str = ".window-tabs .tab-ghost";
-const TAB_TEXT: &str = ".window-tabs .tab:not(.tab-ghost) .tab-text";
-const FIRST_TAB: &str = ".window-tabs .tab:first-child";
+const TABS: &str = ".livemix-window-tabs .livemix-tab";
+const TAB_GHOST: &str = ".livemix-window-tabs .livemix-tab-ghost";
+const TAB_TEXT: &str =
+    ".livemix-window-tabs .livemix-tab:not(.livemix-tab-ghost) .livemix-tab-text";
+const FIRST_TAB: &str = ".livemix-window-tabs .livemix-tab:first-child";
 
 /// **A tab being dragged along its own row gives its place to its own ghost.**
 #[tracing::instrument(skip_all)]
@@ -2670,7 +2716,7 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const JOINING: &str = ".window-joining";
+    const JOINING: &str = ".livemix-window-joining";
     const SETTINGS: &str = "[data-window='settings']";
 
     driver.wait_page("page-mix").await?;
@@ -2679,19 +2725,19 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     driver.wait_count(SETTINGS, 1).await?;
 
     let bar = driver
-        .find_one_by(&format!("{SETTINGS} .window-title"))
+        .find_one_by(&format!("{SETTINGS} .livemix-window-title"))
         .await?
         .rect()
         .await?;
 
     let body = driver
-        .find_one_by(&format!("{SETTINGS} .window-panel"))
+        .find_one_by(&format!("{SETTINGS} .livemix-window-panel"))
         .await?
         .rect()
         .await?;
 
     let carried = driver
-        .find_one_by("[data-window^='mix:'] .window-title")
+        .find_one_by("[data-window^='mix:'] .livemix-window-title")
         .await?;
     let from = carried.rect().await?.icenter();
 
@@ -2714,13 +2760,13 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
         .await?;
 
     driver
-        .wait_count(&format!("{SETTINGS} .window-title{JOINING}"), 1)
+        .wait_count(&format!("{SETTINGS} .livemix-window-title{JOINING}"), 1)
         .await?;
 
     driver.snapshot("tab-drop-offer").await?;
 
     driver
-        .wait_count(&format!(".window-panel{JOINING}"), 0)
+        .wait_count(&format!(".livemix-window-panel{JOINING}"), 0)
         .await?;
 
     driver.drop_held().await?;
@@ -2740,21 +2786,26 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
-    driver.wait_count(".window-tabs .tab", 0).await?;
+    driver
+        .wait_count(".livemix-window-tabs .livemix-tab", 0)
+        .await?;
     driver
         .press_nth("[data-window^='mix:'] [data-test='window-maximize']", 0)
         .await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
     driver.open_window("toolbar-settings").await?;
 
     driver.wait_count("[data-window='settings']", 1).await?;
 
     driver
-        .wait_count(".window-maximized .window-tabs .tab", 2)
+        .wait_count(
+            ".livemix-window-maximized .livemix-window-tabs .livemix-tab",
+            2,
+        )
         .await?;
 
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
     Ok(())
 }
@@ -2768,7 +2819,7 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const CENTER_BAR: &str = ".workspace-center .window-title";
+    const CENTER_BAR: &str = ".livemix-workspace-center .livemix-window-title";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
@@ -2782,7 +2833,7 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     driver.wait_count("[data-window='settings']", 1).await?;
 
     let row = driver
-        .find_one_by(&format!("{CENTER_BAR} .window-tabs"))
+        .find_one_by(&format!("{CENTER_BAR} .livemix-window-tabs"))
         .await?
         .rect()
         .await?;
@@ -2811,7 +2862,7 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     );
 
     let carried = driver
-        .find_one_by("[data-window='settings'] .window-title-text")
+        .find_one_by("[data-window='settings'] .livemix-window-title-text")
         .await?;
 
     let from = carried.rect().await?.icenter();
@@ -2853,7 +2904,7 @@ pub async fn the_transport_stands_only_in_the_toolbar(
 
     for part in ["play", "stop", "record", "transport-clock"] {
         let everywhere = format!("[data-test='{part}']");
-        let toolbar = format!(".toolbar-transport [data-test='{part}']");
+        let toolbar = format!(".livemix-toolbar-transport [data-test='{part}']");
 
         driver.wait_count(&toolbar, 1).await?;
         driver.wait_count(&everywhere, 1).await?;
@@ -2880,7 +2931,7 @@ pub async fn the_space_bar_on_a_focused_button_leaves_the_transport_alone(
 ) -> Result<()> {
     const ROW: &str = "[data-test='controller']";
     const ADD: &str = "[data-test='controller-add']";
-    const PLAY: &str = ".toolbar-transport [data-test='play']";
+    const PLAY: &str = ".livemix-toolbar-transport [data-test='play']";
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-controllers").await?;
@@ -3002,7 +3053,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     let glyphs = driver
         .find_all(By::Css(
-            "menu menu-group:not(.segmented) menu-item .menu-glyph",
+            "menu menu-group:not(.livemix-segmented) menu-item .livemix-menu-glyph",
         ))
         .await?;
 
@@ -3156,7 +3207,7 @@ pub async fn strip_settings_transport_controls_share_one_size(
     let panel = driver.find_one_by("[data-window='config']").await?;
     driver.set_style(&panel, "width", "320px").await?;
     driver
-        .wait_count("[data-window='config'] .form.narrow", 1)
+        .wait_count("[data-window='config'] .livemix-form.livemix-narrow", 1)
         .await?;
     let buttons = driver
         .find_all(By::Css("[data-test='config-transport-switches'] > block"))
@@ -3178,13 +3229,13 @@ pub async fn strip_settings_transport_controls_share_one_size(
         .press_nth("[data-window='config'] [data-test='window-float']", 0)
         .await?;
     driver
-        .wait_count(".window-floating[data-window='config']", 1)
+        .wait_count(".livemix-window-floating[data-window='config']", 1)
         .await?;
     let panel = driver.find_one_by("[data-window='config']").await?;
     driver.set_style(&panel, "left", "100px").await?;
     driver.set_style(&panel, "width", "704px").await?;
     driver
-        .wait_count("[data-window='config'] .form.narrow", 0)
+        .wait_count("[data-window='config'] .livemix-form.livemix-narrow", 0)
         .await?;
 
     let first = driver.find_one_by(BUTTONS[0]).await?.rect().await?;
@@ -3226,8 +3277,8 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
 ) -> Result<()> {
     const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const CARRIES: &str = "[data-test='config-carries']";
-    const AUDIO_LABEL: &str = "[data-test='setting-config-layout'] .form-label";
-    const MIDI_LABEL: &str = "[data-test='setting-config-midi-enabled'] .form-label";
+    const AUDIO_LABEL: &str = "[data-test='setting-config-layout'] .livemix-form-label";
+    const MIDI_LABEL: &str = "[data-test='setting-config-midi-enabled'] .livemix-form-label";
     const MIDI_SWITCH: &str = "[data-test='config-midi-enabled']";
 
     driver.wait_page("page-mix").await?;
@@ -3281,10 +3332,10 @@ pub async fn group_headings_use_room_without_stretching_strips(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const NAME: &str = ".group-name";
+    const NAME: &str = ".livemix-group-name";
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const CONNECT_HEADING: &str =
-        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//*[@class='group-title']";
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//*[@class='livemix-group-title']";
     const CONNECT_STRIP: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip";
     driver.wait_page("page-mix").await?;
     driver.wait_count(BUS_STRIPS, 1).await?;
@@ -3306,7 +3357,7 @@ pub async fn group_headings_use_room_without_stretching_strips(
         );
     }
     let icon_width = driver
-        .find_one_by(".group-title > icon")
+        .find_one_by(".livemix-group-title > icon")
         .await?
         .rect()
         .await?
@@ -3345,7 +3396,7 @@ pub async fn group_headings_use_room_without_stretching_strips(
 
     let heading = driver.find_one_by_xpath(CONNECT_HEADING).await?;
     let name = driver
-        .find_one_by_xpath(&format!("{CONNECT_HEADING}/*[@class='group-name']"))
+        .find_one_by_xpath(&format!("{CONNECT_HEADING}/*[@class='livemix-group-name']"))
         .await?;
     ensure!(name.text().await?.contains(&long));
     let heading_box = heading.rect().await?;
@@ -3530,7 +3581,7 @@ pub async fn the_arrows_walk_a_menu_by_rows_not_by_buttons(
 /// put on it that the shipped arrangement leaves off.
 const A_STRIP: &str = "strip[data-target-type='port']";
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const STRIP_ROWS: &str = "strip[data-target-type='port'] .strip-row";
+const STRIP_ROWS: &str = "strip[data-target-type='port'] .livemix-strip-row";
 const ON_STRIP_ARM: &str = "strip[data-target-type='port'] block[data-test='strip-arm']";
 const ON_STRIP_POLARITY: &str = "strip[data-target-type='port'] block[data-test='polarity']";
 const ON_STRIP_ROTARY: &str = "strip[data-target-type='port'] [data-test='rotary']";
@@ -3644,11 +3695,11 @@ fn handles_of(editor: &str) -> String {
 }
 
 fn carried_row_of(editor: &str) -> String {
-    format!("{editor} [data-test='layout-row'].dragging")
+    format!("{editor} [data-test='layout-row'].livemix-dragging")
 }
 
 fn landing_row_of(editor: &str) -> String {
-    format!("{editor} [data-test='layout-row'].drop-target")
+    format!("{editor} [data-test='layout-row'].livemix-drop-target")
 }
 
 /// What stands in an editor, top to bottom. One cell to a row in the shipped
@@ -4147,13 +4198,13 @@ pub async fn a_strip_is_resized_by_its_edge_while_editing(
 }
 
 /// The workspace, and the pieces of it a drop is aimed at.
-const WORKSPACE: &str = ".workspace-row";
-const WORKSPACE_CENTER: &str = ".workspace-center";
-const LEFT_DOCK: &str = ".window-dock-left";
-const RIGHT_DOCK: &str = ".window-dock-right";
+const WORKSPACE: &str = ".livemix-workspace-row";
+const WORKSPACE_CENTER: &str = ".livemix-workspace-center";
+const LEFT_DOCK: &str = ".livemix-window-dock-left";
+const RIGHT_DOCK: &str = ".livemix-window-dock-right";
 
 /// Where a drop would land, standing in the column as the box it would become.
-const DROP_REGION: &str = ".window-dock-drop-region";
+const DROP_REGION: &str = ".livemix-window-dock-drop-region";
 
 /// **A drop is previewed by the room it takes, not by an outline around a dock.**
 #[tracing::instrument(skip_all)]
@@ -4170,7 +4221,7 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
     let before = driver.find_one_by(WORKSPACE_CENTER).await?.rect().await?;
 
     let carried = driver
-        .find_one_by("[data-window^='mix:'] .window-title")
+        .find_one_by("[data-window^='mix:'] .livemix-window-title")
         .await?;
 
     let from = carried.rect().await?.icenter();
@@ -4226,7 +4277,7 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
     driver.drop_held().await?;
     driver.wait_count(DROP_REGION, 0).await?;
     driver
-        .wait_count(&format!("{LEFT_DOCK} > .window"), 1)
+        .wait_count(&format!("{LEFT_DOCK} > .livemix-window"), 1)
         .await?;
 
     Ok(())
@@ -4244,7 +4295,7 @@ pub async fn a_drop_where_the_window_already_is_offers_nothing(
     let row = driver.find_one_by(WORKSPACE).await?.rect().await?;
 
     let carried = driver
-        .find_one_by("[data-window^='mix:'] .window-title")
+        .find_one_by("[data-window^='mix:'] .livemix-window-title")
         .await?;
 
     let from = carried.rect().await?.icenter();
@@ -4257,7 +4308,7 @@ pub async fn a_drop_where_the_window_already_is_offers_nothing(
     carried.drag_by(under.0 - from.0, under.1 - from.1).await?;
 
     driver.wait_count(DROP_REGION, 0).await?;
-    driver.wait_count(".window-joining", 0).await?;
+    driver.wait_count(".livemix-window-joining", 0).await?;
 
     let over = (under.0, (row.y + 8.0) as i64);
     driver.move_held(over.0 - under.0, over.1 - under.1).await?;
@@ -4265,9 +4316,9 @@ pub async fn a_drop_where_the_window_already_is_offers_nothing(
     driver.wait_count(DROP_REGION, 0).await?;
 
     driver.drop_held().await?;
-    driver.wait_count(".window-floating", 0).await?;
+    driver.wait_count(".livemix-window-floating", 0).await?;
     driver
-        .wait_count(".window-dock-center > .window", 1)
+        .wait_count(".livemix-window-dock-center > .livemix-window", 1)
         .await?;
 
     Ok(())
@@ -4284,17 +4335,17 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
 
     driver.open_window("toolbar-settings").await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .wait_count(&format!("{RIGHT_DOCK} > .livemix-window"), 1)
         .await?;
 
     let panel = driver
-        .find_one_by(&format!("{RIGHT_DOCK} > .window"))
+        .find_one_by(&format!("{RIGHT_DOCK} > .livemix-window"))
         .await?
         .rect()
         .await?;
 
     let carried = driver
-        .find_one_by("[data-window^='mix:'] .window-title")
+        .find_one_by("[data-window^='mix:'] .livemix-window-title")
         .await?;
 
     let from = carried.rect().await?.icenter();
@@ -4309,12 +4360,12 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
     driver
         .wait_count(&format!("{RIGHT_DOCK} > {DROP_REGION}:last-child"), 1)
         .await?;
-    driver.wait_count(".window-joining", 0).await?;
+    driver.wait_count(".livemix-window-joining", 0).await?;
 
     driver
         .wait_until("the docked box to give the region its share", async || {
             let now = driver
-                .find_one_by(&format!("{RIGHT_DOCK} > .window"))
+                .find_one_by(&format!("{RIGHT_DOCK} > .livemix-window"))
                 .await?
                 .rect()
                 .await?;
@@ -4328,7 +4379,7 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
     driver.drop_held().await?;
     driver.wait_count(DROP_REGION, 0).await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window"), 2)
+        .wait_count(&format!("{RIGHT_DOCK} > .livemix-window"), 2)
         .await?;
     driver.wait_count(TABS, 0).await?;
 
@@ -4350,7 +4401,7 @@ pub async fn the_middle_button_closes_a_window_from_its_titlebar(
     driver.wait_count(TABS, 0).await?;
 
     let bar = driver
-        .find_one_by(&format!("{SETTINGS} .window-title"))
+        .find_one_by(&format!("{SETTINGS} .livemix-window-title"))
         .await?;
 
     driver.middle_click(&bar).await?;
@@ -4375,19 +4426,19 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MAXIMIZED: &str = ".window-maximized";
+    const MAXIMIZED: &str = ".livemix-window-maximized";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
-    let bar = "[data-window^='mix:'] .window-title";
+    let bar = "[data-window^='mix:'] .livemix-window-title";
 
     driver.wait_count(MAXIMIZED, 0).await?;
     driver.find_one_by(bar).await?.double_click().await?;
     driver.wait_count(MAXIMIZED, 1).await?;
 
     let cut = driver
-        .find_one_by(&format!("{MAXIMIZED} > .window-panel"))
+        .find_one_by(&format!("{MAXIMIZED} > .livemix-window-panel"))
         .await?
         .css("border-top-left-radius")
         .await?;
@@ -4420,7 +4471,7 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
 
     driver.wait_count(MAXIMIZED, 0).await?;
     driver
-        .wait_count(&format!("{LEFT_DOCK} > .window"), 1)
+        .wait_count(&format!("{LEFT_DOCK} > .livemix-window"), 1)
         .await?;
 
     Ok(())
@@ -4432,14 +4483,14 @@ pub async fn a_divider_evens_up_on_a_second_press(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SEAM: &str = ".window-dock-seam-right";
+    const SEAM: &str = ".livemix-window-dock-seam-right";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
     driver.open_window("toolbar-settings").await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .wait_count(&format!("{RIGHT_DOCK} > .livemix-window"), 1)
         .await?;
 
     let width =
@@ -4478,14 +4529,14 @@ pub async fn a_side_dock_keeps_its_floor_at_layout_and_on_the_seam(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SEAM: &str = ".window-dock-seam-right";
+    const SEAM: &str = ".livemix-window-dock-seam-right";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
     driver.open_window("toolbar-settings").await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .wait_count(&format!("{RIGHT_DOCK} > .livemix-window"), 1)
         .await?;
 
     let width =
@@ -4524,7 +4575,7 @@ pub async fn a_side_dock_keeps_its_floor_at_layout_and_on_the_seam(
 /// **A tab closes from the tab.**
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
-    const CLOSE: &str = ".window-tabs [data-test='tab-close']";
+    const CLOSE: &str = ".livemix-window-tabs [data-test='tab-close']";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
@@ -4536,7 +4587,7 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
 
     driver.wait_count(CLOSE, 2).await?;
 
-    const BACKGROUND: &str = ".window-tabs .tab:not(.active)";
+    const BACKGROUND: &str = ".livemix-window-tabs .livemix-tab:not(.livemix-active)";
 
     driver.find_one_by(BACKGROUND).await?.hover().await?;
     driver
@@ -4546,7 +4597,7 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
     driver.wait_count(TABS, 0).await?;
     driver
         .wait_texts(
-            "[data-window^='mix:'] .window-title-text",
+            "[data-window^='mix:'] .livemix-window-title-text",
             [names[1].as_str()],
         )
         .await?;
@@ -4563,7 +4614,8 @@ pub async fn a_windows_close_takes_every_tab_with_it(
 ) -> Result<()> {
     const MIXERS: &str = "[data-window^='mix:']";
     const WINDOW_CLOSE: &str = "[data-window^='mix:'] [data-test='window-close']";
-    const TAB_CLOSE: &str = ".window-tabs .tab:not(.active) [data-test='tab-close']";
+    const TAB_CLOSE: &str =
+        ".livemix-window-tabs .livemix-tab:not(.livemix-active) [data-test='tab-close']";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
@@ -4573,7 +4625,7 @@ pub async fn a_windows_close_takes_every_tab_with_it(
     driver.wait_count(TABS, 3).await?;
 
     driver
-        .find_first(".window-tabs .tab:not(.active)")
+        .find_first(".livemix-window-tabs .livemix-tab:not(.livemix-active)")
         .await?
         .hover()
         .await?;
@@ -4607,7 +4659,7 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
-    let bar = "[data-window^='mix:'] .window-title";
+    let bar = "[data-window^='mix:'] .livemix-window-title";
 
     driver.find_one_by(bar).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
@@ -4616,13 +4668,13 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     driver.wait_count(OTHERS, 0).await?;
 
     driver.press_nth(MAXIMIZE, 0).await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
 
     driver.wait_count(MENU, 0).await?;
     driver.wait_count(BUTTON_ON, 1).await?;
 
     driver.press_nth(BUTTON, 0).await?;
-    driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(".livemix-window-maximized", 0).await?;
     driver.wait_count(BUTTON_ON, 0).await?;
 
     driver.add_mixer().await?;
@@ -4631,7 +4683,7 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     let names = driver.find_all_texts(TAB_TEXT).await?;
 
     driver
-        .find_one_by(".window-tabs .tab:not(.active)")
+        .find_one_by(".livemix-window-tabs .livemix-tab:not(.livemix-active)")
         .await?
         .context_click()
         .await?;
@@ -4643,7 +4695,7 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     driver.wait_count(MENU, 0).await?;
     driver
         .wait_texts(
-            "[data-window^='mix:'] .window-title-text",
+            "[data-window^='mix:'] .livemix-window-title-text",
             [names[0].as_str()],
         )
         .await?;
@@ -4658,7 +4710,7 @@ pub async fn a_scrolled_mixer_keeps_its_inset(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP: &str = "[data-window^='mix:'] strip";
-    const PANEL: &str = "[data-window^='mix:'] .window-panel";
+    const PANEL: &str = "[data-window^='mix:'] .livemix-window-panel";
 
     driver.set_window_size(560, 700).await?;
     driver.wait_page("page-mix").await?;
@@ -4708,26 +4760,28 @@ pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
 
     driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
-    driver.wait_count(".window", 1).await?;
+    driver.wait_count(".livemix-window", 1).await?;
 
     let title = driver
-        .find_one_by("[data-window^='mix:'] .window-title")
+        .find_one_by("[data-window^='mix:'] .livemix-window-title")
         .await?;
 
     let from = title.rect().await?.icenter();
     title.drag_by(120 - from.0, 500 - from.1).await?;
     driver.drop_held().await?;
 
-    driver.wait_count(".window", 1).await?;
-    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(".livemix-window", 1).await?;
+    driver.wait_count(".livemix-window-floating", 1).await?;
     driver.wait_count(TABS, 2).await?;
 
-    let tab = driver.find_one_by(".window-tabs .tab:not(.active)").await?;
+    let tab = driver
+        .find_one_by(".livemix-window-tabs .livemix-tab:not(.livemix-active)")
+        .await?;
     let from = tab.rect().await?.icenter();
     tab.drag_by(900 - from.0, 700 - from.1).await?;
     driver.drop_held().await?;
 
-    driver.wait_count(".window", 2).await?;
+    driver.wait_count(".livemix-window", 2).await?;
     driver.wait_count(TABS, 0).await?;
 
     Ok(())
@@ -4926,7 +4980,7 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
 
     for test in BUTTONS {
         let el = driver
-            .find_one_by(&format!(".toolbar-transport [data-test='{test}']"))
+            .find_one_by(&format!(".livemix-toolbar-transport [data-test='{test}']"))
             .await?;
 
         let rect = el.rect().await?;
@@ -5012,7 +5066,11 @@ pub async fn the_readout_closes_when_it_is_left_alone(
     driver.press_nth(READOUT, 0).await?;
     driver.wait_count(FIELD, 1).await?;
 
-    driver.find_one_by(".workspace").await?.click().await?;
+    driver
+        .find_one_by(".livemix-workspace")
+        .await?
+        .click()
+        .await?;
 
     driver.wait_count(FIELD, 0).await?;
     driver.wait_count(READOUT, 1).await?;
@@ -5162,7 +5220,7 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
 
     // Nothing has been routed to it, and nothing greys for want of a route.
     for live in [
-        "[data-control$='/analyze']:not(.unavailable)",
+        "[data-control$='/analyze']:not(.livemix-unavailable)",
         "[data-control$='/gain']:not([aria-disabled='true'])",
     ] {
         driver
@@ -5176,7 +5234,7 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     // always has the endpoint its merge gives it, and keeps its rail.
     driver
         .wait_count(
-            &format!("{MIDI_STRIP} [data-test='plugins'].unavailable"),
+            &format!("{MIDI_STRIP} [data-test='plugins'].livemix-unavailable"),
             1,
         )
         .await?;
@@ -5186,11 +5244,14 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         .await?;
 
     driver
-        .wait_count(&format!("{MIDI_STRIP} .meter.midi"), 1)
+        .wait_count(&format!("{MIDI_STRIP} .livemix-meter.livemix-midi"), 1)
         .await?;
 
     driver
-        .wait_count(&format!("{MIDI_STRIP} .meter:not(.midi)"), 0)
+        .wait_count(
+            &format!("{MIDI_STRIP} .livemix-meter:not(.livemix-midi)"),
+            0,
+        )
         .await?;
 
     // The trim, the arm and the polarity are not on the shipped arrangement of
@@ -5200,8 +5261,8 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         .await?;
 
     for greyed in [
-        "[data-control$='/trim'].unavailable",
-        "[data-control$='/record'].unavailable",
+        "[data-control$='/trim'].livemix-unavailable",
+        "[data-control$='/record'].livemix-unavailable",
     ] {
         driver.wait_count(greyed, 0).await?;
     }
@@ -5232,19 +5293,21 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     // The strip that greyed, named by the greying rather than by an identifier
     // this test would have to carry: it is the only one on the desk that is set
     // up to carry nothing.
-    const GREYED: &str = "strip:has([data-control$='/analyze'].unavailable)";
+    const GREYED: &str = "strip:has([data-control$='/analyze'].livemix-unavailable)";
 
     driver.wait_count(GREYED, 1).await?;
     driver.snapshot("strip-carrying-nothing").await?;
 
     for greyed in [
-        "[data-test='plugins'].unavailable",
+        "[data-test='plugins'].livemix-unavailable",
         "[data-control$='/gain'][aria-disabled='true']",
     ] {
         driver.wait_count(&format!("{GREYED} {greyed}"), 1).await?;
     }
 
-    driver.wait_count(&format!("{GREYED} .meter"), 0).await?;
+    driver
+        .wait_count(&format!("{GREYED} .livemix-meter"), 0)
+        .await?;
 
     const GREYED_FADER: &str = "[data-control$='/gain']";
 
@@ -5275,8 +5338,8 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         .await?;
 
     for greyed in [
-        "[data-control$='/trim'].unavailable",
-        "[data-control$='/record'].unavailable",
+        "[data-control$='/trim'].livemix-unavailable",
+        "[data-control$='/record'].livemix-unavailable",
     ] {
         driver.wait_count(greyed, 1).await?;
     }
@@ -5391,12 +5454,15 @@ pub async fn the_menus_common_presses_are_a_bar_of_glyphs(
             .await?;
 
         driver
-            .wait_count(&format!("menu-group.segmented [data-test='{test}']"), 1)
+            .wait_count(
+                &format!("menu-group.livemix-segmented [data-test='{test}']"),
+                1,
+            )
             .await?;
     }
 
     driver
-        .wait_count("menu [data-test='strip-shown'] .warning", 0)
+        .wait_count("menu [data-test='strip-shown'] .livemix-warning", 0)
         .await?;
 
     Ok(())
@@ -5482,7 +5548,7 @@ pub async fn the_glyph_bars_presses_share_width_and_wrap_when_narrow(
     // its own to squeeze the header below the bar's own minimum content
     // width, so the bar is pinned directly to a width nothing on a real
     // desktop would leave it - a docked panel, or a menu opened near an edge.
-    let bar = driver.find_one_by("menu-group.segmented").await?;
+    let bar = driver.find_one_by("menu-group.livemix-segmented").await?;
     driver.set_style(&bar, "max-width", "80px").await?;
 
     driver.snapshot("strip-menu-glyph-bar-wrapped").await?;
@@ -5553,10 +5619,10 @@ pub async fn a_dca_never_greys_and_gains_its_band_once_something_rides_it(
     driver
         .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 0)
         .await?;
-    driver.wait_count(&on_dca(".meter"), 0).await?;
+    driver.wait_count(&on_dca(".livemix-meter"), 0).await?;
 
     driver
-        .wait_count(&on_dca("[data-test='position'].unavailable"), 0)
+        .wait_count(&on_dca("[data-test='position'].livemix-unavailable"), 0)
         .await?;
     driver
         .wait_count(&on_dca("[data-test='midi-event']"), 0)
@@ -5584,9 +5650,9 @@ pub async fn a_dca_never_greys_and_gains_its_band_once_something_rides_it(
     driver
         .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 0)
         .await?;
-    driver.wait_count(&on_dca(".meter"), 1).await?;
+    driver.wait_count(&on_dca(".livemix-meter"), 1).await?;
     driver
-        .wait_count(&on_dca("[data-test='position'].unavailable"), 0)
+        .wait_count(&on_dca("[data-test='position'].livemix-unavailable"), 0)
         .await?;
 
     driver.snapshot("dca-ridden").await?;

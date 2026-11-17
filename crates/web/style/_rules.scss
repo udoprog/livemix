@@ -1,11 +1,12 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.rules-page {
+@layer components {
+.livemix-rules-page {
     padding-block: $padding;
 }
 
-.rules-section {
+.livemix-rules-section {
     gap: $padding-sm;
     padding-block: $padding-lg;
 
@@ -14,14 +15,14 @@
     }
 }
 
-.rules-heading {
+.livemix-rules-heading {
     min-width: 0;
     padding-bottom: $padding-xs;
 }
 
-.rules-absent,
-.rules-notice,
-.rules-hint {
+.livemix-rules-absent,
+.livemix-rules-notice,
+.livemix-rules-hint {
     display: inline-flex;
     align-items: baseline;
     gap: $text-gap;
@@ -31,34 +32,34 @@
 
 }
 
-.rules-notice-icon {
+.livemix-rules-notice-icon {
     flex: none;
     height: 1em;
     align-self: center;
 }
 
-.rules-heading-kind {
+.livemix-rules-heading-kind {
     color: $hint-color;
     font-size: $font-size-detail;
 }
 
-.value-select.rules-layout {
+.livemix-value-select.livemix-rules-layout {
     flex: none;
     width: auto;
     max-width: 40%;
     font-size: $font-size-menu;
 }
 
-.rules-wire {
+.livemix-rules-wire {
     min-width: 0;
     font-size: $font-size-detail;
 }
 
-.rules-wire-device {
+.livemix-rules-wire-device {
     flex: none;
 }
 
-.rules-wire-text {
+.livemix-rules-wire-text {
     min-width: 0;
     overflow: hidden;
     color: $hint-color;
@@ -66,7 +67,7 @@
     white-space: nowrap;
 }
 
-.plinth-button.plinth-quiet.rules-remap {
+.plinth-button.plinth-quiet.livemix-rules-remap {
     flex: none;
     height: $row-press-height;
     min-height: $row-press-height;
@@ -74,10 +75,10 @@
     font-size: $font-size-detail;
 }
 
-.rules-port {
+.livemix-rules-port {
     flex: none;
 
-    &.rules-port-absent {
+    &.livemix-rules-port-absent {
         opacity: 0.5;
     }
 
@@ -86,8 +87,8 @@
     }
 }
 
-.add-device,
-.rules-ghost {
+.livemix-add-device,
+.livemix-rules-ghost {
     @include ghost-add;
 
     gap: $text-gap;
@@ -97,15 +98,15 @@
     font-size: $font-size-menu;
 }
 
-.rules-rule {
+.livemix-rules-rule {
     gap: $padding-xs;
 }
 
-.input-text.input-rule.off {
+.livemix-input-text.livemix-input-rule.livemix-off {
     color: $hint-color;
 }
 
-.plinth-button.plinth-quiet.rules-detail {
+.plinth-button.plinth-quiet.livemix-rules-detail {
     gap: $padding-xs;
     height: $row-press-height;
     min-height: $row-press-height;
@@ -114,7 +115,7 @@
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
 
-    &.none {
+    &.livemix-none {
         opacity: 0.6;
     }
 
@@ -123,11 +124,11 @@
     }
 }
 
-.rules-detail-icon {
+.livemix-rules-detail-icon {
     height: 12px;
 }
 
-.rules-rule-line {
+.livemix-rules-rule-line {
     min-width: 0;
 
     &:hover,
@@ -136,17 +137,17 @@
     }
 }
 
-.rules-action {
+.livemix-rules-action {
     opacity: var(--rules-action-opacity, 0);
 
-    &.wanted,
-    &.off,
-    &.exclusive {
+    &.livemix-wanted,
+    &.livemix-off,
+    &.livemix-exclusive {
         opacity: 1;
     }
 }
 
-.rules-marker {
+.livemix-rules-marker {
     margin: 0;
     padding-inline: calc(#{$padding} + #{$ring-width});
     overflow: hidden;
@@ -157,12 +158,12 @@
     color: $danger-color;
 }
 
-.rules-error {
+.livemix-rules-error {
     font-size: $font-size-detail;
     color: $danger-color;
 }
 
-.rules-matches {
+.livemix-rules-matches {
     gap: $padding-sm;
     margin-block: $padding-xs $padding;
     padding-block: $padding-sm;
@@ -170,9 +171,10 @@
     border-left: $ring-width solid $border-color;
 }
 
-.rules-matches-heading {
+.livemix-rules-matches-heading {
     font-size: $font-size-detail;
     color: $hint-color;
 
     @include helped;
+}
 }

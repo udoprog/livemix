@@ -73,7 +73,7 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
         .await?;
     driver
         .wait_texts(
-            "[data-test='library-content-match'] .explorer-match-name",
+            "[data-test='library-content-match'] .livemix-explorer-match-name",
             [vocals_name.as_str()],
         )
         .await?;
@@ -98,7 +98,7 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
     driver.open_library_activity().await?;
     driver
         .wait_texts(
-            "[data-test='library-activity-operation'] .library-activity-subject",
+            "[data-test='library-activity-operation'] .livemix-library-activity-subject",
             [vocals_name.as_str()],
         )
         .await?;

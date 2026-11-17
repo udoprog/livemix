@@ -11,6 +11,7 @@ use musli::value::Any;
 use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, Number, NumberField, Select, Switch, TextInput};
 use crate::l10n::{Phrases, args};
 
@@ -548,7 +549,7 @@ pub(super) fn scalar(
 
             html! {
                 <TextInput
-                    class="fill"
+                    class={class::FILL}
                     value={text}
                     test="raw-text"
                     oninput={onset.reform(Value::from)}
@@ -564,7 +565,7 @@ pub(super) fn clear_press(l10n: &Phrases, what: String, onclick: Callback<MouseE
     html! {
         <button
             type="button"
-            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
             data-test="raw-clear"
             title={l10n.msg("raw-clear-hint", &args([("key", what)]))}
             {onclick}
@@ -600,7 +601,7 @@ impl Form<'_> {
     /// The whole form for a value of the structured type `ty`.
     pub(super) fn view(&self, ty: &Type, tree: &Tree) -> Html {
         html! {
-            <div class={classes!(stack(Gap::Snug), "raw-form")} data-test="raw-form">
+            <div class={classes!(stack(Gap::Snug), class::RAW_FORM)} data-test="raw-form">
                 {self.body(ty, tree, &[])}
             </div>
         }
@@ -639,9 +640,9 @@ impl Form<'_> {
 
                 html! {
                     <>
-                        <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled(&at)}>
-                            <span class="raw-form-label">{union.tag.clone()}</span>
-                            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
+                        <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled(&at)}>
+                            <span class={class::RAW_FORM_LABEL}>{union.tag.clone()}</span>
+                            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
                                 {self.variant(union, variant, path)}
                             </div>
                         </div>
@@ -668,7 +669,7 @@ impl Form<'_> {
                         <>
                             <button
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                                 data-test="raw-form-up"
                                 disabled={at == 0}
                                 title={self.l10n.text("raw-form-up-hint")}
@@ -678,7 +679,7 @@ impl Form<'_> {
                             </button>
                             <button
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                                 data-test="raw-form-down"
                                 disabled={at + 1 >= count}
                                 title={self.l10n.text("raw-form-down-hint")}
@@ -688,12 +689,12 @@ impl Form<'_> {
                             </button>
                             <button
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger", "raw-press")}
+                                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS)}
                                 data-test="raw-form-remove"
                                 title={self.l10n.text("raw-form-remove-hint")}
                                 onclick={self.send(path, Edit::Remove(at))}
                             >
-                                <icon name="trash" class="danger" />
+                                <icon name="trash" class={class::DANGER} />
                             </button>
                         </>
                     };
@@ -713,7 +714,7 @@ impl Form<'_> {
 
                         <button
                             type="button"
-                            class="raw-form-add"
+                            class={class::RAW_FORM_ADD}
                             data-test="raw-form-add"
                             data-path={spelled(path)}
                             onclick={self.send(path, Edit::Push(entry))}
@@ -756,12 +757,12 @@ impl Form<'_> {
         presses: Html,
     ) -> Html {
         let spelled = spelled(path);
-        let label = html! { <span class="raw-form-label">{label}</span> };
+        let label = html! { <span class={class::RAW_FORM_LABEL}>{label}</span> };
         let present = tree.filter(|tree| !tree.is_null());
 
         let Some(typed) = Typed::of(self.schema, ty) else {
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
                     {label}
                     {presses}
                 </div>
@@ -779,9 +780,9 @@ impl Form<'_> {
             });
 
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
                         {scalar(self.l10n, typed, present.and_then(Tree::leaf), onset)}
                         {clear}
                         {presses}
@@ -792,12 +793,12 @@ impl Form<'_> {
 
         let Some(tree) = present else {
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "raw-form-line")} data-test="raw-form-field" data-path={spelled.clone()}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled.clone()}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control")}>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
                         <button
                             type="button"
-                            class="raw-form-add raw-form-fill"
+                            class={classes!(class::RAW_FORM_ADD, class::RAW_FORM_FILL)}
                             data-test="raw-form-fill"
                             onclick={self.send(path, Edit::Set(default(self.schema, inner)))}
                         >
@@ -811,15 +812,15 @@ impl Form<'_> {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Snug), "raw-form-group")} data-test="raw-form-field" data-path={spelled}>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-line")}>
+            <div class={classes!(stack(Gap::Snug), class::RAW_FORM_GROUP)} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_LINE)}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-form-control", "raw-form-end")}>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL, class::RAW_FORM_END)}>
                         {clear}
                         {presses}
                     </div>
                 </div>
-                <div class={classes!(stack(Gap::Snug), "raw-form-body")}>
+                <div class={classes!(stack(Gap::Snug), class::RAW_FORM_BODY)}>
                     {self.body(inner, tree, path)}
                 </div>
             </div>

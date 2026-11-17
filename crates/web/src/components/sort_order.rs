@@ -9,6 +9,7 @@ use plinth::{Align, Gap, Justify, cluster};
 use web_sys::{MouseEvent, Storage};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::{Phrases, args};
 
@@ -35,9 +36,9 @@ impl SortColumn {
 
     fn heading_class(self) -> &'static str {
         match self {
-            Self::Name => "sort-heading-name",
-            Self::Modified => "sort-heading-modified",
-            Self::Size => "sort-heading-size",
+            Self::Name => class::SORT_HEADING_NAME,
+            Self::Modified => class::SORT_HEADING_MODIFIED,
+            Self::Size => class::SORT_HEADING_SIZE,
         }
     }
 
@@ -210,10 +211,10 @@ impl SortLead {
     fn class(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::Press => Some("lead-press"),
-            Self::PressNested => Some("lead-press-nested"),
-            Self::Glyph => Some("lead-glyph"),
-            Self::Text => Some("lead-text"),
+            Self::Press => Some(class::LEAD_PRESS),
+            Self::PressNested => Some(class::LEAD_PRESS_NESTED),
+            Self::Glyph => Some(class::LEAD_GLYPH),
+            Self::Text => Some(class::LEAD_TEXT),
         }
     }
 }
@@ -231,8 +232,8 @@ impl SortTrail {
     fn class(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::Press => Some("trail-press"),
-            Self::Text => Some("trail-text"),
+            Self::Press => Some(class::TRAIL_PRESS),
+            Self::Text => Some(class::TRAIL_TEXT),
         }
     }
 }
@@ -265,22 +266,22 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
         html! {
             <button
                 type="button"
-                class={classes!("sort-heading", column.heading_class(), active.then_some("active"))}
+                class={classes!(class::SORT_HEADING, column.heading_class(), active.then_some(class::ACTIVE))}
                 data-test={format!("{}-sort-{}", props.test, column.stored())}
                 data-direction={direction}
                 {title}
                 onclick={Callback::from(move |_: MouseEvent| onsort.emit(sort.pressed(column)))}
             >
-                <span class="sort-heading-label">{label}</span>
+                <span class={class::SORT_HEADING_LABEL}>{label}</span>
                 if active {
-                    <icon class="sort-arrow" name={if sort.descending { "arrow-small-down" } else { "arrow-small-up" }} />
+                    <icon class={class::SORT_ARROW} name={if sort.descending { "arrow-small-down" } else { "arrow-small-up" }} />
                 }
             </button>
         }
     };
 
     html! {
-        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "sort-header", props.lead.class(), props.trail.class())} data-test={format!("{}-sort-header", props.test)}>
+        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::SORT_HEADER, props.lead.class(), props.trail.class())} data-test={format!("{}-sort-header", props.test)}>
             {heading(SortColumn::Name, l10n.text("sort-column-name").into())}
             {heading(SortColumn::Modified, props.modified.clone())}
             {heading(SortColumn::Size, props.size.clone())}
@@ -291,15 +292,19 @@ pub(crate) fn SortHeader(props: &SortHeaderProps) -> Html {
 #[cfg(test)]
 mod tests {
     use super::{Sort, SortColumn, SortLead, SortTrail};
+    use crate::class;
 
     #[test]
     fn lead_and_trail_classes() {
         assert_eq!(SortLead::None.class(), None);
-        assert_eq!(SortLead::PressNested.class(), Some("lead-press-nested"));
-        assert_eq!(SortLead::Glyph.class(), Some("lead-glyph"));
+        assert_eq!(
+            SortLead::PressNested.class(),
+            Some(class::LEAD_PRESS_NESTED)
+        );
+        assert_eq!(SortLead::Glyph.class(), Some(class::LEAD_GLYPH));
         assert_eq!(SortTrail::None.class(), None);
-        assert_eq!(SortTrail::Press.class(), Some("trail-press"));
-        assert_eq!(SortTrail::Text.class(), Some("trail-text"));
+        assert_eq!(SortTrail::Press.class(), Some(class::TRAIL_PRESS));
+        assert_eq!(SortTrail::Text.class(), Some(class::TRAIL_TEXT));
     }
 
     fn sorted(column: SortColumn, descending: bool) -> Vec<&'static str> {

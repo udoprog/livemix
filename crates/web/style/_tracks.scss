@@ -3,27 +3,28 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 @mixin tracks-head-columns {
     grid-template-columns: minmax(0, var(--head-width, $tracks-head-width)) 1fr;
 }
 
-.tracks {
+.livemix-tracks {
     height: 100%;
     min-height: 0;
 }
 
-.tracks-zoom {
+.livemix-tracks-zoom {
     margin-left: auto;
 }
 
-.tracks-said {
+.livemix-tracks-said {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.tracks-span {
+.livemix-tracks-span {
     @include reading;
     @include control-height;
 
@@ -36,7 +37,7 @@
     font-weight: 500;
 }
 
-.tracks-split {
+.livemix-tracks-split {
     flex: 1 1 auto;
     min-height: 0;
     position: relative;
@@ -44,7 +45,7 @@
     flex-direction: column;
 }
 
-.tracks-lanes {
+.livemix-tracks-lanes {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -57,45 +58,45 @@
     align-content: start;
 }
 
-.tracks-lanes.cutting {
+.livemix-tracks-lanes.livemix-cutting {
     &,
-    .tracks-ruler,
-    .tracks-take,
-    .tracks-edge {
+    .livemix-tracks-ruler,
+    .livemix-tracks-take,
+    .livemix-tracks-edge {
         cursor: crosshair;
     }
 }
 
-.tracks-lanes.cutting ~ .tracks-editor .tracks-ruler {
+.livemix-tracks-lanes.livemix-cutting ~ .livemix-tracks-editor .livemix-tracks-ruler {
     cursor: crosshair;
 }
 
-.tracks-lanes.painting {
+.livemix-tracks-lanes.livemix-painting {
     &,
-    .tracks-take,
-    .tracks-edge,
-    .piano-note,
-    .piano-stem {
+    .livemix-tracks-take,
+    .livemix-tracks-edge,
+    .livemix-piano-note,
+    .livemix-piano-stem {
         cursor: cell;
     }
 }
 
-.tracks-editor.painting {
-    .tracks-editor-roll,
-    .tracks-take,
-    .piano-note,
-    .piano-stem {
+.livemix-tracks-editor.livemix-painting {
+    .livemix-tracks-editor-roll,
+    .livemix-tracks-take,
+    .livemix-piano-note,
+    .livemix-piano-stem {
         cursor: cell;
     }
 }
 
-.tracks-empty {
+.livemix-tracks-empty {
     display: grid;
     @include tracks-head-columns;
     align-content: start;
 }
 
-.tracks-ruler {
+.livemix-tracks-ruler {
     grid-column: 2;
     position: relative;
     height: 1.6rem;
@@ -104,7 +105,7 @@
     overflow: hidden;
 }
 
-.tracks-tick {
+.livemix-tracks-tick {
     position: absolute;
     bottom: 0;
     font-size: $font-size-detail;
@@ -115,13 +116,13 @@
     pointer-events: none;
     white-space: nowrap;
 
-    &.bar {
+    &.livemix-bar {
         color: $text-color;
         border-left-color: $hint-color;
     }
 }
 
-.tracks-playhead {
+.livemix-tracks-playhead {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -132,7 +133,7 @@
     z-index: 2;
 }
 
-.tracks-ghost {
+.livemix-tracks-ghost {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -143,7 +144,7 @@
     z-index: 3;
 }
 
-.tracks-ghost-at {
+.livemix-tracks-ghost-at {
     position: absolute;
     top: 1px;
     left: 3px;
@@ -158,15 +159,15 @@
     white-space: nowrap;
 }
 
-.tracks-timeline .tracks-ghost-at {
+.livemix-tracks-timeline .livemix-tracks-ghost-at {
     display: none;
 }
 
-.tracks-tempo-over {
+.livemix-tracks-tempo-over {
     color: $hint-color;
 }
 
-.tracks-grid {
+.livemix-tracks-grid {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -175,13 +176,13 @@
     opacity: 0.5;
     pointer-events: none;
 
-    &.bar {
+    &.livemix-bar {
         background: $hint-color;
         opacity: 0.75;
     }
 }
 
-.tracks-band {
+.livemix-tracks-band {
     position: absolute;
     z-index: 3;
     border: 1px solid $link-color;
@@ -189,7 +190,7 @@
     pointer-events: none;
 }
 
-.tracks-paint {
+.livemix-tracks-paint {
     position: absolute;
     z-index: 4;
     border: 1px dashed $primary-color;
@@ -198,11 +199,11 @@
     pointer-events: none;
 }
 
-.tracks-lane {
+.livemix-tracks-lane {
     display: contents;
 }
 
-.tracks-head {
+.livemix-tracks-head {
     grid-column: 1;
     position: relative;
     height: var(--lane-height);
@@ -215,36 +216,36 @@
     color: $text-color;
     cursor: pointer;
 
-    &.dragging {
+    &.livemix-dragging {
         @include carried;
     }
 
-    &.drop-target {
+    &.livemix-drop-target {
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
-    .tracks-buttons {
+    .livemix-tracks-buttons {
         margin-inline: $padding-sm;
     }
 
-    &.inline {
+    &.livemix-inline {
         flex-direction: row;
         align-items: center;
         gap: 0;
 
-        .tracks-title {
+        .livemix-tracks-title {
             flex: 1 1 auto;
             min-width: 0;
         }
 
-        .tracks-buttons {
+        .livemix-tracks-buttons {
             flex: 0 0 auto;
             margin-inline-start: 0;
         }
     }
 }
 
-.tracks-buttons > block-row {
+.livemix-tracks-buttons > block-row {
     flex-wrap: wrap;
     justify-content: flex-start;
 
@@ -254,7 +255,7 @@
     }
 }
 
-.tracks-title {
+.livemix-tracks-title {
     gap: $padding-xxs;
 
     padding: $padding-xs $padding-sm;
@@ -265,11 +266,11 @@
 
 }
 
-.tracks-head:hover {
+.livemix-tracks-head:hover {
     background-color: $hover-background-color;
 }
 
-.tracks-head.coloured {
+.livemix-tracks-head.livemix-coloured {
     @include port-colour;
 
     &:hover {
@@ -277,7 +278,7 @@
     }
 }
 
-.plinth-button.lane-silent {
+.plinth-button.livemix-lane-silent {
     flex: none;
     gap: $text-gap-sm;
     height: $compact-press-height;
@@ -296,12 +297,12 @@
     }
 }
 
-.lane-silent-icon {
+.livemix-lane-silent-icon {
     width: 14px;
     height: 14px;
 }
 
-.tracks-name {
+.livemix-tracks-name {
     display: block;
     flex: 1 1 auto;
     width: 100%;
@@ -317,7 +318,7 @@
     @include truncate;
 }
 
-.lane-item {
+.livemix-lane-item {
     justify-content: flex-start;
     gap: $text-gap;
     padding: 0 $padding;
@@ -326,43 +327,43 @@
 
 }
 
-.lane-item-label {
+.livemix-lane-item-label {
     min-width: 0;
     @include truncate;
     font-weight: normal;
 }
 
-.lane-field {
+.livemix-lane-field {
     padding: $padding-sm $padding;
 
-    > .lane-item-label {
+    > .livemix-lane-item-label {
         color: $hint-color;
         font-size: $font-size-detail;
     }
 }
 
-.tracks-buttons {
+.livemix-tracks-buttons {
     gap: $padding-xxs;
 }
 
-.tracks-head.aimed {
+.livemix-tracks-head.livemix-aimed {
     background: $hover-background-color;
     box-shadow: inset 2px 0 0 0 $primary-color;
 
-    &.coloured {
+    &.livemix-coloured {
         background: port-wash($port-tint-keen);
     }
 }
 
-.tracks-timeline.aimed {
+.livemix-tracks-timeline.livemix-aimed {
     background: theme.alpha($primary-color, 5%);
 }
 
-.tracks-take.silenced {
+.livemix-tracks-take.livemix-silenced {
     opacity: 0.4;
 }
 
-.tracks-timeline {
+.livemix-tracks-timeline {
     grid-column: 2;
     position: relative;
     border-bottom: 1px solid $border-color;
@@ -370,7 +371,7 @@
     height: var(--lane-height);
 }
 
-.tracks-grip {
+.livemix-tracks-grip {
     position: absolute;
     left: 0;
     right: 0;
@@ -380,7 +381,7 @@
     cursor: ns-resize;
 }
 
-.tracks-add {
+.livemix-tracks-add {
     @include ghost-add(1.25em);
 
     grid-column: 1;
@@ -396,7 +397,7 @@
     }
 }
 
-.tracks-head-grip {
+.livemix-tracks-head-grip {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -405,7 +406,7 @@
     cursor: ew-resize;
 }
 
-.tracks-take {
+.livemix-tracks-take {
     position: absolute;
     z-index: 1;
     top: calc(var(--take-top) + #{$padding * 0.5});
@@ -415,28 +416,28 @@
     cursor: grab;
     overflow: hidden;
 
-    &.selected {
+    &.livemix-selected {
         border-color: $link-color;
         box-shadow:
             0 0 0 2px $link-color,
             0 0 0 3px theme.sink($link-color, 55%);
     }
 
-    &.selected:not(.recording) {
+    &.livemix-selected:not(.livemix-recording) {
         background: theme.sink($link-color, 42%);
     }
 
-    &.selected .tracks-wave {
+    &.livemix-selected .livemix-tracks-wave {
         --wave-fill: #{theme.lift($link-color, 55%)};
     }
 
-    &.recording {
+    &.livemix-recording {
         background: theme.sink($record-color, 35%);
         border-color: $record-color;
         cursor: default;
     }
 
-    &.stale {
+    &.livemix-stale {
         opacity: 0.5;
         background-image: repeating-linear-gradient(
             45deg,
@@ -447,7 +448,7 @@
         );
     }
 
-    &.mismatched {
+    &.livemix-mismatched {
         border-color: $danger-color;
         background-image: repeating-linear-gradient(
             45deg,
@@ -458,18 +459,18 @@
         );
     }
 
-    &.no-audio {
+    &.livemix-no-audio {
         border-color: $danger-color;
         background: theme.sink($danger-color, 55%);
     }
 
-    &.muted {
+    &.livemix-muted {
         opacity: 0.4;
         border-style: dashed;
     }
 }
 
-.tracks-library-ghost {
+.livemix-tracks-library-ghost {
     z-index: 2;
     background: theme.alpha($link-color, 22%);
     border: 1px dashed $link-color;
@@ -477,7 +478,7 @@
     opacity: 0.9;
     pointer-events: none;
 
-    .tracks-take-label {
+    .livemix-tracks-take-label {
         display: block;
         padding: $padding-sm;
         color: $link-color;
@@ -489,7 +490,7 @@
 
 $take-band: $padding-lg;
 
-.tracks-edge {
+.livemix-tracks-edge {
     position: absolute;
     top: $take-band;
     bottom: 0;
@@ -499,7 +500,7 @@ $take-band: $padding-lg;
 
     left: 0;
 
-    &.right {
+    &.livemix-right {
         left: auto;
         right: 0;
     }
@@ -510,14 +511,14 @@ $take-band: $padding-lg;
     }
 }
 
-.tracks-wave {
+.livemix-tracks-wave {
     width: 100%;
     height: 100%;
     display: block;
     --wave-fill: #{theme.lift($primary-color, 30%)};
 }
 
-.tracks-take-player-waveform {
+.livemix-tracks-take-player-waveform {
     position: relative;
     display: block;
     height: 72px;
@@ -531,7 +532,7 @@ $take-band: $padding-lg;
     }
 }
 
-.tracks-take-player-scroll {
+.livemix-tracks-take-player-scroll {
     position: absolute;
     inset: 0;
     overflow-x: auto;
@@ -539,19 +540,19 @@ $take-band: $padding-lg;
     scrollbar-width: thin;
 }
 
-.tracks-take-player-track {
+.livemix-tracks-take-player-track {
     position: relative;
     display: block;
     height: 100%;
     min-width: 100%;
     touch-action: none;
 
-    &.zoomed {
+    &.livemix-zoomed {
         touch-action: pan-x;
     }
 }
 
-.tracks-take-player-head {
+.livemix-tracks-take-player-head {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -565,7 +566,7 @@ $take-band: $padding-lg;
     z-index: 2;
 }
 
-.tracks-take-player-status {
+.livemix-tracks-take-player-status {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -583,7 +584,7 @@ $take-band: $padding-lg;
 
 $velocity-lane: clamp(20px, 30%, 48px);
 
-.tracks-part {
+.livemix-tracks-part {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -592,7 +593,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     --velocity-lane: #{$velocity-lane};
 }
 
-.tracks-shadow {
+.livemix-tracks-shadow {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -600,28 +601,28 @@ $velocity-lane: clamp(20px, 30%, 48px);
     pointer-events: none;
 }
 
-.piano-roll {
+.livemix-piano-roll {
     position: absolute;
     inset: 0;
     display: block;
 }
 
-.piano-row {
+.livemix-piano-row {
     position: absolute;
     left: 0;
     right: 0;
     pointer-events: none;
 }
 
-.piano-row-black {
+.livemix-piano-row-black {
     background: $piano-row-color;
 }
 
-.piano-row-octave {
+.livemix-piano-row-octave {
     box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 25%);
 }
 
-.piano-note {
+.livemix-piano-note {
     position: absolute;
     min-width: 2px;
     border-radius: 1px;
@@ -631,15 +632,15 @@ $velocity-lane: clamp(20px, 30%, 48px);
     cursor: grab;
     z-index: 3;
 
-    &.picked {
+    &.livemix-picked {
         background: $link-color;
         border-color: theme.lift($link-color, 60%);
         opacity: 1;
     }
 }
 
-.piano-note-head,
-.piano-note-tail {
+.livemix-piano-note-head,
+.livemix-piano-note-tail {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -647,24 +648,24 @@ $velocity-lane: clamp(20px, 30%, 48px);
     cursor: ew-resize;
 }
 
-.piano-note-continuation {
+.livemix-piano-note-continuation {
     opacity: 0.55;
-    &, .piano-note-head, .piano-note-tail { cursor: not-allowed; }
+    &, .livemix-piano-note-head, .livemix-piano-note-tail { cursor: not-allowed; }
 }
 
-.piano-note-head {
+.livemix-piano-note-head {
     left: 0;
 }
 
-.piano-note-tail {
+.livemix-piano-note-tail {
     right: 0;
 }
 
-.piano-roll.piano-roll-lined {
+.livemix-piano-roll.livemix-piano-roll-lined {
     bottom: var(--velocity-lane);
 }
 
-.piano-velocity {
+.livemix-piano-velocity {
     position: absolute;
     left: 0;
     right: 0;
@@ -675,7 +676,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 35%);
 }
 
-.piano-stem {
+.livemix-piano-stem {
     position: absolute;
     bottom: 0;
     width: 5px;
@@ -688,13 +689,13 @@ $velocity-lane: clamp(20px, 30%, 48px);
     cursor: ns-resize;
     z-index: 3;
 
-    &.picked {
+    &.livemix-picked {
         background: $link-color;
         border-color: theme.lift($link-color, 60%);
     }
 }
 
-.tracks-editor {
+.livemix-tracks-editor {
     --editor-velocity: #{$velocity-lane};
     --editor-keys: 3rem;
 
@@ -707,11 +708,11 @@ $velocity-lane: clamp(20px, 30%, 48px);
     user-select: none;
 }
 
-.tracks-editor-shut {
+.livemix-tracks-editor-shut {
     margin-left: auto;
 }
 
-.tracks-editor-body {
+.livemix-tracks-editor-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -722,11 +723,11 @@ $velocity-lane: clamp(20px, 30%, 48px);
     grid-template-rows: auto 1fr;
 }
 
-.tracks-editor-body > .tracks-ruler {
+.livemix-tracks-editor-body > .livemix-tracks-ruler {
     grid-row: 1;
 }
 
-.tracks-editor-head {
+.livemix-tracks-editor-head {
     grid-column: 1;
     grid-row: 2;
     position: relative;
@@ -737,7 +738,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     align-content: start;
 }
 
-.tracks-editor-name {
+.livemix-tracks-editor-name {
     flex: none;
     min-width: 0;
     overflow: hidden;
@@ -745,10 +746,10 @@ $velocity-lane: clamp(20px, 30%, 48px);
     text-overflow: ellipsis;
 }
 
-.tracks-editor-take-facts {
+.livemix-tracks-editor-take-facts {
     min-width: 0;
 
-    .format-field {
+    .livemix-format-field {
         flex: 0 0 auto;
         flex-direction: row;
         flex-wrap: wrap;
@@ -760,7 +761,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     }
 }
 
-.tracks-editor-file {
+.livemix-tracks-editor-file {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
@@ -769,7 +770,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     font-size: $font-size-subject;
 }
 
-.tracks-keys {
+.livemix-tracks-keys {
     position: absolute;
     top: 0;
     right: 0;
@@ -780,7 +781,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     background: $piano-white-color;
 }
 
-.piano-key {
+.livemix-piano-key {
     position: absolute;
     left: 0;
     right: 0;
@@ -791,32 +792,32 @@ $velocity-lane: clamp(20px, 30%, 48px);
     container: piano-key / size;
 }
 
-.piano-key-black {
+.livemix-piano-key-black {
     right: 40%;
     background: $piano-black-color;
 }
 
-.piano-key:hover {
+.livemix-piano-key:hover {
     background: $piano-white-hover-color;
 }
 
-.piano-key-black:hover {
+.livemix-piano-key-black:hover {
     background: $piano-black-hover-color;
 }
 
-.piano-key.held {
+.livemix-piano-key.livemix-held {
     background: $piano-white-held-color;
 }
 
-.piano-key-black.held {
+.livemix-piano-key-black.livemix-held {
     background: $piano-black-held-color;
 }
 
-.piano-key-octave {
+.livemix-piano-key-octave {
     box-shadow: inset 0 -1px 0 $piano-key-edge-color;
 }
 
-.piano-key-name {
+.livemix-piano-key-name {
     position: absolute;
     right: $padding-xs;
     top: 50%;
@@ -830,23 +831,23 @@ $velocity-lane: clamp(20px, 30%, 48px);
 }
 
 @container piano-key (min-height: #{$piano-key-name-room}) {
-    .piano-key-name {
+    .livemix-piano-key-name {
         display: block;
     }
 }
 
-.tracks-editor-roll {
+.livemix-tracks-editor-roll {
     grid-column: 2;
     grid-row: 2;
     position: relative;
     overflow: hidden;
 
-    > .tracks-grid {
+    > .livemix-tracks-grid {
         z-index: 2;
     }
 }
 
-.tracks-editor-take {
+.livemix-tracks-editor-take {
     cursor: default;
     top: var(--take-top);
     height: var(--take-height);
@@ -854,7 +855,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     border-bottom: none;
 }
 
-.tracks-editor-empty {
+.livemix-tracks-editor-empty {
     position: absolute;
     inset: 0;
     display: flex;
@@ -866,7 +867,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     @include empty-note;
 }
 
-.tracks-fade {
+.livemix-tracks-fade {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -881,14 +882,14 @@ $velocity-lane: clamp(20px, 30%, 48px);
         overflow: visible;
     }
 
-    .tracks-fade-line {
+    .livemix-tracks-fade-line {
         fill: none;
         stroke: $link-color;
         stroke-width: 1.5;
         vector-effect: non-scaling-stroke;
     }
 
-    .tracks-fade-grip {
+    .livemix-tracks-fade-grip {
         position: absolute;
         top: 0;
         width: $padding-lg;
@@ -903,20 +904,20 @@ $velocity-lane: clamp(20px, 30%, 48px);
         }
     }
 
-    &:not(.tracks-fade-tail) .tracks-fade-grip {
+    &:not(.livemix-tracks-fade-tail) .livemix-tracks-fade-grip {
         right: 0;
     }
 
-    &.tracks-fade-tail .tracks-fade-grip {
+    &.livemix-tracks-fade-tail .livemix-tracks-fade-grip {
         left: 0;
     }
 
-    &:hover .tracks-fade-grip {
+    &:hover .livemix-tracks-fade-grip {
         opacity: 1;
     }
 }
 
-.tracks-crossing {
+.livemix-tracks-crossing {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -937,11 +938,11 @@ $velocity-lane: clamp(20px, 30%, 48px);
         vector-effect: non-scaling-stroke;
     }
 
-    .tracks-crossing-out {
+    .livemix-tracks-crossing-out {
         stroke: theme.lift($primary-color, 55%);
     }
 
-    .tracks-crossing-in {
+    .livemix-tracks-crossing-in {
         stroke: $link-color;
     }
 
@@ -949,7 +950,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
         background: theme.alpha($link-color, 20%);
     }
 }
-.tracks-seam-grip {
+.livemix-tracks-seam-grip {
     position: absolute;
     top: 0;
     left: 50%;
@@ -965,29 +966,29 @@ $velocity-lane: clamp(20px, 30%, 48px);
     }
 }
 
-.route-picker {
+.livemix-route-picker {
     min-width: 0;
     max-width: 100%;
 
-    > .value-select {
+    > .livemix-value-select {
         flex: 1 1 auto;
         min-width: 0;
         padding: 0 ($padding + $padding-xs);
 
-        > .fill {
+        > .livemix-fill {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
     }
 
-    > .route-point {
+    > .livemix-route-point {
         --menu-glyph: 1.25em;
         flex: 0 0 auto;
     }
 }
 
-.plinth-button.value-select.route-target {
+.plinth-button.livemix-value-select.livemix-route-target {
     @include soft-field;
 }
-
+}

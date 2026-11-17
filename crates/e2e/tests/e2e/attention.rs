@@ -6,7 +6,7 @@ use e2e::prelude::*;
 const LEARN: &str = "[data-test='control-midi-learn']";
 const LEARNING: &str = "[data-learning='true']";
 const SOLO: &str = "[data-test='clear-solo']";
-const RECORD: &str = ".toolbar-transport [data-test='record']";
+const RECORD: &str = ".livemix-toolbar-transport [data-test='record']";
 
 #[tracing::instrument(skip_all)]
 pub async fn learning_stays_visible_until_cancelled(
@@ -116,7 +116,9 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     let record = driver.find_one_by(RECORD).await?;
     ensure!(record.css("animation-name").await? == "none");
     record.click().await?;
-    driver.wait_count(&format!("{RECORD}.active"), 1).await?;
+    driver
+        .wait_count(&format!("{RECORD}.livemix-active"), 1)
+        .await?;
     // Armed, the press breathes slowly on its tint; only capturing pulses it.
     let armed = if reduced { "none" } else { "record-armed" };
     ensure!(
@@ -124,29 +126,37 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
         "an armed record press does not breathe as armed"
     );
     driver
-        .find_one_by(".toolbar-transport [data-test='play']")
+        .find_one_by(".livemix-toolbar-transport [data-test='play']")
         .await?
         .click()
         .await?;
-    driver.wait_count(&format!("{RECORD}.capturing"), 1).await?;
+    driver
+        .wait_count(&format!("{RECORD}.livemix-capturing"), 1)
+        .await?;
     pulse(driver, &record, "record-pulse", false, reduced).await?;
-    driver.set_class(&record, "unavailable", true).await?;
+    driver
+        .set_class(&record, "livemix-unavailable", true)
+        .await?;
     ensure!(
         record.css("animation-name").await? == "none",
         "an unavailable record button still pulses, so it reads as live while refusing the press"
     );
     ensure!(record.css("opacity").await? == "0.5");
-    driver.set_class(&record, "unavailable", false).await?;
+    driver
+        .set_class(&record, "livemix-unavailable", false)
+        .await?;
     ensure!(
         record.css("animation-name").await? == if reduced { "none" } else { "record-pulse" },
         "a record button made available again does not take its pulse back up"
     );
     driver
-        .find_one_by(".toolbar-transport [data-test='stop']")
+        .find_one_by(".livemix-toolbar-transport [data-test='stop']")
         .await?
         .click()
         .await?;
-    driver.wait_count(&format!("{RECORD}.capturing"), 0).await?;
+    driver
+        .wait_count(&format!("{RECORD}.livemix-capturing"), 0)
+        .await?;
     ensure!(record.css("animation-name").await? == armed);
     driver
         .wait_until(
@@ -156,7 +166,9 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
         .await?;
     ensure!(record.css("opacity").await? == "1");
     record.click().await?;
-    driver.wait_count(&format!("{RECORD}.active"), 0).await?;
+    driver
+        .wait_count(&format!("{RECORD}.livemix-active"), 0)
+        .await?;
     ensure!(record.css("animation-name").await? == "none");
     Ok(())
 }

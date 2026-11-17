@@ -29,6 +29,7 @@ use super::{
     RelatedToolbar, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
     player_target, timecode,
 };
+use crate::class;
 use crate::components::{
     RoutePicker, SectionHead, Swatch, insertion_choices, synced_recording_name,
 };
@@ -302,7 +303,7 @@ impl WindowManager {
         }
 
         html! {
-            <span class="form-hint" data-test="take-player-rate-mismatch">
+            <span class={class::FORM_HINT} data-test="take-player-rate-mismatch">
                 {self.l10n.msg(
                     "tracks-take-rate-mismatch",
                     &args([
@@ -918,9 +919,9 @@ impl WindowManager {
 
         let Some(player) = &self.player else {
             return html! {
-                <div class="player-page">
+                <div class={class::PLAYER_PAGE}>
                     {toolbar}
-                    <div class="player-empty"><icon name="play" /><p>{self.l10n.text("tracks-take-player-empty")}</p></div>
+                    <div class={class::PLAYER_EMPTY}><icon name="play" /><p>{self.l10n.text("tracks-take-player-empty")}</p></div>
                     {playlist}
                 </div>
             };
@@ -1007,7 +1008,7 @@ impl WindowManager {
             let off = to.is_none() || loading;
             let label = self.l10n.text(key);
             html! {
-                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, off.then_some("disabled"))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
+                <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, off.then_some(class::DISABLED))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
                     {player_icon(icon, false)}
                 </button>
             }
@@ -1022,32 +1023,32 @@ impl WindowManager {
         });
 
         html! {
-            <div class="player-page" tabindex="-1" {onkeydown}>
+            <div class={class::PLAYER_PAGE} tabindex="-1" {onkeydown}>
                 {toolbar}
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "inset")}>
-                    <data class="player-title" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::INSET)}>
+                    <data class={class::PLAYER_TITLE} data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
-                            <strong class="player-track" data-test="take-player-name">
+                            <strong class={class::PLAYER_TRACK} data-test="take-player-name">
                                 if color != api::Color::EMPTY { <Swatch {color} label={name.clone()} /> }
                                 {name}
                             </strong>
                         }
                         if !named {
-                            <span class="player-file primary">{shown}</span>
+                            <span class={classes!(class::PLAYER_FILE, class::PRIMARY)}>{shown}</span>
                         }
                     </data>
                 </div>
                 {self.player_waveform_view(ctx)}
                 <div class={plinth::tool_band(false, false)}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, (not_ready || pending).then_some(class::DISABLED))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}
                     </button>
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, "player-toggle", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::PRIMARY, class::PLAYER_TOGGLE, (not_ready || pending).then_some(class::DISABLED))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
                         {player_icon(if playing { "pause" } else { "play" }, play_busy)}
                     </button>
                     {skip(next, "chevron-double-right", "take-player-next", "tracks-take-player-next")}
-                    <readout class="player-clock" data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
+                    <readout class={class::PLAYER_CLOCK} data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
                         {timecode(elapsed)}<span>{" / "}{timecode(duration)}</span>
                     </readout>
                     {self.player_zoom_view(ctx)}
@@ -1087,7 +1088,7 @@ impl WindowManager {
 
             items.push(RelatedItem {
                 test: "take-player-output",
-                class: classes!(deaf.then_some("player-output-deaf")),
+                class: classes!(deaf.then_some(class::PLAYER_OUTPUT_DEAF)),
                 icon: if deaf {
                     "exclamation-triangle"
                 } else {
@@ -1198,7 +1199,7 @@ impl WindowManager {
                                     Msg::PlayerMenu(None)
                                 })}
                             >
-                                <icon name="clipboard-document" class="menu-glyph" aria-hidden="true" />
+                                <icon name="clipboard-document" class={class::MENU_GLYPH} aria-hidden="true" />
                                 <span>{self.l10n.text("player-copy-location")}</span>
                             </MenuItem>
                             <MenuItem
@@ -1209,7 +1210,7 @@ impl WindowManager {
                                     Msg::PlayerMenu(None)
                                 })}
                             >
-                                <icon name="folder-open" class="menu-glyph" aria-hidden="true" />
+                                <icon name="folder-open" class={class::MENU_GLYPH} aria-hidden="true" />
                                 <span>{self.l10n.text("player-show-folder")}</span>
                             </MenuItem>
                         </menu-group>
@@ -1228,7 +1229,7 @@ impl WindowManager {
                         anchor={self.player_output_anchor.clone()}
                         {on_close}
                     >
-                        <menu-item class="menu-form">
+                        <menu-item class={class::MENU_FORM}>
                             <RoutePicker<api::TrackTarget>
                                 target={player.target}
                                 target_aria={self.l10n.text("tracks-take-player-target")}
@@ -1241,11 +1242,11 @@ impl WindowManager {
                                 point_test="take-player-feed"
                                 onpoint={link.callback(Msg::SetPlayerFeed)}
                                 disabled={loading || pending}
-                                class="fill" />
+                                class={class::FILL} />
                         </menu-item>
                         if deaf {
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "player-deaf")} data-test="take-player-feed-deaf">
-                                <icon name="exclamation-triangle" class="player-deaf-icon" aria-hidden="true" />
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::PLAYER_DEAF)} data-test="take-player-feed-deaf">
+                                <icon name="exclamation-triangle" class={class::PLAYER_DEAF_ICON} aria-hidden="true" />
                                 <span>{self.l10n.text("tracks-take-player-feed-deaf")}</span>
                                 <Help text={self.l10n.text("tracks-take-player-feed-deaf-detail")} />
                             </div>
@@ -1341,7 +1342,7 @@ impl WindowManager {
             .and_then(|document| {
                 document
                     .query_selector(&format!(
-                        "[data-test='take-playlist-row'][data-item='{item}'] > .take-playlist-load"
+                        "[data-test='take-playlist-row'][data-item='{item}'] > .livemix-take-playlist-load"
                     ))
                     .ok()
                     .flatten()
@@ -1414,7 +1415,7 @@ impl WindowManager {
             html! {
                 <button
                     type="button"
-                    class="take-playlist-add"
+                    class={class::TAKE_PLAYLIST_ADD}
                     data-test="take-playlist-add"
                     title={self.l10n.text("take-playlist-add")}
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded)}
@@ -1425,7 +1426,7 @@ impl WindowManager {
         });
 
         html! {
-            <section class="player-playlist">
+            <section class={class::PLAYER_PLAYLIST}>
                 {SectionHead {
                     title: html! { {self.l10n.text("take-playlist")} },
                     detail: (!playlist.is_empty()).then(|| html! {
@@ -1442,11 +1443,11 @@ impl WindowManager {
                     inset: true,
                 }.render()}
                 if playlist.is_empty() {
-                    <p class="take-playlist-empty" data-test="take-playlist-empty">
+                    <p class={class::TAKE_PLAYLIST_EMPTY} data-test="take-playlist-empty">
                         {self.l10n.text("take-playlist-empty")}
                     </p>
                 }
-                <ol class="take-playlist" data-test="take-playlist">
+                <ol class={class::TAKE_PLAYLIST} data-test="take-playlist">
                     {for rows}
                 </ol>
                 {add}
@@ -1521,7 +1522,7 @@ impl WindowManager {
         let remove = html! {
             <button
                 type="button"
-                class="take-playlist-remove"
+                class={class::TAKE_PLAYLIST_REMOVE}
                 data-test="take-playlist-remove"
                 title={self.l10n.text("take-playlist-remove")}
                 aria-label={self.l10n.text("take-playlist-remove")}
@@ -1539,10 +1540,10 @@ impl WindowManager {
             && self.playlist_dragging.is_some_and(|held| held != item);
 
         let row_class = classes!(
-            "take-playlist-row",
-            current.then_some("selected"),
-            carried.then_some("dragging"),
-            landing.then_some("drop-target"),
+            class::TAKE_PLAYLIST_ROW,
+            current.then_some(class::SELECTED),
+            carried.then_some(class::DRAGGING),
+            landing.then_some(class::DROP_TARGET),
         );
 
         let hint = self.l10n.text("take-playlist-reorder-hint");
@@ -1577,7 +1578,7 @@ impl WindowManager {
         });
 
         let marker = html! {
-            <span class="take-playlist-marker">
+            <span class={class::TAKE_PLAYLIST_MARKER}>
                 if current {
                     {player_icon("play", loading)}
                 } else {
@@ -1607,9 +1608,9 @@ impl WindowManager {
                     {ondragleave}
                     {ondrop}
                 >
-                    <span class="take-playlist-load" tabindex="0" {onkeydown}>
+                    <span class={class::TAKE_PLAYLIST_LOAD} tabindex="0" {onkeydown}>
                         {marker}
-                        <span class="take-playlist-gone">{self.l10n.text(gone)}</span>
+                        <span class={class::TAKE_PLAYLIST_GONE}>{self.l10n.text(gone)}</span>
                     </span>
                     {remove}
                 </li>
@@ -1645,20 +1646,20 @@ impl WindowManager {
                 {ondragleave}
                 {ondrop}
             >
-                <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
+                <button type="button" class={class::TAKE_PLAYLIST_LOAD} data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                     {marker}
                     <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
                         if entry.color != api::Color::EMPTY {
                             <Swatch color={entry.color} />
                         }
-                        <span class="take-playlist-title">{entry.name}</span>
+                        <span class={class::TAKE_PLAYLIST_TITLE}>{entry.name}</span>
                         if let Some(at) = entry.at {
-                            <span class="take-playlist-at">
+                            <span class={class::TAKE_PLAYLIST_AT}>
                                 {self.l10n.msg("take-playlist-at", &args([("at", timecode(at))]))}
                             </span>
                         }
                     </div>
-                    <span class="take-playlist-length" data-test="take-playlist-span" title={span_title}>
+                    <span class={class::TAKE_PLAYLIST_LENGTH} data-test="take-playlist-span" title={span_title}>
                         {timecode(entry.length)}
                     </span>
                 </button>
@@ -1712,14 +1713,14 @@ fn player_takes_space(e: &KeyboardEvent) -> bool {
             element
                 .class_name()
                 .split_whitespace()
-                .any(|class| class == "take-playlist-load")
+                .any(|class| class == class::TAKE_PLAYLIST_LOAD)
         });
 
     row || !is_pressing(e.target())
 }
 
 fn player_icon(name: &'static str, busy: bool) -> Html {
-    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("action-spinner"))} aria-hidden="true" /> }
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some(class::ACTION_SPINNER))} aria-hidden="true" /> }
 }
 
 /// What a take's track is called where the player names it: its own name, or

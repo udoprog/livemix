@@ -7,6 +7,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, ChoiceBar};
 use crate::l10n::{Phrases, args};
 use crate::state::Global;
@@ -340,12 +341,12 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             <MenuItem
                 key={kind.short()}
                 node_ref={if highlighted { lit.clone() } else { NodeRef::default() }}
-                class={classes!("plugin-pick", highlighted.then_some("highlighted"))}
+                class={classes!(class::PLUGIN_PICK, highlighted.then_some(class::HIGHLIGHTED))}
                 test="plugin-pick"
                 kind={kind.short()}
                 {onclick}
             >
-                <icon name={plugin_icon(kind)} class="menu-glyph" aria-hidden="true" />
+                <icon name={plugin_icon(kind)} class={class::MENU_GLYPH} aria-hidden="true" />
                 <span>{l10n.text(kind.label())}</span>
             </MenuItem>
         });
@@ -356,7 +357,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
     html! {
         <ContextMenu
             icon="plus"
-            class="plugin-picker"
+            class={class::PLUGIN_PICKER}
             prompt={l10n.msg(
                 "fx-add-title",
                 &args([("side", l10n.text(props.insertion.label()).to_string())]),
@@ -364,10 +365,10 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <div class={classes!(stack(Gap::Snug), "plugin-find")}>
+            <div class={classes!(stack(Gap::Snug), class::PLUGIN_FIND)}>
                 <input
                     ref={field}
-                    class="input-text plugin-search"
+                    class={classes!(class::INPUT_TEXT, class::PLUGIN_SEARCH)}
                     type="search"
                     data-test="plugin-search"
                     placeholder={search.clone()}
@@ -381,14 +382,14 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
                         current={narrowed}
                         options={choices}
                         prompt={l10n.text("fx-categories")}
-                        class="choice-track plugin-families"
+                        class={classes!(class::CHOICE_TRACK, class::PLUGIN_FAMILIES)}
                         test="plugin-families"
                         onchange={onfamily}
                     />
                 }
             </div>
             if listed.is_empty() {
-                <p class="empty-note plugin-none" data-test="plugin-none">
+                <p class={classes!(class::EMPTY_NOTE, class::PLUGIN_NONE)} data-test="plugin-none">
                     {l10n.text("fx-search-none")}
                 </p>
             } else {

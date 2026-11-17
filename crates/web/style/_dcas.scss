@@ -2,24 +2,25 @@
 @use 'mixins' as *;
 @use 'theme';
 
-.assign-rows {
+@layer components {
+.livemix-assign-rows {
     max-height: 12rem;
     overflow-y: auto;
 }
 
-.assign-row {
+.livemix-assign-row {
     gap: $text-gap-sm;
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
     min-height: $input-height;
 
     &:hover,
-    &.active {
+    &.livemix-active {
         background: $hover-background-color;
     }
 }
 
-.member-token {
+.livemix-member-token {
     user-select: none;
     display: inline-flex;
     align-items: center;
@@ -35,7 +36,7 @@
     }
 }
 
-.port-token {
+.livemix-port-token {
     background: $raised-color;
     color: $text-color;
     font-size: $font-size-menu;
@@ -44,7 +45,7 @@
     border-radius: $border-radius-md;
 }
 
-.strip-ref {
+.livemix-strip-ref {
     border: 0;
     font-family: inherit;
     cursor: pointer;
@@ -52,14 +53,14 @@
     @include pressable;
 }
 
-.port-token.strip-ref {
+.livemix-port-token.livemix-strip-ref {
     &:hover,
-    &.active {
+    &.livemix-active {
         background: $raised-high-color;
     }
 }
 
-.strip-ref-text {
+.livemix-strip-ref-text {
     max-width: 100%;
     padding: 0;
     border-radius: $border-radius-sm;
@@ -71,29 +72,30 @@
     @include truncate;
 
     &:hover,
-    &.active {
+    &.livemix-active {
         text-decoration: underline;
         text-underline-offset: 0.2em;
     }
 }
 
-.bus-token {
+.livemix-bus-token {
     @include lit($bus-color);
 }
 
-.dca-token {
+.livemix-dca-token {
     background-color: var(--port-color, #{theme.lift($dca-color, 20%)});
     color: var(--port-text-color, #{$dark-text-color});
 }
 
-.joined-cell.dca-cell {
+.livemix-joined-cell.livemix-dca-cell {
     --port-color: #{$dca-color};
 }
 
-.dca-cell-name {
+.livemix-dca-cell-name {
     flex: 1 1 auto;
     min-width: 0;
     font-weight: 500;
 
     @include truncate;
+}
 }

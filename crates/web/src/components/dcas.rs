@@ -4,6 +4,7 @@ use api::{DcaId, DcaTarget};
 use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::EntityTable;
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{Phrases, args};
@@ -118,7 +119,7 @@ impl Component for Dcas {
             <>
                 <EntityTable
                     test="dca-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     {empty}
                     {empty_test}
                     {onadd}
@@ -155,19 +156,19 @@ impl Dcas {
             .callback(move |_: MouseEvent| Msg::Assign(dca_id, false));
 
         html! {
-            <div class="entity-row joined-row" data-test="dca-assigned" key={dca_id.to_string()}>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "coloured", "dca-cell")} style={dca.style.port_style()}>
-                    <span class="dca-cell-name">{name.clone()}</span>
+            <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="dca-assigned" key={dca_id.to_string()}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::DCA_CELL)} style={dca.style.port_style()}>
+                    <span class={class::DCA_CELL_NAME}>{name.clone()}</span>
                 </div>
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                     data-test="dca-unlink"
                     title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                     {onclick}
                 >
-                    <icon name="x-mark" class="danger" />
+                    <icon name="x-mark" class={class::DANGER} />
                 </button>
             </div>
         }
@@ -183,8 +184,8 @@ impl Dcas {
 
         html! {
             <MenuItem test="dca-item" {onclick}>
-                <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                <span class="member-token dca-token" style={dca.style.port_style()}>{dca.name.clone()}</span>
+                <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
+                <span class={classes!(class::MEMBER_TOKEN, class::DCA_TOKEN)} style={dca.style.port_style()}>{dca.name.clone()}</span>
             </MenuItem>
         }
     }
@@ -214,7 +215,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
 
     if dca.targets.is_empty() {
         return html! {
-            <p class="form-hint" data-test="dca-connect-none">
+            <p class={class::FORM_HINT} data-test="dca-connect-none">
                 {l10n.text("dca-connect-none")}
             </p>
         };
@@ -228,11 +229,11 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
         let (name, class) = match target {
             DcaTarget::Port { id } => (
                 ports.get(&id).map(|p| p.name.clone()).unwrap_or_default(),
-                "port-token",
+                class::PORT_TOKEN,
             ),
             DcaTarget::Bus { id } => (
                 buses.get(&id).map(|b| b.name.clone()).unwrap_or_default(),
-                "bus-token",
+                class::BUS_TOKEN,
             ),
         };
 
@@ -243,22 +244,22 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
 
         html! {
             <MenuItem
-                class="assign-row"
+                class={class::ASSIGN_ROW}
                 test="dca-connect-item"
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
             >
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "fill")}>
-                    <span class={classes!("member-token", class)}>{name}</span>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FILL)}>
+                    <span class={classes!(class::MEMBER_TOKEN, class)}>{name}</span>
                 </div>
-                <icon class="menu-glyph" name="x-mark" />
+                <icon class={class::MENU_GLYPH} name="x-mark" />
             </MenuItem>
         }
     });
 
     html! {
         <div class={stack(Gap::Tight)} data-test="dca-connect">
-            <div class={classes!(stack(Gap::Snug), "assign-rows")}>
+            <div class={classes!(stack(Gap::Snug), class::ASSIGN_ROWS)}>
                 { for rows }
             </div>
         </div>

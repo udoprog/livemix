@@ -4,6 +4,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{NameColour, SurfaceId, SurfaceView, form};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -86,7 +87,7 @@ impl Component for SurfaceSettings {
         let link = ctx.link();
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 {form::setting(
                     &self.l10n,
                     "config-name",

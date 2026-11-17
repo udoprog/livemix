@@ -3,7 +3,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.context-catcher {
+@layer components {
+.livemix-context-catcher {
     position: fixed;
     inset: 0;
     z-index: $layer-menu;
@@ -20,7 +21,7 @@ menu {
     --raised-color: var(--overlay-raised-color);
 }
 
-menu.page-menu {
+menu.livemix-page-menu {
     flex: 0 0 auto;
     width: 100%;
     min-width: 0;
@@ -50,11 +51,11 @@ menu-header {
 
 }
 
-.menu-focus {
+.livemix-menu-focus {
     font-weight: bold;
 }
 
-.menu-prompt {
+.livemix-menu-prompt {
     min-width: 0;
     overflow-wrap: break-word;
 }
@@ -65,7 +66,7 @@ menu-group {
     min-width: 0;
 }
 
-.plinth-button.value-select.menu-select {
+.plinth-button.livemix-value-select.livemix-menu-select {
     width: 100%;
     height: $soft-control-height;
     margin-top: $padding-xs;
@@ -74,25 +75,25 @@ menu-group {
     border-radius: $border-radius-md;
 }
 
-.plinth-button.identity-press {
+.plinth-button.livemix-identity-press {
     width: $bar-control;
     height: $bar-control;
     aspect-ratio: 1;
     padding-inline: $padding-sm;
 }
 
-menu-group > block.fill {
+menu-group > block.livemix-fill {
     flex: 0 0 auto;
 }
 
-menu-group.columns {
+menu-group.livemix-columns {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: $padding;
 }
 
-menu-group.segmented {
+menu-group.livemix-segmented {
     flex-wrap: wrap;
     gap: $padding-xs;
     padding: 0 $padding-xs;
@@ -110,13 +111,13 @@ menu-group.segmented {
         min-height: $menu-row-height;
         border-radius: $border-radius-md;
 
-        &:not(.active) {
+        &:not(.livemix-active) {
             background-color: $raised-color;
 
             --block-edge: transparent;
         }
 
-        &:not(.active):not(.disabled):hover {
+        &:not(.livemix-active):not(.livemix-disabled):hover {
             background-color: $raised-high-color;
         }
 
@@ -126,34 +127,34 @@ menu-group.segmented {
     @include segmented;
 }
 
-menu-item.menu-offer {
+menu-item.livemix-menu-offer {
     display: grid;
     grid-template-columns: subgrid;
     grid-column: span 2;
     align-items: center;
 }
 
-.menu-lead-inset {
+.livemix-menu-lead-inset {
     padding-inline-start: $padding;
 }
 
 // A run of controls standing straight in a menu: a fitted run of blocks, or
 // the rotary knobs.
-.menu-row,
-.menu-knobs {
+.livemix-menu-row,
+.livemix-menu-knobs {
     justify-content: flex-start;
     padding: $padding-xs ($padding + $padding-xs);
 
-    > .rotary {
+    > .livemix-rotary {
         flex: 0 0 auto;
     }
 }
 
-.menu-row {
+.livemix-menu-row {
     @include row-fitted;
 }
 
-.menu-row-middle {
+.livemix-menu-row-middle {
     justify-content: center;
 }
 
@@ -194,7 +195,7 @@ menu-item {
 
     @include pressable;
 
-    &.active {
+    &.livemix-active {
         color: $light-text-color;
         font-weight: bold;
     }
@@ -203,7 +204,7 @@ menu-item {
         background: theme.fade($danger-color, 85%);
     }
 
-    &.disabled {
+    &.livemix-disabled {
         color: $text-color;
         opacity: 0.5;
         cursor: default;
@@ -214,7 +215,7 @@ menu-item {
     }
 }
 
-.menu-ghost {
+.livemix-menu-ghost {
     @include ghost-add;
 
     padding: $bar-gap $padding;
@@ -222,17 +223,17 @@ menu-item {
     border-radius: $border-radius;
 }
 
-menu-item.menu-lead {
+menu-item.livemix-menu-lead {
     flex: 1 1 auto;
 }
 
-menu-item.menu-choice {
+menu-item.livemix-menu-choice {
     gap: $text-gap-sm;
 
     --menu-glyph: #{$bar-control - 2 * $bar-gap};
 }
 
-menu-item.menu-choice.page {
+menu-item.livemix-menu-choice.livemix-page {
     min-height: $soft-control-height;
     padding-inline: $window-inset;
     border-radius: $border-radius-lg;
@@ -243,14 +244,14 @@ menu-item.menu-choice.page {
         color: $text-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
 
         font-weight: 500;
     }
 }
 
-menu-item.live {
+menu-item.livemix-live {
     outline: 2px solid $meter-midi-color;
     outline-offset: -2px;
 }
@@ -273,13 +274,13 @@ menu-identity {
 }
 
 // A name in an identity row, cut short before it pushes the presses out.
-.identity-name {
+.livemix-identity-name {
     min-width: 0;
     @include truncate;
 }
 
 // The name when it is the row's own lead, drawn as a run with its glyphs.
-.identity-label {
+.livemix-identity-label {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -287,7 +288,7 @@ menu-identity {
     padding: 0 $padding;
 }
 
-.identity-actions {
+.livemix-identity-actions {
     flex: 0 0 auto;
 }
 
@@ -318,7 +319,7 @@ bullet {
     @include ring($border-color);
 }
 
-menu-item.menu-form {
+menu-item.livemix-menu-form {
     flex-wrap: wrap;
     align-items: flex-end;
     gap: $padding;
@@ -329,46 +330,46 @@ menu-item.menu-form {
         background: transparent;
     }
 
-    &:active:not(:disabled):not(.disabled):not([aria-disabled='true']) {
+    &:active:not(:disabled):not(.livemix-disabled):not([aria-disabled='true']) {
         background-image: none;
     }
 }
 
-.menu-field {
+.livemix-menu-field {
     display: flex;
     flex-direction: column;
     gap: $text-gap-sm;
 }
 
-menu-item > .menu-switch {
+menu-item > .livemix-menu-switch {
     margin-inline-start: auto;
     font-size: 0.9em;
 }
 
-menu-item.active.switched {
+menu-item.livemix-active.livemix-switched {
     font-weight: normal;
 }
 
-menu-item.active > .menu-switch {
+menu-item.livemix-active > .livemix-menu-switch {
     @include lit;
 
     --switch-edge: transparent;
 }
 
-.menu-radio {
+.livemix-menu-radio {
     border-radius: 50%;
     background: transparent;
 
     --switch-edge: #{$hint-color};
 }
 
-menu-item.active > .menu-radio {
+menu-item.livemix-active > .livemix-menu-radio {
     background: radial-gradient(circle, #{$primary-color} 0 30%, transparent 36%);
 
     --switch-edge: #{$primary-color};
 }
 
-.address-menu {
+.livemix-address-menu {
     row-gap: 0;
     column-gap: $padding-lg + $padding-xs;
     padding: 0;
@@ -376,7 +377,7 @@ menu-item.active > .menu-radio {
     box-shadow: none;
 }
 
-toggle.address-choice {
+toggle.livemix-address-choice {
     column-gap: $padding-lg + $padding-xs;
     min-height: $menu-row-height;
     padding: 0 ($padding + $padding-xs);
@@ -387,11 +388,11 @@ toggle.address-choice {
     font-size: $font-size-menu;
     font-weight: normal;
 
-    &:not(.active):hover {
+    &:not(.livemix-active):hover {
         background: $raised-high-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
 
         --choice-lead-color: currentColor;
@@ -399,7 +400,7 @@ toggle.address-choice {
     }
 }
 
-.choice-lead {
+.livemix-choice-lead {
     padding: 0;
     border: 0;
     color: var(--choice-lead-color, #{$hint-color});
@@ -407,14 +408,14 @@ toggle.address-choice {
     opacity: var(--choice-lead-opacity, 1);
 }
 
-.address-custom {
+.livemix-address-custom {
     column-gap: $padding-lg + $padding-xs;
     margin-top: $padding;
     padding: ($padding + $padding-xs) 0 $padding-xs;
     box-shadow: inset 0 $ring-width 0 0 $border-color;
 }
 
-toggle.address-custom-choice {
+toggle.livemix-address-custom-choice {
     justify-content: flex-start;
     min-height: $menu-row-height;
     padding: 0 ($padding + $padding-xs);
@@ -424,17 +425,17 @@ toggle.address-custom-choice {
     color: $hint-color;
     font-size: $font-size-menu;
 
-    &:not(.active):hover {
+    &:not(.livemix-active):hover {
         background: $raised-high-color;
         color: $text-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
     }
 }
 
-.input-text.address-custom-field {
+.livemix-input-text.livemix-address-custom-field {
     height: $menu-row-height;
     min-height: $menu-row-height;
     border-radius: $border-radius-md;
@@ -451,9 +452,10 @@ toggle.address-custom-choice {
     }
 }
 
-.menu-open-mark {
+.livemix-menu-open-mark {
     margin-inline: $padding-sm;
     background: $primary-color;
 
     @include dot($dot-size-sm);
+}
 }

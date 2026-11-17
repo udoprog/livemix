@@ -11,6 +11,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::Note;
 use crate::components::library_names::recording_name;
 use crate::ctx::link_ctx;
@@ -171,7 +172,7 @@ impl Component for LibraryImport {
 
         let body = match (&self.source, &self.recordings, &self.projects) {
             (Some(_), Some(recordings), _) if recordings.is_empty() => html! {
-                <p class="empty-note" data-test="library-import-from-none">{self.l10n.text("library-import-from-none")}</p>
+                <p class={class::EMPTY_NOTE} data-test="library-import-from-none">{self.l10n.text("library-import-from-none")}</p>
             },
             (Some(_), Some(recordings), _) => {
                 let mut ordered = recordings.iter().collect::<Vec<_>>();
@@ -185,7 +186,7 @@ impl Component for LibraryImport {
 
                             html! {
                                 <button key={id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
-                                    <icon name="musical-note" class="row-glyph" aria-hidden="true" />
+                                    <icon name="musical-note" class={class::ROW_GLYPH} aria-hidden="true" />
                                     <span class={plinth::class::PICK_ROW_NAME}>{name}</span>
                                     <span class={plinth::class::PICK_ROW_DETAIL}>{recording.folder.clone()}</span>
                                 </button>
@@ -195,7 +196,7 @@ impl Component for LibraryImport {
                 }
             }
             (Some(_), None, _) | (None, _, None) => html! {
-                <p class="empty-note" role="status">{self.l10n.text("library-loading")}</p>
+                <p class={class::EMPTY_NOTE} role="status">{self.l10n.text("library-loading")}</p>
             },
             (None, _, Some(projects)) => {
                 let mut others = projects
@@ -212,7 +213,7 @@ impl Component for LibraryImport {
                 html! {
                     <div class={stack(Gap::None)} data-test="library-import-projects">
                         <button type="button" class={plinth::class::PICK_ROW} data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
-                            <icon name="archive-box" class="row-glyph" aria-hidden="true" />
+                            <icon name="archive-box" class={class::ROW_GLYPH} aria-hidden="true" />
                             <span class={plinth::class::PICK_ROW_NAME}>{self.l10n.text("library-import-from-unowned")}</span>
                         </button>
                         {for others.into_iter().map(|project| {
@@ -220,7 +221,7 @@ impl Component for LibraryImport {
 
                             html! {
                                 <button key={project.project_id.to_string()} type="button" class={plinth::class::PICK_ROW} data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
-                                    <icon name="folder-open" class="row-glyph" aria-hidden="true" />
+                                    <icon name="folder-open" class={class::ROW_GLYPH} aria-hidden="true" />
                                     <span class={plinth::class::PICK_ROW_NAME}>{project.name.clone()}</span>
                                 </button>
                             }
@@ -232,18 +233,18 @@ impl Component for LibraryImport {
 
         html! {
             <div class={stack(Gap::Snug)} data-test="library-import-from-view">
-                <div class="browse-head">
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press")} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
+                <div class={class::BROWSE_HEAD}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS)} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
                     </button>
-                    <icon name="arrow-down-on-square" class="row-glyph" aria-hidden="true" />
-                    <strong class="browse-head-title">{title}</strong>
+                    <icon name="arrow-down-on-square" class={class::ROW_GLYPH} aria-hidden="true" />
+                    <strong class={class::BROWSE_HEAD_TITLE}>{title}</strong>
                 </div>
-                <Note class="inset" text={self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })} />
+                <Note class={class::INSET} text={self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })} />
                 if let Some(key) = self.problem {
-                    <div class="error-card" role="alert" data-test="library-import-from-problem">
-                        <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
-                        <span class="error-card-text">{self.l10n.text(key)}</span>
+                    <div class={class::ERROR_CARD} role="alert" data-test="library-import-from-problem">
+                        <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
+                        <span class={class::ERROR_CARD_TEXT}>{self.l10n.text(key)}</span>
                     </div>
                 }
                 {body}

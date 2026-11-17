@@ -1,25 +1,26 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.transport {
+@layer components {
+.livemix-transport {
     min-width: auto;
 }
 
-.transport-clock {
+.livemix-transport-clock {
     @include reading;
     @include soft-clock;
 
     min-width: 11ch;
 }
 
-.transport-bars {
+.livemix-transport-bars {
     @include reading;
     @include control-height;
 
     min-width: 5ch;
 }
 
-input.transport-clock {
+input.livemix-transport-clock {
     &:focus {
         outline: none;
 
@@ -27,11 +28,11 @@ input.transport-clock {
     }
 }
 
-.toolbar-transport {
+.livemix-toolbar-transport {
     gap: $padding-sm;
     min-width: 0;
 
-    &.away {
+    &.livemix-away {
         display: none;
     }
 
@@ -39,9 +40,10 @@ input.transport-clock {
     box-shadow: inset $ring-width 0 0 0 $border-color;
 }
 
-block-row.transport-keys {
+block-row.livemix-transport-keys {
     width: 11rem;
     min-width: 0;
 
     @include bare-blocks;
+}
 }

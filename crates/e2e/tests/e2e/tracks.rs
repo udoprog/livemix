@@ -82,7 +82,7 @@ const GRID_BUTTON: &str = "[data-test='grid']";
 /// they are on the page whether anything is open or not.
 const GRID_SPACING: &str = "[data-test='grid-spacing']";
 const GRID_STOP: &str = "menu [data-test='select-option']";
-const GRID_STOP_ON: &str = "menu [data-test='select-option'].active";
+const GRID_STOP_ON: &str = "menu [data-test='select-option'].livemix-active";
 const GRID_CUSTOM: &str = "[data-test='grid-spacing-custom']";
 
 /// Making the first lane, which is a press on the *mixer*: a channel that is
@@ -210,7 +210,9 @@ pub async fn a_tempo_is_stepped_within_its_range(
 
     driver.find_one_by(GRID_BUTTON).await?.click().await?;
     driver.press_nth(TEMPO, 0).await?;
-    driver.wait_count(&format!("{TEMPO}.active"), 1).await?;
+    driver
+        .wait_count(&format!("{TEMPO}.livemix-active"), 1)
+        .await?;
 
     driver.press_nth(BPM_INC, 0).await?;
     driver
@@ -262,7 +264,7 @@ async fn press_track_import(driver: &TestDriver) -> Result<()> {
 /// page, beside the capture picker above them.
 const TAKE_FORMAT: &str = "[data-test='take-format']";
 const CONFIG_TRACK_FORMAT_AUDIO: &str = "[data-test='config-track-format-audio']";
-const FORMAT_FIELD: &str = ".format-field";
+const FORMAT_FIELD: &str = ".livemix-format-field";
 const CONFIG_TRACK_FORMAT_MIDI: &str = "[data-test='config-track-format-midi']";
 
 /// Opens the track's settings page when it is not already the one standing -
@@ -283,18 +285,20 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
     if audio {
         driver
             .wait_texts(
-                &format!(".form-field:has({CONFIG_TRACK_FORMAT_AUDIO}) .form-label"),
+                &format!(
+                    ".livemix-form-field:has({CONFIG_TRACK_FORMAT_AUDIO}) .livemix-form-label"
+                ),
                 ["Audio"],
             )
             .await?;
         driver
             .wait_texts(
-                &format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-hint"),
+                &format!("{CONFIG_TRACK_FORMAT_AUDIO} .livemix-form-hint"),
                 ["Rate", "Channels", "Samples"],
             )
             .await?;
         let values = driver
-            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
+            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .livemix-form-value"))
             .await?;
         ensure!(
             values[1..] == ["2", "32-bit float"],
@@ -304,18 +308,18 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
     if midi {
         driver
             .wait_texts(
-                &format!(".form-field:has({CONFIG_TRACK_FORMAT_MIDI}) .form-label"),
+                &format!(".livemix-form-field:has({CONFIG_TRACK_FORMAT_MIDI}) .livemix-form-label"),
                 ["MIDI"],
             )
             .await?;
         driver
             .wait_texts(
-                &format!("{CONFIG_TRACK_FORMAT_MIDI} .form-hint"),
+                &format!("{CONFIG_TRACK_FORMAT_MIDI} .livemix-form-hint"),
                 ["Timestamp rate", "Events"],
             )
             .await?;
         let values = driver
-            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_MIDI} .form-value"))
+            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_MIDI} .livemix-form-value"))
             .await?;
         ensure!(
             values.len() == 2 && values[1] == "MIDI 1.0 events",
@@ -323,7 +327,7 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
         );
         if audio {
             let audio = driver
-                .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
+                .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .livemix-form-value"))
                 .await?;
             ensure!(
                 audio[0] == values[0],
@@ -452,7 +456,7 @@ async fn export_select(driver: &TestDriver, count: usize) -> Result<()> {
         let snippet = take.attr("data-snippet").await?;
         let rows = driver
             .find_all(By::Css(&format!(
-                "{TAKE}[data-snippet='{snippet}'] .piano-row"
+                "{TAKE}[data-snippet='{snippet}'] .livemix-piano-row"
             )))
             .await?;
         let grab = rows.first().unwrap_or(take);
@@ -463,7 +467,9 @@ async fn export_select(driver: &TestDriver, count: usize) -> Result<()> {
             grab.extend_click().await?;
         }
     }
-    driver.wait_count(&format!("{TAKE}.selected"), count).await
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), count)
+        .await
 }
 
 async fn export_file(driver: &TestDriver, name: &str) -> Result<Vec<u8>> {
@@ -747,7 +753,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.set_style(&panel, "min-width", "0").await?;
     driver.set_style(&panel, "width", "320px").await?;
     driver
-        .wait_count("[data-window='config'] .form.narrow", 1)
+        .wait_count("[data-window='config'] .livemix-form.livemix-narrow", 1)
         .await?;
     let bounds = panel.rect().await?;
     for selector in [CONFIG_TRACK_FEED, CONFIG_TRACK_FEED_POINT] {
@@ -762,14 +768,14 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         .press_nth("[data-window='config'] [data-test='window-float']", 0)
         .await?;
     driver
-        .wait_count(".window-floating[data-window='config']", 1)
+        .wait_count(".livemix-window-floating[data-window='config']", 1)
         .await?;
     let panel = driver.find_one_by("[data-window='config']").await?;
     driver.set_style(&panel, "left", "600px").await?;
     driver.set_style(&panel, "top", "100px").await?;
     driver.set_style(&panel, "width", "704px").await?;
     driver
-        .wait_count("[data-window='config'] .form.narrow", 0)
+        .wait_count("[data-window='config'] .livemix-form.livemix-narrow", 0)
         .await?;
     driver.snapshot("track-settings-playback-wide").await?;
 
@@ -845,7 +851,8 @@ async fn set_kind(driver: &TestDriver, choice: &str, shown: &str) -> Result<()> 
 /// hangs the gesture on the whole row, so the reset is a double-click anywhere
 /// in the field that is not the picker. The label is that spot - a double-click
 /// on the picker itself opens and closes its menu on the way.
-const CONFIG_TRACK_TAP_RESET: &str = "[data-test='setting-track-recording-source'] .form-label";
+const CONFIG_TRACK_TAP_RESET: &str =
+    "[data-test='setting-track-recording-source'] .livemix-form-label";
 
 /// **Resetting a lane's recording tap puts it where a fresh lane on that strip
 /// would land, and asks the desk where that is rather than naming a point
@@ -1011,7 +1018,7 @@ pub async fn a_wav_can_be_brought_onto_a_lane(
         .await?;
     driver
         .wait_texts(
-            &format!("{TAKE_FORMAT} .form-value"),
+            &format!("{TAKE_FORMAT} .livemix-form-value"),
             ["44100 Hz", "1", "16-bit int"],
         )
         .await?;
@@ -1044,13 +1051,13 @@ pub async fn a_midi_take_names_its_recorded_format_not_its_lanes_audio(
         driver.wait_count(TAKE_FORMAT, 0).await?;
         driver
             .wait_texts(
-                "[data-test='take-midi-format'] .form-hint",
+                "[data-test='take-midi-format'] .livemix-form-hint",
                 ["Timestamp rate", "Events"],
             )
             .await?;
         driver
             .wait_texts(
-                "[data-test='take-midi-format'] .form-value",
+                "[data-test='take-midi-format'] .livemix-form-value",
                 ["48000 Hz", "MIDI 1.0 events"],
             )
             .await?;
@@ -1513,7 +1520,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 
     // A danger row's glyph waits for the hand before it turns red.
     let glyph = driver
-        .find_one_by("[data-test='config-remove'] > icon.menu-glyph.danger")
+        .find_one_by("[data-test='config-remove'] > icon.livemix-menu-glyph.livemix-danger")
         .await?;
     let ink = driver.computed(&glyph, "", "--icon-color").await?;
     let hint = driver.computed(&glyph, "", "--hint-color").await?;
@@ -1530,7 +1537,9 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
             "the remove row's glyph to turn danger under the hand",
             async || {
                 let glyph = driver
-                    .find_one_by("[data-test='config-remove'] > icon.menu-glyph.danger")
+                    .find_one_by(
+                        "[data-test='config-remove'] > icon.livemix-menu-glyph.livemix-danger",
+                    )
                     .await?;
                 let ink = driver.computed(&glyph, "", "--icon-color").await?;
                 let danger = driver.computed(&glyph, "", "--danger-color").await?;
@@ -1555,10 +1564,10 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
     // wears the class itself, so it stays danger-coloured whatever the row
     // around it sets.
     driver
-        .wait_count("menu-header icon.menu-glyph.danger", 1)
+        .wait_count("menu-header icon.livemix-menu-glyph.livemix-danger", 1)
         .await?;
     driver
-        .wait_count("[data-test='config-remove-confirm'] icon.danger", 1)
+        .wait_count("[data-test='config-remove-confirm'] icon.livemix-danger", 1)
         .await?;
 
     driver
@@ -1577,9 +1586,9 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 /// The lane's own mute, the take's, and the strip's — three controls that are
 /// deliberately not each other.
 const LANE_MUTE: &str = "[data-test='lane-head'] [data-test='mute']";
-const LANE_MUTED: &str = "[data-test='take'].silenced";
+const LANE_MUTED: &str = "[data-test='take'].livemix-silenced";
 const TAKE_MUTE: &str = "[data-test='take-mute']";
-const TAKE_MUTED: &str = "[data-test='take'].muted";
+const TAKE_MUTED: &str = "[data-test='take'].livemix-muted";
 const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
 
 /// **A lane's mute is the lane's, and a take's is the take's.**
@@ -1679,7 +1688,9 @@ pub async fn a_takes_rebuild_control_is_refused_while_recording(
 
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.snapshot("take-menu-rebuild-recording").await?;
@@ -1758,7 +1769,9 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     // it down explicitly before waiting on anything that needs a fresh one.
     driver.close_menu().await?;
 
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PROBLEM, 1).await?;
@@ -1773,7 +1786,9 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_REBUILD).await?.click().await?;
     driver.close_menu().await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PROBLEM, 1).await?;
@@ -1828,7 +1843,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
             std::time::Duration::from_secs(8),
             "the log to hold exactly one client-reported line about this \
              take's rebuild, not one per attempt",
-            async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 1),
+            async || Ok(driver.find_all(By::Css(".livemix-log-line")).await?.len() == 1),
         )
         .await?;
 
@@ -1875,7 +1890,9 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     let hover = driver.find_one_by(TAKE).await?.attr("title").await?;
     ensure!(
@@ -1891,7 +1908,9 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
     driver.wait_count(CONFIG_WINDOW, 0).await?;
 
     driver.set_window_size(320, 700).await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
     driver.snapshot("take-missing-marked-narrow").await?;
     driver.set_window_size(1600, 1000).await?;
     driver.snapshot("take-missing-marked").await?;
@@ -1931,7 +1950,9 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
     const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
 
     import_take(driver, session).await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 0)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     let file = driver
@@ -1951,7 +1972,9 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
         .remove(&path)
         .context("removing the take's file")?;
 
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PROBLEM, 1).await?;
@@ -1989,7 +2012,9 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
         .write(&path, &audio)
         .context("putting the take's file back")?;
 
-    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 0)
+        .await?;
     driver.wait_count(LIBRARY_PROBLEM, 0).await?;
 
     ensure!(
@@ -2016,7 +2041,9 @@ pub async fn a_missing_recording_relinked_to_a_shorter_file_shortens_its_take(
     const RELINK_PATH: &str = "/relink/shorter.wav";
 
     import_take_of(driver, session, 88_200).await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 0)
+        .await?;
 
     let take_len = async |driver: &TestDriver| -> Result<String> {
         driver.find_one_by(TAKE).await?.attr("data-len").await
@@ -2039,7 +2066,9 @@ pub async fn a_missing_recording_relinked_to_a_shorter_file_shortens_its_take(
         .storage()
         .remove(&path)
         .context("removing the take's file")?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     let shorter = std::fs::read(session.write_wav("shorter.wav", 44_100, 44_100)?)
         .context("reading the shorter fixture")?;
@@ -2117,7 +2146,9 @@ pub async fn a_missing_recording_relinked_to_a_shorter_file_shortens_its_take(
             Ok(take_len(driver).await? == "44100")
         })
         .await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 0)
+        .await?;
     driver
         .wait_count("[data-test='library-problem']", 0)
         .await?;
@@ -2180,7 +2211,7 @@ async fn player_route(driver: &TestDriver) -> Result<(String, String)> {
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
 const TAKE_PLAYER_WAVEFORM: &str = "[data-test='take-player-waveform']";
 const TAKE_PLAYER_WAVE_DRAWN: &str =
-    "[data-test='take-player-waveform'] canvas.tracks-wave[data-peak-count]";
+    "[data-test='take-player-waveform'] canvas.livemix-tracks-wave[data-peak-count]";
 
 /// `internal_audio`'s own backend ("null") runs its graph at this fixed rate
 /// -- crates/livemix/src/audio/platform/null.rs's `RATE`. See [`import_take`]'s
@@ -2226,7 +2257,9 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
 
     // Imported audio briefly reads as still being written; a finished take
     // is the one this test is about, not that transient.
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
@@ -2293,8 +2326,8 @@ pub async fn the_readout_says_bars_and_opens_the_grid(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
-    const BARS: &str = "toolbar .transport [data-test='transport-bars']";
+    const CLOCK: &str = "toolbar .livemix-transport [data-test='transport-clock']";
+    const BARS: &str = "toolbar .livemix-transport [data-test='transport-bars']";
     const TEMPO: &str = "[data-test='grid-tempo']";
 
     driver.wait_page("page-mix").await?;
@@ -2434,7 +2467,7 @@ pub async fn a_lanes_colour_is_chosen_in_its_settings(
 ) -> Result<()> {
     const TITLE: &str = "[data-test='lane-head']";
     const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
-    const FIELD: &str = "menu .segmented input[type='color']";
+    const FIELD: &str = "menu .livemix-segmented input[type='color']";
 
     async fn band(driver: &TestDriver) -> Result<String> {
         driver
@@ -2521,7 +2554,7 @@ pub async fn a_colour_being_picked_survives_redraws_until_the_picker_closes(
     _: &mut Session,
 ) -> Result<()> {
     const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
-    const FIELD: &str = "menu .segmented input[type='color']";
+    const FIELD: &str = "menu .livemix-segmented input[type='color']";
 
     async fn worn(driver: &TestDriver, property: &str) -> Result<String> {
         let head = driver.find_one_by(LANE_HEAD).await?;
@@ -2598,8 +2631,8 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
 
         Ok(names)
     }
-    const CARRIED: &str = "[data-test='lane-head'].dragging";
-    const LANDING: &str = "[data-test='lane-head'].drop-target";
+    const CARRIED: &str = "[data-test='lane-head'].livemix-dragging";
+    const LANDING: &str = "[data-test='lane-head'].livemix-drop-target";
 
     driver.wait_page("page-mix").await?;
 
@@ -2681,7 +2714,7 @@ pub async fn a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(
 
         Ok(classes
             .iter()
-            .position(|class| class.split_whitespace().any(|word| word == "aimed")))
+            .position(|class| class.split_whitespace().any(|word| word == "livemix-aimed")))
     }
 
     driver.wait_page("page-mix").await?;
@@ -2731,7 +2764,7 @@ pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const CARRIED: &str = "[data-test='lane-head'].dragging";
+    const CARRIED: &str = "[data-test='lane-head'].livemix-dragging";
 
     driver.wait_page("page-mix").await?;
 
@@ -2906,9 +2939,11 @@ pub async fn a_lanes_height_is_picked_from_its_menu_and_its_grips(
     driver.wait_count(LANE_HEAD, 1).await?;
 
     driver.find_first(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(&format!("{MEDIUM}.active"), 1).await?;
     driver
-        .wait_count("[data-test^='lane-menu-height'].active", 1)
+        .wait_count(&format!("{MEDIUM}.livemix-active"), 1)
+        .await?;
+    driver
+        .wait_count("[data-test^='lane-menu-height'].livemix-active", 1)
         .await?;
 
     driver.find_one_by(LARGE).await?.click().await?;
@@ -2932,7 +2967,7 @@ pub async fn a_lanes_height_is_picked_from_its_menu_and_its_grips(
 
     driver.find_first(LANE_HEAD).await?.context_click().await?;
     driver
-        .wait_count("[data-test^='lane-menu-height'].active", 0)
+        .wait_count("[data-test^='lane-menu-height'].livemix-active", 0)
         .await?;
     driver.press_key(Key::Escape).await?;
 
@@ -2949,7 +2984,9 @@ pub async fn a_lanes_height_is_picked_from_its_menu_and_its_grips(
         .await?;
 
     driver.find_first(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(&format!("{SMALL}.active"), 1).await?;
+    driver
+        .wait_count(&format!("{SMALL}.livemix-active"), 1)
+        .await?;
 
     Ok(())
 }
@@ -3022,7 +3059,7 @@ pub async fn the_zoom_reading_offers_the_usual_spans(
     const STOP: &str = "[data-test='zoom-stop']";
     const FIT: &str = "[data-test='zoom-fit']";
     const FOCUS: &str = "[data-test='zoom-focus']";
-    const FOCUS_ON: &str = "[data-test='zoom-focus'].active";
+    const FOCUS_ON: &str = "[data-test='zoom-focus'].livemix-active";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
@@ -3035,7 +3072,7 @@ pub async fn the_zoom_reading_offers_the_usual_spans(
     driver.snapshot("zoom-menu").await?;
 
     driver
-        .wait_texts(&format!("{STOP}.active"), ["1.0m"])
+        .wait_texts(&format!("{STOP}.livemix-active"), ["1.0m"])
         .await?;
 
     driver.wait_count(FIT, 1).await?;
@@ -3125,7 +3162,7 @@ pub async fn the_titlebars_close_can_be_reached_by_keyboard(
 /// hand lit, and the lit one on its own. A tool wears a glyph and says its name
 /// in its title rather than beside it, so which one is lit is read by its key.
 const TOOLS: &str = "[data-test='tracks-tools']";
-const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].active";
+const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].livemix-active";
 
 fn lit(tool: &str) -> String {
     format!("{TOOL_LIT}[data-choice='{tool}']")
@@ -3178,7 +3215,7 @@ pub async fn each_drawn_region_has_its_own_undo_step(
 ) -> Result<()> {
     one_lane(driver).await?;
     take_up(driver, "paint").await?;
-    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let lane = driver.find_one_by(".livemix-tracks-timeline").await?;
     lane.drag_by(80, 0).await?;
     driver.drop_held().await?;
     driver.wait_count(TAKE, 1).await?;
@@ -3208,7 +3245,7 @@ pub async fn each_drawn_region_has_its_own_undo_step(
 async fn two_drawn_takes(driver: &mut TestDriver) -> Result<()> {
     one_lane(driver).await?;
     take_up(driver, "paint").await?;
-    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let lane = driver.find_one_by(".livemix-tracks-timeline").await?;
     lane.drag_by(80, 0).await?;
     driver.drop_held().await?;
     driver.wait_count(TAKE, 1).await?;
@@ -3228,7 +3265,9 @@ pub async fn ctrl_z_in_the_window_steps_back_once(
 ) -> Result<()> {
     two_drawn_takes(driver).await?;
 
-    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "z")
+        .await?;
     driver.wait_count(TAKE, 1).await?;
     redo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
@@ -3248,7 +3287,9 @@ pub async fn ctrl_y_in_the_window_steps_forward_once(
     undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
 
-    driver.press_key_with_ctrl(".tracks-lanes", "y").await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "y")
+        .await?;
     driver.wait_count(TAKE, 1).await?;
     undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
@@ -3268,7 +3309,7 @@ pub async fn a_drawn_region_keeps_its_extent_below_one_grid_step(
     take_up(driver, "paint").await?;
     for distance in [5, -5] {
         driver
-            .find_one_by(".tracks-timeline")
+            .find_one_by(".livemix-tracks-timeline")
             .await?
             .drag_by(distance, 0)
             .await?;
@@ -3294,7 +3335,7 @@ pub async fn a_drawn_region_keeps_its_extent_below_one_grid_step(
         take_up(driver, "paint").await?;
     }
     driver
-        .find_one_by(".tracks-timeline")
+        .find_one_by(".livemix-tracks-timeline")
         .await?
         .click()
         .await?;
@@ -3314,7 +3355,7 @@ pub async fn the_paint_tool_drags_out_a_take_to_play_notes_into(
 
     take_up(driver, "paint").await?;
 
-    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let lane = driver.find_one_by(".livemix-tracks-timeline").await?;
     lane.drag_by(120, 0).await?;
 
     driver.wait_count(PAINT_MARK, 1).await?;
@@ -3537,7 +3578,9 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     driver.find_one_by(RULER).await?.click().await?;
 
     driver.press_nth(TAKE, 0).await?;
-    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 1)
+        .await?;
     driver.wait_count(TAKE, 3).await?;
 
     Ok(())
@@ -3615,7 +3658,7 @@ pub async fn the_open_project_dialog_sorts_by_its_column_headings(
     driver.wait_texts(LANES, ["2", "2", "1"]).await?;
     driver
         .wait_count(
-            "[data-test='projects-sort-modified'].active[data-direction='descending']",
+            "[data-test='projects-sort-modified'].livemix-active[data-direction='descending']",
             1,
         )
         .await?;
@@ -3632,7 +3675,7 @@ pub async fn the_open_project_dialog_sorts_by_its_column_headings(
         driver.find_one_by(&heading).await?.click().await?;
         driver
             .wait_count(
-                &format!("{heading}.active[data-direction='{direction}']"),
+                &format!("{heading}.livemix-active[data-direction='{direction}']"),
                 1,
             )
             .await?;
@@ -3705,7 +3748,9 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     // Take the timeline apart: the take goes, and a second lane arrives. Both
     // have to be undone by the open, and neither is what was saved.
     driver.find_one_by(TAKE).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 1)
+        .await?;
     menu_command(driver, EDIT_MENU, EDIT_REMOVE).await?;
     driver.wait_count(TAKE_REMOVE_CONFIRM, 1).await?;
     driver
@@ -3997,7 +4042,7 @@ pub async fn open_greys_out_while_a_lane_is_recording(
 
     // Nothing is recording yet, so the press is live.
     driver
-        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .wait_count(&format!("{PROJECT_OPEN}.livemix-disabled"), 0)
         .await?;
     ensure!(driver.find_one_by(PROJECT_OPEN).await?.enabled().await?);
     driver.snapshot("projects-open-live").await?;
@@ -4006,12 +4051,14 @@ pub async fn open_greys_out_while_a_lane_is_recording(
 
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
 
     open_projects(driver).await?;
 
     driver
-        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
+        .wait_count(&format!("{PROJECT_OPEN}.livemix-disabled"), 1)
         .await?;
 
     let open = driver.find_one_by(PROJECT_OPEN).await?;
@@ -4065,9 +4112,11 @@ pub async fn open_greys_out_while_a_lane_is_recording(
     // Stopping gives it back rather than leaving the row greyed for good. The
     // window stands over the transport, so the stop is the keyboard's.
     driver.find_one_by("body").await?.send_keys(" ").await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     driver
-        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.livemix-disabled"), 0)
         .await?;
 
     driver.find_one_by(PROJECT_OPEN).await?.click().await?;
@@ -4113,7 +4162,9 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     let body = driver.find_one_by("body").await?;
     body.send_keys("r").await?;
     body.send_keys(" ").await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
 
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
     driver
@@ -4138,18 +4189,22 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
 
     // Nothing was taken away: the take is still being written onto the lane
     // that was recording it.
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
     // And the row is not left marked busy forever: it is greyed because a lane
     // is recording, and stopping gives it back.
     driver
-        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
+        .wait_count(&format!("{PROJECT_OPEN}.livemix-disabled"), 1)
         .await?;
     driver.find_one_by("body").await?.send_keys(" ").await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     driver
-        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.livemix-disabled"), 0)
         .await?;
 
     Ok(())
@@ -4362,13 +4417,13 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
         .await?;
     driver
         .wait_count(
-            "[data-test='projects-folder-item'] .folder-toggle > icon[name^='chevron-']",
+            "[data-test='projects-folder-item'] .livemix-folder-toggle > icon[name^='chevron-']",
             0,
         )
         .await?;
     ensure!(
         !driver
-            .find_one_by("[data-folder=''] > .folder-heading")
+            .find_one_by("[data-folder=''] > .livemix-folder-heading")
             .await?
             .visible()
             .await?,
@@ -4376,14 +4431,14 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     );
     ensure!(
         driver
-            .find_one_by("[data-folder='Gigs'] > .folder-heading")
+            .find_one_by("[data-folder='Gigs'] > .livemix-folder-heading")
             .await?
             .visible()
             .await?,
         "a folder inside the one on screen has no row"
     );
     let root = driver
-        .find_one_by(&format!("{PROJECTS}.projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.livemix-projects-panel"))
         .await?;
     for width in [704, 320] {
         driver
@@ -4515,7 +4570,7 @@ pub async fn project_names_come_before_their_columns_when_narrow(
     driver.wait_count(PROJECT_CARD, 2).await?;
 
     let panel = driver
-        .find_one_by(&format!("{PROJECTS}.projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.livemix-projects-panel"))
         .await?;
 
     for (width, narrow) in [(704, false), (320, true)] {
@@ -4620,7 +4675,7 @@ pub async fn the_project_path_keeps_its_crumbs_when_narrow(
     driver.wait_count(PATH_PART, 2).await?;
 
     let panel = driver
-        .find_one_by(&format!("{PROJECTS}.projects-panel"))
+        .find_one_by(&format!("{PROJECTS}.livemix-projects-panel"))
         .await?;
 
     driver.set_style(&panel, "width", "704px").await?;
@@ -4966,7 +5021,7 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     const WINTER: &str = "[data-folder='Gigs/Winter']";
     const SPRING: &str = "[data-folder='Gigs/Spring']";
 
-    let winter_label = format!("{WINTER} > .folder-heading .folder-label");
+    let winter_label = format!("{WINTER} > .livemix-folder-heading .livemix-folder-label");
 
     one_lane(driver).await?;
     save_project_as(driver, "Early set").await?;
@@ -5102,7 +5157,7 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.wait_count(PROJECT_CARD, 0).await?;
     focused("data-test", "projects-parent").await?;
     driver
-        .find_one_by(&format!("{PROJECTS} .dialog-content"))
+        .find_one_by(&format!("{PROJECTS} .livemix-dialog-content"))
         .await?
         .focus()
         .await?;
@@ -5135,7 +5190,7 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.press_key(Key::Enter).await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver
-        .wait_texts("[data-folder='Gigs'] .folder-count", ["1"])
+        .wait_texts("[data-folder='Gigs'] .livemix-folder-count", ["1"])
         .await?;
     driver.find_one_by(gigs_toggle).await?.click().await?;
     driver.wait_texts(PROJECT_NAME, ["Opener"]).await?;
@@ -5230,12 +5285,15 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark", 0)
+        .wait_count("[data-test='project'] .livemix-selection-mark", 0)
         .await?;
     driver.find_one_by(&summary(2)).await?.shift_click().await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark.checked", 3)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark.livemix-checked",
+            3,
+        )
         .await?;
     driver
         .find_one_by(&summary(1))
@@ -5244,10 +5302,16 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark:not(.checked)", 1)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark:not(.livemix-checked)",
+            1,
+        )
         .await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark.livemix-checked",
+            2,
+        )
         .await?;
     driver
         .wait_count(&format!("{}[aria-selected='false']", row(1)), 1)
@@ -5262,7 +5326,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
             ["Delete selected"],
         )
         .await?;
-    let panel = driver.find_one_by(".projects-panel").await?;
+    let panel = driver.find_one_by(".livemix-projects-panel").await?;
     for (width, shot) in [
         ("704px", "projects-batch-actions-wide"),
         ("320px", "projects-batch-actions-narrow"),
@@ -5298,14 +5362,16 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver
         .press_nth(&format!("{} {PROJECT_OPEN}", row(0)), 0)
         .await?;
-    driver.wait_texts(".menu-prompt", ["Open Third?"]).await?;
+    driver
+        .wait_texts(".livemix-menu-prompt", ["Open Third?"])
+        .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
     driver.wait_count(SELECTED, 2).await?;
 
     arm_project_remove(driver, &row(1), 0).await?;
     driver
-        .wait_texts(".menu-prompt", ["Delete Second?"])
+        .wait_texts(".livemix-menu-prompt", ["Delete Second?"])
         .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
@@ -5316,14 +5382,17 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark", 0)
+        .wait_count("[data-test='project'] .livemix-selection-mark", 0)
         .await?;
     driver.wait_count(PROJECTS, 1).await?;
 
     driver.press_key_with_ctrl(&row(0), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark.checked", 3)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark.livemix-checked",
+            3,
+        )
         .await?;
 
     // Carrying one of them carries all three.
@@ -5345,15 +5414,20 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark", 0)
+        .wait_count("[data-test='project'] .livemix-selection-mark", 0)
         .await?;
     driver.press_key_with_shift(&row(0), "ArrowDown").await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark.livemix-checked",
+            2,
+        )
         .await?;
     driver.press_key_on(&row(0), "ContextMenu").await?;
-    driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
+    driver
+        .wait_texts(".livemix-menu-prompt", ["2 selected"])
+        .await?;
     let top = "[data-test='project-move-to'][data-choice='']";
     driver.wait_count(top, 1).await?;
     driver.find_one_by(top).await?.click().await?;
@@ -5365,12 +5439,15 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark", 0)
+        .wait_count("[data-test='project'] .livemix-selection-mark", 0)
         .await?;
     driver.press_key_with_shift(&row(0), "ArrowDown").await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
-        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .wait_count(
+            "[data-test='project'] .livemix-selection-mark.livemix-checked",
+            2,
+        )
         .await?;
 
     driver
@@ -5380,7 +5457,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
     driver
-        .wait_texts(".menu-prompt", ["Delete 2 projects?"])
+        .wait_texts(".livemix-menu-prompt", ["Delete 2 projects?"])
         .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
@@ -5394,7 +5471,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
     driver
-        .wait_texts(".menu-prompt", ["Delete 2 projects?"])
+        .wait_texts(".livemix-menu-prompt", ["Delete 2 projects?"])
         .await?;
     driver
         .find_one_by(PROJECT_REMOVE_CONFIRM)
@@ -5438,8 +5515,8 @@ pub async fn the_remove_take_press_carries_the_danger_class(
 /// always renders a `<canvas>`; `data-peak-count` is only present once real
 /// peaks have arrived, which is what tells the two apart -- there is no
 /// SVG `polygon`/`rect` split to read anymore.
-const WAVE_DRAWN: &str = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
-const WAVE_WAITING: &str = "[data-test='take'] canvas.tracks-wave:not([data-peak-count])";
+const WAVE_DRAWN: &str = "[data-test='take'] canvas.livemix-tracks-wave[data-peak-count]";
+const WAVE_WAITING: &str = "[data-test='take'] canvas.livemix-tracks-wave:not([data-peak-count])";
 
 /// How many evenly spaced points a waveform canvas is sampled at when checking
 /// it drew all the way across itself. Coarse enough to be cheap, fine enough
@@ -5930,7 +6007,7 @@ pub async fn panning_the_timeline_moves_it_by_what_the_wheel_gave(
     fit(driver).await?;
 
     let before = take_rect(driver).await?;
-    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let lane = driver.find_one_by(".livemix-tracks-timeline").await?;
 
     driver.wheel_across(&lane, 100.0).await?;
 
@@ -5997,7 +6074,7 @@ pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
     ensure!(driver.error_seen().await?.is_none());
     tracing::info!("PASS empty-storage defaults: 60s span, zero pan, no page errors");
 
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     driver.wheel_across(&timeline, 100.0).await?;
     let pan = view_reading(driver).await?;
     ensure!(pan.0.starts_with("60 ") && pan.1[0].0 < 0.0);
@@ -6010,14 +6087,14 @@ pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
     reload_view(driver).await?;
     tracing::info!(view = ?zoom, "PASS zoom restore");
 
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     driver.wheel_across(&timeline, 45.0).await?;
     let combined = view_reading(driver).await?;
     ensure!(combined != zoom);
     reload_view(driver).await?;
     tracing::info!(view = ?combined, "PASS combined pan and zoom restore");
 
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     for _ in 0..6 {
         driver.wheel(&timeline, -12.0).await?;
         driver.wheel_across(&timeline, 17.0).await?;
@@ -6039,7 +6116,7 @@ pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
                     Ok(view_reading(driver).await? == rapid)
                 })
                 .await?;
-            let timeline = driver.find_one_by(".tracks-timeline").await?;
+            let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
             driver.wheel_across(&timeline, 30.0).await?;
             ensure!(view_reading(driver).await? != rapid);
             Ok(())
@@ -6070,12 +6147,12 @@ pub async fn restored_tracks_view_keeps_editing_usable(
 ) -> Result<()> {
     import_take_of(driver, session, 44_100 * 10).await?;
     fit(driver).await?;
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     driver.wheel_across(&timeline, 30.0).await?;
     reload_view(driver).await?;
 
     let before = view_reading(driver).await?;
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     driver.wheel(&timeline, -40.0).await?;
     let zoomed = view_reading(driver).await?;
     ensure!(zoomed.0 != before.0 && zoomed.1[0].1 > before.1[0].1);
@@ -6085,7 +6162,7 @@ pub async fn restored_tracks_view_keeps_editing_usable(
     reload_view(driver).await?;
 
     let panned = take_rect(driver).await?;
-    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    let lanes = driver.find_one_by(".livemix-tracks-lanes").await?;
     driver.middle_drag_by(&lanes, -30).await?;
     ensure!(take_rect(driver).await?.0 < panned.0 - 1.0);
     reload_view(driver).await?;
@@ -6093,7 +6170,9 @@ pub async fn restored_tracks_view_keeps_editing_usable(
     let before = take_rect(driver).await?;
     driver.find_one_by(TAKE).await?.drag_by(60, 0).await?;
     driver.drop_held().await?;
-    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 1)
+        .await?;
     ensure!(take_rect(driver).await?.0 > before.0 + 1.0);
     let moved = take_rect(driver).await?;
     pull(driver, TAKE_END, -50).await?;
@@ -6139,7 +6218,7 @@ pub async fn a_take_dragged_with_ctrl_is_copied_to_another_track(
     session: &mut Session,
 ) -> Result<()> {
     const CONTROL: char = '\u{e009}';
-    let selected = format!("{TAKE}.selected");
+    let selected = format!("{TAKE}.livemix-selected");
 
     import_take_of(driver, session, 44_100 * 5).await?;
     driver.find_one_by(ADD_TRACK).await?.click().await?;
@@ -6225,7 +6304,7 @@ pub async fn tracks_view_defaults_when_storage_is_obsolete_or_blocked(
         driver.open_window(TRACKS_ENTRY).await?;
         driver.wait_texts(SPAN, ["1.0m"]).await?;
         ensure!(take_boxes(driver).await? == defaults);
-        let timeline = driver.find_one_by(".tracks-timeline").await?;
+        let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
         driver.wheel_across(&timeline, 40.0).await?;
         ensure!(take_boxes(driver).await? != defaults);
         driver.wheel(&timeline, -40.0).await?;
@@ -6327,7 +6406,7 @@ pub async fn follow_pages_the_view_and_yields_to_manual_panning(
     );
     tracing::info!("PASS zooming keeps follow switched on");
 
-    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    let timeline = driver.find_one_by(".livemix-tracks-timeline").await?;
     driver.wheel_across(&timeline, 60.0).await?;
     driver
         .wait_until("a manual pan to switch follow off", async || {
@@ -6365,7 +6444,7 @@ pub async fn follow_pages_the_view_and_yields_to_manual_panning(
 }
 
 /// The mark that says where a cut would land, which is the playhead's own ghost.
-const GHOST: &str = ".tracks-ghost";
+const GHOST: &str = ".livemix-tracks-ghost";
 
 /// **The razor says where it would cut, while it is being aimed.**
 #[tracing::instrument(skip_all)]
@@ -6749,12 +6828,12 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
 /// element per note so that a test can name one and a pointer can aim at one.
 const ROLL: &str = "[data-test='piano-roll']";
 const NOTE: &str = "[data-test='note']";
-const PICKED_NOTE: &str = "[data-test='note'].picked";
+const PICKED_NOTE: &str = "[data-test='note'].livemix-picked";
 
 /// The presses a MIDI take's own menu carries, which are the routes to what the
 /// pointer gestures also reach.
 const STEM: &str = "[data-test='stem']";
-const PICKED_STEM: &str = "[data-test='stem'].picked";
+const PICKED_STEM: &str = "[data-test='stem'].livemix-picked";
 const VELOCITY_LANE: &str = "[data-test='velocity-lane']";
 
 const NOTES_ALL: &str = "[data-test='notes-all']";
@@ -6856,7 +6935,7 @@ pub async fn a_midi_take_draws_its_notes(
     import_midi(driver, session).await?;
 
     driver
-        .wait_count("[data-test='take-part'] canvas.tracks-wave", 0)
+        .wait_count("[data-test='take-part'] canvas.livemix-tracks-wave", 0)
         .await?;
 
     let drawn = pitches(driver).await?;
@@ -6966,7 +7045,11 @@ pub async fn notes_are_picked_and_deleted_and_the_step_comes_back(
     driver.find_one_by(NOTES_ALL).await?.click().await?;
     driver.wait_count(PICKED_NOTE, SEEDED_NOTES).await?;
 
-    driver.find_one_by(".tracks-lanes").await?.focus().await?;
+    driver
+        .find_one_by(".livemix-tracks-lanes")
+        .await?
+        .focus()
+        .await?;
     driver.press_key(Key::Delete).await?;
 
     driver.wait_count(NOTE, 0).await?;
@@ -6975,7 +7058,9 @@ pub async fn notes_are_picked_and_deleted_and_the_step_comes_back(
     undo(driver).await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
-    driver.press_key_with_ctrl(".tracks-lanes", "a").await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "a")
+        .await?;
     driver.wait_count(PICKED_NOTE, SEEDED_NOTES).await?;
 
     Ok(())
@@ -7008,7 +7093,9 @@ pub async fn a_note_is_dragged_in_pitch_and_the_step_comes_back(
         )
         .await?;
 
-    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "z")
+        .await?;
 
     driver
         .wait_until(
@@ -7032,7 +7119,7 @@ pub async fn a_notes_tail_is_dragged_to_lengthen_it(
     let was = first_note(driver).await?.rect().await?;
 
     driver
-        .find_all(By::Css(&format!("{NOTE} .piano-note-tail")))
+        .find_all(By::Css(&format!("{NOTE} .livemix-piano-note-tail")))
         .await?
         .first()
         .context("a note draws no tail to take hold of")?
@@ -7318,7 +7405,7 @@ pub async fn an_alt_sweep_picks_the_notes_it_covers(
 
     ensure!(
         driver
-            .find_all(By::Css(".tracks-take.selected"))
+            .find_all(By::Css(".livemix-tracks-take.livemix-selected"))
             .await?
             .len()
             == 0,
@@ -7424,7 +7511,7 @@ pub async fn a_notes_head_is_dragged_without_moving_its_end(
     let was_ends = ends(&was, &held);
 
     driver
-        .find_all(By::Css(&format!("{NOTE} .piano-note-head")))
+        .find_all(By::Css(&format!("{NOTE} .livemix-piano-note-head")))
         .await?
         .get(1)
         .context("a note draws no head to take hold of")?
@@ -7586,7 +7673,7 @@ pub async fn a_plain_drag_in_the_editor_picks_the_notes_it_covers(
 
     ensure!(
         driver
-            .find_all(By::Css(".tracks-take.selected"))
+            .find_all(By::Css(".livemix-tracks-take.livemix-selected"))
             .await?
             .is_empty(),
         "a sweep over the notes selected the take it was on as well"
@@ -7599,7 +7686,7 @@ pub async fn a_plain_drag_in_the_editor_picks_the_notes_it_covers(
 /// the two views: the pane and the lane draw the same take, so a bare selector
 /// would count the mark twice while the pane is open.
 const EDITOR_BAND: &str = "[data-test='note-editor'] [data-test='note-band']";
-const LANE_BAND: &str = ".tracks-lanes [data-test='note-band']";
+const LANE_BAND: &str = ".livemix-tracks-lanes [data-test='note-band']";
 
 /// **One note as the browser laid it out**, with the pitch it names and whether
 /// the sweep has picked it. A marquee is only worth drawing if it stands over
@@ -7635,7 +7722,7 @@ async fn editor_note_boxes(driver: &TestDriver) -> Result<Vec<NoteBox>> {
                 .attr("class")
                 .await?
                 .split_whitespace()
-                .any(|name| name == "picked"),
+                .any(|name| name == "livemix-picked"),
         });
     }
 
@@ -7780,7 +7867,7 @@ pub async fn a_cancelled_sweep_takes_its_marquee_with_it(
     driver.wait_count(EDITOR_BAND, 1).await?;
 
     driver
-        .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+        .cancel_pointer(&driver.find_one_by(".livemix-tracks-lanes").await?)
         .await?;
 
     driver.wait_count(EDITOR_BAND, 0).await?;
@@ -7914,7 +8001,7 @@ pub async fn a_takes_ground_carries_less_colour_than_its_notes(
 
     let take = driver.find_first(EDITOR_TAKE).await?;
     let note = driver.find_first(EDITOR_NOTE).await?;
-    let pane = driver.find_first(".tracks-editor").await?;
+    let pane = driver.find_first(".livemix-tracks-editor").await?;
 
     let ground = driver.painted(&take, "background-color").await?;
     let drawn = driver.painted(&note, "background-color").await?;
@@ -8100,12 +8187,14 @@ async fn abandon_painted_note(
     driver.wait_count(EDITOR_NOTE, was.len() + 1).await?;
 
     if escape {
-        driver.press_key_on(".tracks-lanes", "Escape").await?;
+        driver
+            .press_key_on(".livemix-tracks-lanes", "Escape")
+            .await?;
     } else {
         // The editor captures its pointer on the timeline, which owns the
         // move, release and cancellation handlers for both views.
         driver
-            .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+            .cancel_pointer(&driver.find_one_by(".livemix-tracks-lanes").await?)
             .await?;
     }
     driver
@@ -8654,9 +8743,9 @@ enum Gate {
     Play,
 }
 
-const TRANSPORT_PLAY: &str = ".toolbar-transport [data-test='play']";
-const TRANSPORT_STOP: &str = ".toolbar-transport [data-test='stop']";
-const TRANSPORT_RECORD: &str = ".toolbar-transport [data-test='record']";
+const TRANSPORT_PLAY: &str = ".livemix-toolbar-transport [data-test='play']";
+const TRANSPORT_STOP: &str = ".livemix-toolbar-transport [data-test='stop']";
+const TRANSPORT_RECORD: &str = ".livemix-toolbar-transport [data-test='record']";
 
 /// Open one gate or shut it. The lane's arm is on its strip and the other two
 /// are on the toolbar's transport, which is why this is not three presses of one row.
@@ -8755,7 +8844,9 @@ async fn start_growing_capture(driver: &mut TestDriver) -> Result<()> {
         .await?;
     driver.wait_count(EDITOR_NOTE, 1).await?;
     driver.drop_held().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
     Ok(())
 }
 
@@ -8799,7 +8890,9 @@ pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session)
         })
         .await?;
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     driver.reload().await?;
     driver.wait_count(TAKE, 1).await?;
     ensure!(
@@ -8812,7 +8905,9 @@ pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session)
     redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     // The same control remains usable after the writer finishes.
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_MUTE).await?.click().await?;
@@ -8857,7 +8952,9 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     // the menu is closed.
     driver.close_menu().await?;
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
 
     driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
@@ -8882,7 +8979,9 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     driver.open_window(TRACKS_ENTRY).await?;
     undo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
     redo(driver).await?;
     driver.wait_count(LANE_HEAD, 0).await?;
@@ -8910,7 +9009,9 @@ pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
     driver.drop_held().await?;
     driver.wait_count(EDITOR_KEY_HELD, 0).await?;
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     driver.wait_count(TAKE, 1).await?;
     let take = driver.find_one_by(TAKE).await?;
     let id = take.attr("data-snippet").await?;
@@ -8935,7 +9036,9 @@ pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
     let restored = driver.find_one_by(TAKE).await?;
     ensure!(restored.attr("data-snippet").await? == id);
     ensure!(restored.attr("data-len").await? == len);
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
     redo(driver).await?;
@@ -9175,7 +9278,7 @@ pub async fn note_edits_land_on_the_grid_when_snapping_is_on(
     let held = driver.find_all_attrs(NOTE, "data-len").await?;
 
     driver
-        .find_all(By::Css(format!("{NOTE} .piano-note-tail")))
+        .find_all(By::Css(format!("{NOTE} .livemix-piano-note-tail")))
         .await?
         .get(1)
         .context("a note draws no tail to take hold of")?
@@ -9490,8 +9593,8 @@ pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(
 /// row, so greyed reads `.disabled` where a `Block`-based control would have
 /// read `.unavailable`.
 const CAPTURE: &str = "[data-test='config-track-capture']";
-const CAPTURE_ON: &str = "[data-test='config-track-capture'].active";
-const CAPTURE_OFF: &str = "[data-test='config-track-capture'].disabled";
+const CAPTURE_ON: &str = "[data-test='config-track-capture'].livemix-active";
+const CAPTURE_OFF: &str = "[data-test='config-track-capture'].livemix-disabled";
 
 /// Keep the audio take's identity and growth across a MIDI capture change.
 /// Nothing is played, so no note take ever opens: a lane opens one only once
@@ -9521,7 +9624,9 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
         .await?;
     driver.press_nth(TRANSPORT_RECORD, 0).await?;
     driver.press_nth(TRANSPORT_PLAY, 0).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
 
     let audio = format!("{TAKE}:not(:has([data-test='piano-roll']))");
     driver.wait_count(&audio, 1).await?;
@@ -9561,14 +9666,18 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
             }
         }
 
-        driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+        driver
+            .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+            .await?;
         audio_take_keeps_growing(driver, &original, before).await?;
         driver.wait_count(TAKE, 1).await?;
     }
 
     ensure!(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?);
     driver.press_nth(TRANSPORT_STOP, 0).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     driver.wait_count(TAKE, 1).await?;
     driver.reload().await?;
     driver.wait_count(&original, 1).await?;
@@ -9582,7 +9691,7 @@ async fn audio_take_keeps_growing(driver: &TestDriver, original: &str, before: u
             let take = driver.find_one_by(original).await?;
             let len: u64 = take.attr("data-len").await?.parse()?;
             ensure!(
-                take.attr("class").await?.contains("recording"),
+                take.attr("class").await?.contains("livemix-recording"),
                 "MIDI toggle finalized the audio take"
             );
             Ok(len > before + 24_000)
@@ -9767,7 +9876,7 @@ const EDITOR_CLOSE: &str = "[data-test='note-editor-close']";
 const EDITOR_TAKE_HEAD: &str = "[data-test='note-editor-take']";
 const EDITOR_TAKE_FILE: &str = "[data-test='note-editor-file']";
 const EDITOR_COPY_PATH: &str = "[data-test='note-editor-copy-path']";
-const EDITOR_TAKE_READOUT: &str = "[data-test='note-editor-take-info'] .form-value";
+const EDITOR_TAKE_READOUT: &str = "[data-test='note-editor-take-info'] .livemix-form-value";
 /// The track's own mute, as the pane's head carries it. The lane head above
 /// carries one too, so this is deliberately scoped to the pane.
 const EDITOR_TRACK_MUTE: &str = "[data-test='note-editor'] [data-test='mute']";
@@ -9776,10 +9885,11 @@ const EDITOR_TRACK_MUTE: &str = "[data-test='note-editor'] [data-test='mute']";
 /// answers for the takes.
 const EDITOR_BAR: &str = "[data-test='note-editor-bar']";
 const EDITOR_TOOL: &str = "[data-test='note-editor-tools'] [data-test='select-option']";
-const EDITOR_TOOL_LIT: &str = "[data-test='note-editor-tools'] [data-test='select-option'].active";
+const EDITOR_TOOL_LIT: &str =
+    "[data-test='note-editor-tools'] [data-test='select-option'].livemix-active";
 const EDITOR_PITCH_OUT: &str = "[data-test='note-editor-pitch-out']";
 const EDITOR_PITCH_FIT: &str = "[data-test='note-editor-pitch-fit']";
-const EDITOR_PICKED_NOTE: &str = "[data-test='note-editor'] [data-test='note'].picked";
+const EDITOR_PICKED_NOTE: &str = "[data-test='note-editor'] [data-test='note'].livemix-picked";
 
 /// The pane's lit tool where it is that one, since the roll's tools wear a
 /// glyph apiece and there is no word left to read them by.
@@ -9808,7 +9918,7 @@ const DEFAULT_VELOCITY: &str = "64";
 const EDITOR_KEYS: &str = "[data-test='note-key']";
 
 /// A key of it that is being held, which is what says the press landed at all.
-const EDITOR_KEY_HELD: &str = "[data-test='note-key'].held";
+const EDITOR_KEY_HELD: &str = "[data-test='note-key'].livemix-held";
 
 /// **Take the roll's own tool up**, named inside the pane's own picker.
 ///
@@ -9864,7 +9974,9 @@ pub async fn a_double_click_opens_the_midi_take_without_adding_a_note(
     let snippets = driver.find_all_attrs(TAKE, "data-snippet").await?;
     for snippet in snippets {
         let take = driver
-            .find_one_by(&format!("{TAKE}[data-snippet='{snippet}'] .piano-roll"))
+            .find_one_by(&format!(
+                "{TAKE}[data-snippet='{snippet}'] .livemix-piano-roll"
+            ))
             .await?;
         let rect = take.rect().await?;
         take.double_click_by(0, -(rect.height * 0.3) as i64).await?;
@@ -9910,7 +10022,7 @@ const LANE_EDIT_NOTES: &str = "[data-test='lane-menu-edit-notes']";
 
 /// The line between the list and the pane, which is the shared component the
 /// analyzer's own split is drawn with.
-const EDITOR_SEAM: &str = ".tracks-split > .seam";
+const EDITOR_SEAM: &str = ".livemix-tracks-split > .livemix-seam";
 
 /// The list's own bar, which the pane's bar above the roll is meant to be a
 /// second drawing of rather than a second design.
@@ -10011,7 +10123,9 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     let window = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;
 
     let bands = driver
-        .find_all(By::Css(&format!("{TRACKS_WINDOW} .related-toolbar")))
+        .find_all(By::Css(&format!(
+            "{TRACKS_WINDOW} .livemix-related-toolbar"
+        )))
         .await?;
 
     tracing::info!(
@@ -10061,13 +10175,15 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     // own buttons; what would have to fit in it is the run of menus, measured
     // from the band's left inset to the right edge of its last button.
     let title = driver
-        .find_one_by(&format!("{TRACKS_WINDOW} .window-title"))
+        .find_one_by(&format!("{TRACKS_WINDOW} .livemix-window-title"))
         .await?;
     let tabs = driver
-        .find_all(By::Css(&format!("{TRACKS_WINDOW} .window-tabs .tab")))
+        .find_all(By::Css(&format!(
+            "{TRACKS_WINDOW} .livemix-window-tabs .livemix-tab"
+        )))
         .await?;
     let actions = driver
-        .find_one_by(&format!("{TRACKS_WINDOW} .window-actions"))
+        .find_one_by(&format!("{TRACKS_WINDOW} .livemix-window-actions"))
         .await?
         .rect()
         .await?;
@@ -10080,7 +10196,7 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     }
 
     let buttons = driver
-        .find_all(By::Css(&format!("{TRACKS_WINDOW} .related-button")))
+        .find_all(By::Css(&format!("{TRACKS_WINDOW} .livemix-related-button")))
         .await?;
 
     let mut menus_start = f64::MAX;
@@ -10150,16 +10266,16 @@ pub async fn the_tracks_split_says_what_each_half_gets(
     session: &mut Session,
 ) -> Result<()> {
     /// The box the seam divides, and the list that is the sized half of it.
-    const TRACKS_SPLIT: &str = ".tracks-split";
-    const TRACKS_LANES: &str = ".tracks-lanes";
+    const TRACKS_SPLIT: &str = ".livemix-tracks-split";
+    const TRACKS_LANES: &str = ".livemix-tracks-lanes";
     /// The list's own ruler, which stands above the lane rows and is room the
     /// list cannot spend on them.
-    const TRACKS_LANES_RULER: &str = ".tracks-lanes > .tracks-ruler";
+    const TRACKS_LANES_RULER: &str = ".livemix-tracks-lanes > .livemix-tracks-ruler";
     const EDITOR_KEY_NAME: &str = "[data-test='note-key-name']";
     /// The pane's own ruler and the body beneath it, which is what the pane's
     /// share is spent on besides the roll.
     const EDITOR_PANE_RULER: &str = "[data-test='note-editor-ruler']";
-    const EDITOR_BODY: &str = ".tracks-editor-body";
+    const EDITOR_BODY: &str = ".livemix-tracks-editor-body";
 
     /// How far each step moves the seam, which is the step the card is about.
     const STEP: usize = 20;
@@ -10397,12 +10513,12 @@ pub async fn the_pane_draws_the_grid_the_lane_draws(
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
     let lane = driver
-        .find_all(By::Css(".tracks-timeline .tracks-grid"))
+        .find_all(By::Css(".livemix-tracks-timeline .livemix-tracks-grid"))
         .await?
         .len();
 
     let roll = driver
-        .find_all(By::Css(".tracks-editor-roll .tracks-grid"))
+        .find_all(By::Css(".livemix-tracks-editor-roll .livemix-tracks-grid"))
         .await?
         .len();
 
@@ -10417,14 +10533,14 @@ pub async fn the_pane_draws_the_grid_the_lane_draws(
     // edited in and paints an opaque background, so a mark it covers is a mark
     // nobody can see -- which is what the marks being in the DOM cannot say.
     let mark = driver
-        .find_all(By::Css(".tracks-editor-roll .tracks-grid"))
+        .find_all(By::Css(".livemix-tracks-editor-roll .livemix-tracks-grid"))
         .await?
         .into_iter()
         .next()
         .context("the pane's roll is drawing no grid marks")?;
 
     let take = driver
-        .find_all(By::Css(".tracks-editor-roll .tracks-take"))
+        .find_all(By::Css(".livemix-tracks-editor-roll .livemix-tracks-take"))
         .await?
         .into_iter()
         .next()
@@ -10461,13 +10577,13 @@ pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
         .wait_count("[data-test='note-editor-empty']", 1)
         .await?;
     driver
-        .find_one_by(".tracks-editor-roll")
+        .find_one_by(".livemix-tracks-editor-roll")
         .await?
         .double_click()
         .await?;
     driver.wait_count(EDITOR_NOTE, 1).await?;
     driver
-        .wait_count(".tracks-lanes [data-test='note']", 1)
+        .wait_count(".livemix-tracks-lanes [data-test='note']", 1)
         .await?;
     driver
         .wait_count("[data-test='note-editor-empty']", 0)
@@ -10520,7 +10636,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
     let divided = driver
-        .find_one_by(".tracks-lanes")
+        .find_one_by(".livemix-tracks-lanes")
         .await?
         .rect()
         .await?
@@ -10545,7 +10661,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
             "the remaining lane to regain the editor's space",
             async || {
                 Ok(driver
-                    .find_one_by(".tracks-lanes")
+                    .find_one_by(".livemix-tracks-lanes")
                     .await?
                     .rect()
                     .await?
@@ -10556,7 +10672,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         .await?;
     ensure!(
         driver
-            .find_one_by(".tracks-lanes")
+            .find_one_by(".livemix-tracks-lanes")
             .await?
             .attr("style")
             .await?
@@ -10569,13 +10685,13 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         .wait_count("[data-test='note-editor-empty']", 1)
         .await?;
     driver
-        .find_one_by(".tracks-editor-roll")
+        .find_one_by(".livemix-tracks-editor-roll")
         .await?
         .double_click()
         .await?;
     driver.wait_count(EDITOR_NOTE, 1).await?;
     driver
-        .wait_count(".tracks-lanes [data-test='note']", 1)
+        .wait_count(".livemix-tracks-lanes [data-test='note']", 1)
         .await?;
     driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
     driver.wait_count(EDITOR, 0).await?;
@@ -10620,7 +10736,7 @@ pub async fn a_double_click_on_a_midi_track_opens_the_note_editor(
         .await?;
 
     driver
-        .wait_count(".tracks-lanes [data-test='piano-roll']", 1)
+        .wait_count(".livemix-tracks-lanes [data-test='piano-roll']", 1)
         .await?;
 
     driver.snapshot("tracks-note-editor").await?;
@@ -10667,12 +10783,12 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
     open_editor(driver, session).await?;
 
     let ruler = driver
-        .find_one_by(".tracks-lanes .tracks-ruler")
+        .find_one_by(".livemix-tracks-lanes .livemix-tracks-ruler")
         .await?
         .rect()
         .await?;
     let roll = driver
-        .find_one_by(".tracks-editor-roll")
+        .find_one_by(".livemix-tracks-editor-roll")
         .await?
         .rect()
         .await?;
@@ -10690,10 +10806,10 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
 /// agree rather than that either exists.
 const EDITOR_RULER: &str = "[data-test='note-editor-ruler']";
 const LIST_RULER: &str = "[data-test='tracks-ruler']";
-const EDITOR_TICK: &str = "[data-test='note-editor-ruler'] .tracks-tick";
-const LIST_TICK: &str = "[data-test='tracks-ruler'] .tracks-tick";
-const EDITOR_RULER_HEAD: &str = "[data-test='note-editor-ruler'] .tracks-playhead";
-const LIST_RULER_HEAD: &str = "[data-test='tracks-ruler'] .tracks-playhead";
+const EDITOR_TICK: &str = "[data-test='note-editor-ruler'] .livemix-tracks-tick";
+const LIST_TICK: &str = "[data-test='tracks-ruler'] .livemix-tracks-tick";
+const EDITOR_RULER_HEAD: &str = "[data-test='note-editor-ruler'] .livemix-tracks-playhead";
+const LIST_RULER_HEAD: &str = "[data-test='tracks-ruler'] .livemix-tracks-playhead";
 
 /// **The pane draws the list's ruler again, rather than a ruler of its own.**
 ///
@@ -10714,7 +10830,7 @@ pub async fn the_panes_ruler_is_the_lists_ruler_drawn_again(
     let list = driver.find_one_by(LIST_RULER).await?.rect().await?;
     let pane = driver.find_one_by(EDITOR_RULER).await?.rect().await?;
     let roll = driver
-        .find_one_by(".tracks-editor-roll")
+        .find_one_by(".livemix-tracks-editor-roll")
         .await?
         .rect()
         .await?;
@@ -10796,7 +10912,7 @@ pub async fn the_wheel_over_the_pane_only_zooms_pitch(
     open_editor(driver, session).await?;
 
     let roll = driver.find_one_by(EDITOR_ROLL).await?;
-    let body = driver.find_one_by(".tracks-editor-body").await?;
+    let body = driver.find_one_by(".livemix-tracks-editor-body").await?;
 
     let (x, width, _) = note_at(driver).await?;
     let clock = driver.find_all_texts(CLOCK).await?;
@@ -10845,8 +10961,9 @@ pub async fn the_wheel_over_the_pane_only_zooms_pitch(
 /// keyboard. Nothing but the pitch says the two belong together: the row is
 /// drawn inside a take and the key stands in the column beside it, under a
 /// different parent, and each works its position out from the window separately.
-const EDITOR_BLACK_ROW: &str = "[data-test='note-editor'] [data-test='piano-row'].piano-row-black";
-const EDITOR_BLACK_KEY: &str = "[data-test='note-key'].piano-key-black";
+const EDITOR_BLACK_ROW: &str =
+    "[data-test='note-editor'] [data-test='piano-row'].livemix-piano-row-black";
+const EDITOR_BLACK_KEY: &str = "[data-test='note-key'].livemix-piano-key-black";
 
 /// The name written on the C at the foot of an octave, which is the only label
 /// the keyboard carries.
@@ -11083,7 +11200,7 @@ pub async fn the_keyboards_note_names_go_when_a_row_is_too_short_for_them(
 async fn take_grab(driver: &TestDriver, snippet: &str) -> Result<e2e::TestElement> {
     driver
         .find_all(By::Css(&format!(
-            "{TAKE}[data-snippet='{snippet}'] .piano-row"
+            "{TAKE}[data-snippet='{snippet}'] .livemix-piano-row"
         )))
         .await?
         .pop()
@@ -11130,10 +11247,12 @@ pub async fn the_piano_pane_previews_a_take_move_and_cancellation_discards_it(
             })
             .await?;
         if escape {
-            driver.press_key_on(".tracks-lanes", "Escape").await?;
+            driver
+                .press_key_on(".livemix-tracks-lanes", "Escape")
+                .await?;
         } else {
             driver
-                .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+                .cancel_pointer(&driver.find_one_by(".livemix-tracks-lanes").await?)
                 .await?;
         }
         driver
@@ -11223,7 +11342,9 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
             .await?
             .extend_click()
             .await?;
-        driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
+        driver
+            .wait_count(&format!("{TAKE}.livemix-selected"), 2)
+            .await?;
         let grab = take_grab(driver, &snippets[0]).await?;
         let from = grab.rect().await?;
         let to = driver.find_all(By::Css(LANE_HEAD)).await?[1].rect().await?;
@@ -11234,7 +11355,9 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
         .await?;
         driver.wait_count(source.clone(), 0).await?;
         driver.wait_count(target.clone(), 2).await?;
-        driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
+        driver
+            .wait_count(&format!("{TAKE}.livemix-selected"), 2)
+            .await?;
         driver
             .wait_count("[data-test='editor-take']", if edited == 0 { 0 } else { 2 })
             .await?;
@@ -11244,7 +11367,9 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
             }
         }
         if cancel {
-            driver.press_key_on(".tracks-lanes", "Escape").await?;
+            driver
+                .press_key_on(".livemix-tracks-lanes", "Escape")
+                .await?;
             driver.wait_count(source.clone(), 2).await?;
             driver.wait_count(target.clone(), 0).await?;
         }
@@ -11287,9 +11412,15 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
         .await?
         .extend_click()
         .await?;
-    driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
-    driver.press_key_with_ctrl(".tracks-lanes", "c").await?;
-    driver.press_key_with_ctrl(".tracks-lanes", "v").await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 2)
+        .await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "c")
+        .await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "v")
+        .await?;
     driver.wait_count(TAKE, 4).await?;
     let pasted = take_placements(driver).await?;
     undo(driver).await?;
@@ -11307,7 +11438,9 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
     undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
 
-    driver.press_key_on(".tracks-lanes", "Delete").await?;
+    driver
+        .press_key_on(".livemix-tracks-lanes", "Delete")
+        .await?;
     driver.wait_count(TAKE, 0).await?;
     undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
@@ -11391,7 +11524,9 @@ pub async fn a_note_is_dragged_in_the_editor_and_the_step_comes_back(
         "the lane and the pane are not drawing the same notes"
     );
 
-    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
+    driver
+        .press_key_with_ctrl(".livemix-tracks-lanes", "z")
+        .await?;
 
     driver
         .wait_until(
@@ -11514,8 +11649,8 @@ pub async fn the_editors_velocity_strip_is_a_share_of_the_smallest_pane(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const TRACKS_SPLIT: &str = ".tracks-split";
-    const TRACKS_LANES: &str = ".tracks-lanes";
+    const TRACKS_SPLIT: &str = ".livemix-tracks-split";
+    const TRACKS_LANES: &str = ".livemix-tracks-lanes";
     const EDITOR_PART: &str = "[data-test='editor-part']";
     const EDITOR_VELOCITY: &str = "[data-test='note-editor'] [data-test='velocity-lane']";
 
@@ -11622,7 +11757,11 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
          so something else is docked and eating the rest"
     );
 
-    for selector in [EDITOR, ".tracks-editor-body", ".tracks-editor-head"] {
+    for selector in [
+        EDITOR,
+        ".livemix-tracks-editor-body",
+        ".livemix-tracks-editor-head",
+    ] {
         let element = driver.find_one_by(selector).await?;
 
         let drawn = element.prop("clientWidth").await?.parse::<f64>()?;
@@ -11634,9 +11773,13 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
         );
     }
 
-    let keys = driver.find_one_by(".tracks-keys").await?.rect().await?;
+    let keys = driver
+        .find_one_by(".livemix-tracks-keys")
+        .await?
+        .rect()
+        .await?;
     let roll = driver
-        .find_one_by(".tracks-editor-roll")
+        .find_one_by(".livemix-tracks-editor-roll")
         .await?
         .rect()
         .await?;
@@ -11942,7 +12085,7 @@ pub async fn a_tempo_grid_quantizes_to_a_note_value_or_its_triplet(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
+    const CLOCK: &str = "toolbar .livemix-transport [data-test='transport-clock']";
     const TEMPO: &str = "[data-test='grid-tempo']";
 
     open_editor(driver, session).await?;
@@ -12056,7 +12199,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     take_up(driver, "hand").await?;
     driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
-    let continuation = format!("{EDITOR_NOTE}.piano-note-continuation");
+    let continuation = format!("{EDITOR_NOTE}.livemix-piano-note-continuation");
     driver.wait_count(&continuation, 1).await?;
     let cut_note = driver.find_one_by(&continuation).await?;
     ensure!(cut_note.disabled().await?);
@@ -12069,7 +12212,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     // position, so the comparison below is about the one physical note and not
     // about where either half of it happens to be drawn.
     let owning = format!(
-        "{EDITOR_NOTE}:not(.piano-note-continuation)[data-note='{}'][data-channel='{}']",
+        "{EDITOR_NOTE}:not(.livemix-piano-note-continuation)[data-note='{}'][data-channel='{}']",
         cut_note.attr("data-note").await?,
         cut_note.attr("data-channel").await?,
     );
@@ -12106,7 +12249,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
         .await?;
     driver.find_one_by(&continuation).await?.click().await?;
     driver
-        .wait_count(&format!("{EDITOR_NOTE}.picked"), 0)
+        .wait_count(&format!("{EDITOR_NOTE}.livemix-picked"), 0)
         .await?;
 
     let cut_half = driver.find_one_by(&owning).await?;
@@ -12421,7 +12564,7 @@ pub async fn a_note_is_removed_from_the_editor_by_the_delete_key(
         .await?;
 
     driver
-        .find_one_by(".tracks-editor-body")
+        .find_one_by(".livemix-tracks-editor-body")
         .await?
         .focus()
         .await?;
@@ -12459,8 +12602,8 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
     }
 
     async fn level(driver: &TestDriver, when: &str) -> Result<(f64, f64)> {
-        let ruler = column(driver, ".tracks-lanes .tracks-ruler").await?;
-        let roll = column(driver, ".tracks-editor-roll").await?;
+        let ruler = column(driver, ".livemix-tracks-lanes .livemix-tracks-ruler").await?;
+        let roll = column(driver, ".livemix-tracks-editor-roll").await?;
 
         ensure!(
             (ruler.0 - roll.0).abs() < 1.0 && (ruler.1 - roll.1).abs() < 1.0,
@@ -12475,7 +12618,7 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
     driver.set_window_size(1200, 1000).await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
 
-    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    let lanes = driver.find_one_by(".livemix-tracks-lanes").await?;
     let roomy = lanes.prop("scrollHeight").await?.parse::<f64>()?;
     let shown = lanes.prop("clientHeight").await?.parse::<f64>()?;
 
@@ -12492,7 +12635,7 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
         .wait_until(
             "the list to be taller than the room it is given",
             async || {
-                let lanes = driver.find_one_by(".tracks-lanes").await?;
+                let lanes = driver.find_one_by(".livemix-tracks-lanes").await?;
                 let whole = lanes.prop("scrollHeight").await?.parse::<f64>()?;
                 let shown = lanes.prop("clientHeight").await?.parse::<f64>()?;
                 Ok(whole > shown + 1.0)
@@ -12524,7 +12667,7 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
         narrow.1
     );
 
-    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    let lanes = driver.find_one_by(".livemix-tracks-lanes").await?;
     let drawn = lanes.prop("clientWidth").await?.parse::<f64>()?;
     let whole = lanes.prop("scrollWidth").await?.parse::<f64>()?;
 
@@ -12706,7 +12849,7 @@ pub async fn a_library_recording_is_carried_onto_a_lanes_timeline_with_the_point
         .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let timeline = driver
-        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .find_one_by("[data-test='lane'] .livemix-tracks-timeline")
         .await?;
     driver.native_drag_over(&card, &timeline).await?;
     driver
@@ -13059,7 +13202,9 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_REBUILD).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
     driver.close_menu().await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
@@ -13093,7 +13238,7 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
             "the rebuild mark to (wrongly) clear after the rename",
             async || {
                 Ok(driver
-                    .find_all(By::Css(&format!("{TAKE}.no-audio")))
+                    .find_all(By::Css(&format!("{TAKE}.livemix-no-audio")))
                     .await?
                     .is_empty())
             },
@@ -13179,7 +13324,9 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     // recording is not a file that wandered off, and saying so would send
     // the user to put a file back in a folder rather than to the retired
     // list that actually has it.
-    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 1)
+        .await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PROBLEM, 1).await?;
@@ -13206,7 +13353,9 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
         .wait_count("[data-test='library-removed-row']", 0)
         .await?;
 
-    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-no-audio"), 0)
+        .await?;
 
     Ok(())
 }
@@ -13508,13 +13657,13 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.wait_count(EDIT_CUT, 0).await?;
     driver.wait_count(EDIT_REMOVE, 0).await?;
     driver
-        .wait_count(&format!("{EDIT_COPY}.disabled"), 1)
+        .wait_count(&format!("{EDIT_COPY}.livemix-disabled"), 1)
         .await?;
     driver
-        .wait_count(&format!("{EDIT_CLEAR}.disabled"), 1)
+        .wait_count(&format!("{EDIT_CLEAR}.livemix-disabled"), 1)
         .await?;
     driver
-        .wait_count(&format!("{EDIT_SELECT_NOTES}.disabled"), 1)
+        .wait_count(&format!("{EDIT_SELECT_NOTES}.livemix-disabled"), 1)
         .await?;
     driver.snapshot("tracks-edit-menu-empty").await?;
     driver.press_key(Key::Escape).await?;
@@ -13534,7 +13683,9 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     // under it read against: with nothing picked, Cut and Remove are not offered
     // at all. Re-picking here would hide whether the pick survived a menu.
     driver.press_nth(TAKE, 0).await?;
-    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 1)
+        .await?;
 
     driver.find_one_by(FILE_MENU).await?.click().await?;
     driver.wait_count(PROJECT_EXPORT_TAKES, 1).await?;
@@ -13542,13 +13693,15 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_EXPORT_TAKES, 0).await?;
 
-    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-selected"), 1)
+        .await?;
 
     driver.find_one_by(EDIT_MENU).await?.click().await?;
     driver.wait_count(EDIT_CUT, 1).await?;
     driver.wait_count(EDIT_REMOVE, 1).await?;
     driver
-        .wait_count(&format!("{EDIT_COPY}.disabled"), 0)
+        .wait_count(&format!("{EDIT_COPY}.livemix-disabled"), 0)
         .await?;
     driver.snapshot("tracks-edit-menu-selected").await?;
     driver.find_one_by(EDIT_COPY).await?.click().await?;
@@ -13612,7 +13765,7 @@ async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
     driver.set_style(&window, "flex", "0 0 320px").await?;
 
     driver
-        .wait_count(&format!("{TRACKS_WINDOW} .related-toolbar"), 1)
+        .wait_count(&format!("{TRACKS_WINDOW} .livemix-related-toolbar"), 1)
         .await?;
 
     for theme in ["light", "dark"] {
@@ -13670,7 +13823,9 @@ pub async fn library_batches_leave_refused_recordings_and_finish_the_rest(
     one_lane(driver).await?;
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
     driver.open_window("toolbar-library").await?;
     let rows = "[data-test='library-row']";
     driver.wait_count(rows, 1).await?;
@@ -13706,7 +13861,9 @@ pub async fn library_batches_leave_refused_recordings_and_finish_the_rest(
             .await?;
         driver.wait_count(rows, 1).await?;
         driver.wait_count(&live_row, 1).await?;
-        driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+        driver
+            .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+            .await?;
         ensure!(
             session.storage().exists(&takes.join(&live_file)),
             "refused recording lost its file"
@@ -13731,7 +13888,9 @@ pub async fn library_batches_leave_refused_recordings_and_finish_the_rest(
         }
     }
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
     Ok(())
 }
 
@@ -13810,14 +13969,18 @@ async fn check_breadcrumb_filing(
         .drag_onto(&payload, &driver.find_one_by(&crumb("Parent/Child")).await?)
         .await?;
     driver.wait_count(row, 2).await?;
-    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{path}.livemix-drop-target"), 0)
+        .await?;
     let parent = driver.find_one_by(&crumb("Parent")).await?;
     if host == "library" {
         open_projects(driver).await?;
     }
     let wrong = driver.find_nth(wrong_source, 0).await?;
     driver.drag_over(&wrong, &parent).await?;
-    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{path}.livemix-drop-target"), 0)
+        .await?;
     driver.drag_onto(&wrong, &parent).await?;
     if host == "library" {
         close_projects(driver).await?;
@@ -13826,17 +13989,21 @@ async fn check_breadcrumb_filing(
     driver.wait_count(&selected, 2).await?;
     driver.drag_over(&payload, &parent).await?;
     driver
-        .wait_count(&format!("{}.drop-target", crumb("Parent")), 1)
+        .wait_count(&format!("{}.livemix-drop-target", crumb("Parent")), 1)
         .await?;
     driver
         .snapshot(&format!("{host}-breadcrumb-drag-ancestor"))
         .await?;
     driver.drag_off(&parent).await?;
-    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{path}.livemix-drop-target"), 0)
+        .await?;
     driver.drag_onto(&payload, &parent).await?;
     driver.wait_count(row, 0).await?;
     driver.wait_texts(&path, ["/", "Parent", "Child"]).await?;
-    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{path}.livemix-drop-target"), 0)
+        .await?;
     driver
         .find_one_by(&crumb("Parent"))
         .await?
@@ -13850,13 +14017,13 @@ async fn check_breadcrumb_filing(
     let payload = driver.find_nth(source, 0).await?;
     driver.drag_over(&payload, &root).await?;
     driver
-        .wait_count(&format!("{}.drop-target", crumb("")), 1)
+        .wait_count(&format!("{}.livemix-drop-target", crumb("")), 1)
         .await?;
     let panel = driver
         .find_one_by(if host == "library" {
-            ".window-dock-right"
+            ".livemix-window-dock-right"
         } else {
-            ".projects-panel"
+            ".livemix-projects-panel"
         })
         .await?;
     for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
@@ -13874,7 +14041,9 @@ async fn check_breadcrumb_filing(
     driver.drag_onto(&payload, &root).await?;
     driver.wait_count(row, 0).await?;
     driver.wait_texts(&path, ["/", "Parent"]).await?;
-    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{path}.livemix-drop-target"), 0)
+        .await?;
     driver.press_nth(&crumb(""), 0).await?;
     driver.wait_count(row, 2).await?;
     driver.wait_texts(&path, ["/"]).await?;
@@ -13907,9 +14076,9 @@ pub async fn project_batches_file_through_root_and_ancestor_breadcrumbs(
 async fn check_explorer_search_containment(driver: &mut TestDriver, host: &str) -> Result<()> {
     let panel = driver
         .find_one_by(if host == "library" {
-            ".window-dock-right"
+            ".livemix-window-dock-right"
         } else {
-            ".projects-panel"
+            ".livemix-projects-panel"
         })
         .await?;
     let nav = format!("[data-test='{host}-explorer']");
@@ -14043,7 +14212,7 @@ pub async fn external_files_import_to_captured_library_breadcrumbs(
             .await?
     );
     driver
-        .wait_count("[data-test='projects-path-part'].drop-target", 0)
+        .wait_count("[data-test='projects-path-part'].livemix-drop-target", 0)
         .await?;
     close_projects(driver).await?;
     driver.delay_library_import_responses(1500).await?;
@@ -14055,8 +14224,10 @@ pub async fn external_files_import_to_captured_library_breadcrumbs(
             .drag_external_files(&files, &parent, "dragover")
             .await?
     );
-    driver.wait_count(&format!("{PATH}.drop-target"), 1).await?;
-    let panel = driver.find_one_by(".window-dock-right").await?;
+    driver
+        .wait_count(&format!("{PATH}.livemix-drop-target"), 1)
+        .await?;
+    let panel = driver.find_one_by(".livemix-window-dock-right").await?;
     for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
         driver
             .set_style(&panel, "flex", &format!("0 0 {width}"))
@@ -14067,7 +14238,9 @@ pub async fn external_files_import_to_captured_library_breadcrumbs(
             .await?;
     }
     ensure!(driver.drag_external_files(&files, &parent, "drop").await?);
-    driver.wait_count(&format!("{PATH}.drop-target"), 0).await?;
+    driver
+        .wait_count(&format!("{PATH}.livemix-drop-target"), 0)
+        .await?;
     driver.wait_texts(PATH, ["/", "Parent", "Child"]).await?;
     driver
         .press_nth(&format!("{PATH}[data-path='']"), 0)

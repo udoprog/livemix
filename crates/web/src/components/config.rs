@@ -9,6 +9,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::latency;
 use crate::components::{
@@ -739,20 +740,20 @@ impl Component for Config {
                 "config-polarity",
                 self.l10n.text("control-polarity-hint").into(),
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "joined", "joined-toggles")}>{for rows}</div>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::JOINED, class::JOINED_TOGGLES)}>{for rows}</div>
                 },
                 ctx.link().callback(|()| Msg::ClearPolarity),
             )
         });
 
         let switch_buttons = fader.as_ref().map(|(_, fader)| {
-            let mute = Block::new("mute", "config-mute", self.l10n.text("strip-mute"))
+            let mute = Block::new(class::MUTE, "config-mute", self.l10n.text("strip-mute"))
                 .named()
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
                 .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleMute));
 
-            let solo = Block::new("solo", "config-solo", self.l10n.text("strip-solo"))
+            let solo = Block::new(class::SOLO, "config-solo", self.l10n.text("strip-solo"))
                 .named()
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(fader.solo)
@@ -762,19 +763,23 @@ impl Component for Config {
         });
 
         let record_button = record.map(|record| {
-            Block::new("record", "config-record", self.l10n.text("strip-record"))
-                .named()
-                .icon("record-circle")
-                .pressed(record)
-                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord))
+            Block::new(
+                class::RECORD,
+                "config-record",
+                self.l10n.text("strip-record"),
+            )
+            .named()
+            .icon("record-circle")
+            .pressed(record)
+            .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord))
         });
 
         let transport_buttons = (switch_buttons.is_some() || record_button.is_some()).then(|| {
             let blocks = switch_buttons.into_iter().flatten().chain(record_button);
 
             html! {
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "form-wide")} data-test="config-transport-buttons">
-                    <block-row class="segmented strip-press-row" data-test="config-transport-switches">
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::FORM_WIDE)} data-test="config-transport-buttons">
+                    <block-row class={classes!(class::SEGMENTED, class::STRIP_PRESS_ROW)} data-test="config-transport-switches">
                         {for blocks.map(Block::render)}
                     </block-row>
                 </div>
@@ -1188,7 +1193,7 @@ impl Component for Config {
                 let control = html! {
                     if let (Some((id, _, style)), Some(name)) = (port, joined) {
                         <Channel
-                            class="data-port"
+                            class={class::DATA_PORT}
                             {style}
                             source={SampleSource::Port(id)}
                             title={name.clone()}
@@ -1197,7 +1202,7 @@ impl Component for Config {
                     } else if let Some(wire) = wire {
                         <button
                             type="button"
-                            class="entity-ghost"
+                            class={class::ENTITY_GHOST}
                             data-test={ghost}
                             title={self.l10n.text(hint)}
                             onclick={wire}
@@ -1205,7 +1210,7 @@ impl Component for Config {
                             <icon name="plus" />
                         </button>
                     } else {
-                        <span class="data-value" data-test={test}>
+                        <span class={class::DATA_VALUE} data-test={test}>
                             {self.l10n.text("config-controller-no-port")}
                         </span>
                     }
@@ -1383,7 +1388,7 @@ impl Component for Config {
             self.setting(
                 "config-track-capture",
                 self.l10n.text("config-track-capture-hint").into(),
-                html! { <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "choice-track")}>{for api::TrackCapture::ALL.map(toggle)}</div> },
+                html! { <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::CHOICE_TRACK)}>{for api::TrackCapture::ALL.map(toggle)}</div> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
             )
@@ -1715,7 +1720,7 @@ impl Component for Config {
                 <input
                     ref={self.import_input.clone()}
                     type="file"
-                    class="offscreen"
+                    class={class::OFFSCREEN}
                     accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid"
                     data-test="import-file"
                     onchange={ctx.link().callback(|_: Event| Msg::Imported)}
@@ -2548,7 +2553,7 @@ impl Config {
                 &self.l10n,
                 "config-latency-device",
                 html! {
-                    <span class="form-value" data-test="config-latency-device">
+                    <span class={class::FORM_VALUE} data-test="config-latency-device">
                         {latency::device_text(&self.global, &self.l10n, port_id)}
                     </span>
                 },
@@ -2560,7 +2565,7 @@ impl Config {
                 &self.l10n,
                 "config-latency-effects",
                 html! {
-                    <span class="form-value" data-test="config-latency-effects">{effects}</span>
+                    <span class={class::FORM_VALUE} data-test="config-latency-effects">{effects}</span>
                 },
             )
         });
@@ -2572,7 +2577,7 @@ impl Config {
                     &self.l10n,
                     "config-latency-told",
                     html! {
-                        <span class="form-value" data-test="config-latency-told">{told}</span>
+                        <span class={class::FORM_VALUE} data-test="config-latency-told">{told}</span>
                     },
                 )}
                 {effects}
@@ -3037,7 +3042,7 @@ fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html 
     html! {
         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
-                class="form-range-input banded bipolar"
+                class={classes!(class::FORM_RANGE_INPUT, class::BANDED, class::BIPOLAR)}
                 type="range"
                 data-test="config-balance-range"
                 style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
@@ -3047,7 +3052,7 @@ fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html 
                 {oninput} />
             <button
                 type="button"
-                class="form-range-value clickable"
+                class={classes!(class::FORM_RANGE_VALUE, class::CLICKABLE)}
                 title={l10n.text("config-balance-reset")}
                 onclick={onreset}
             >
@@ -3073,7 +3078,7 @@ fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callba
     html! {
         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
-                class="form-range-input banded bipolar"
+                class={classes!(class::FORM_RANGE_INPUT, class::BANDED, class::BIPOLAR)}
                 type="range"
                 data-test={test}
                 style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
@@ -3083,7 +3088,7 @@ fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callba
                 {oninput} />
             <button
                 type="button"
-                class="form-range-value clickable"
+                class={classes!(class::FORM_RANGE_VALUE, class::CLICKABLE)}
                 title={l10n.text("config-trim-reset")}
                 onclick={onreset}
             >
@@ -3099,7 +3104,7 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
     let name = insertion.to_tap().short();
 
     html! {
-        <span class={classes!("tap", "body-tap", name)} />
+        <span class={classes!(class::TAP, class::BODY_TAP, format!("livemix-{name}"))} />
     }
 }
 
@@ -3108,7 +3113,7 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
 pub(crate) fn menu_tap_glyph(insertion: Insertion) -> Html {
     let name = insertion.to_tap().short();
 
-    html! { <span class={classes!("tap", "menu-tap", name)} /> }
+    html! { <span class={classes!(class::TAP, class::MENU_TAP, format!("livemix-{name}"))} /> }
 }
 
 /// The tap points `all` names, each drawn with its own glyph. `Insertion` names

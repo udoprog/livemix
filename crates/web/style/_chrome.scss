@@ -2,7 +2,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.container {
+@layer components {
+.livemix-container {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: min-content minmax(0, 1fr);
@@ -14,20 +15,20 @@
     min-height: 0;
 }
 
-.workspace-row {
+.livemix-workspace-row {
     grid-area: workspace;
     position: relative;
     padding: $padding;
     min-height: 0;
 }
 
-.workspace-center {
+.livemix-workspace-center {
     flex: 1 1 0;
     min-height: 0;
     position: relative;
 }
 
-.window-dock-seam {
+.livemix-window-dock-seam {
     @include grip;
 
     top: 0;
@@ -48,7 +49,7 @@
     }
 }
 
-.plinth-button.filter-bar-clear {
+.plinth-button.livemix-filter-bar-clear {
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding;
@@ -61,7 +62,7 @@
     }
 }
 
-.controller-name {
+.livemix-controller-name {
     display: inline-flex;
     align-items: center;
     min-width: 0;
@@ -75,11 +76,11 @@
     @include port-colour;
 }
 
-.controller-name.active {
+.livemix-controller-name.livemix-active {
     @include ring($primary-color);
 }
 
-.entity-tag {
+.livemix-entity-tag {
     @include truncate;
 
     padding: $padding-xs $padding;
@@ -89,7 +90,7 @@
     @include port-colour;
 }
 
-.controller-name-press {
+.livemix-controller-name-press {
     border: 0;
     font: inherit;
     text-align: inherit;
@@ -98,19 +99,19 @@
     @include pressable;
 }
 
-toggle.controller-name-press {
+toggle.livemix-controller-name-press {
     flex: 0 0 auto;
     justify-content: flex-start;
     min-height: 0;
 
     &:hover,
-    &.active {
+    &.livemix-active {
         @include port-colour;
     }
 }
 
-.dsp-legend-swatch,
-.rta-swatch {
+.livemix-dsp-legend-swatch,
+.livemix-rta-swatch {
     display: inline-block;
     flex: none;
     width: 0.75em;
@@ -118,7 +119,7 @@ toggle.controller-name-press {
     border-radius: $border-radius-sm;
 }
 
-.plinth-button.colour-tap {
+.plinth-button.livemix-colour-tap {
     flex: 0 0 auto;
     width: $soft-control-height;
     padding: 0;
@@ -137,18 +138,18 @@ toolbar {
     box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
 
     icon,
-    .tap {
+    .livemix-tap {
         height: 1.1em;
     }
 }
 
-.toolbar-item {
+.livemix-toolbar-item {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
 }
 
-toggle.toolbar-item {
+toggle.livemix-toolbar-item {
     flex: 0 0 auto;
     min-height: 0;
     padding: 0 $padding-xs;
@@ -157,16 +158,16 @@ toggle.toolbar-item {
     box-shadow: none;
     color: $text-color;
 
-    &:where(:not(.disabled, .active)):hover {
+    &:where(:not(.livemix-disabled, .livemix-active)):hover {
         background-color: $raised-color;
     }
 
-    &.active {
+    &.livemix-active {
         background-color: theme.alpha($primary-color, 22%);
     }
 }
 
-.toolbar-solo {
+.livemix-toolbar-solo {
     display: flex;
     align-items: center;
     flex: 0 0 auto;
@@ -201,7 +202,7 @@ toggle.toolbar-item {
     }
 }
 
-.toolbar-end {
+.livemix-toolbar-end {
     display: flex;
     align-items: center;
     flex-direction: row;
@@ -210,7 +211,7 @@ toggle.toolbar-item {
     gap: $text-gap;
 }
 
-.window-tabs {
+.livemix-window-tabs {
     flex: 1 1 0;
     align-items: stretch;
     min-width: 0;
@@ -221,16 +222,16 @@ toggle.toolbar-item {
     --tabs-fade-start: 0px;
     --tabs-fade-end: 0px;
 
-    &.tabs-hidden-start {
+    &.livemix-tabs-hidden-start {
         --tabs-fade-start: #{$tab-height};
     }
 
-    &.tabs-hidden-end {
+    &.livemix-tabs-hidden-end {
         --tabs-fade-end: #{$tab-height};
     }
 
-    &.tabs-hidden-start,
-    &.tabs-hidden-end {
+    &.livemix-tabs-hidden-start,
+    &.livemix-tabs-hidden-end {
         mask-image: linear-gradient(
             to right,
             transparent,
@@ -240,7 +241,7 @@ toggle.toolbar-item {
         );
     }
 
-    > .tab {
+    > .livemix-tab {
         cursor: grab;
         flex: none;
         height: auto;
@@ -258,42 +259,42 @@ toggle.toolbar-item {
             color: $text-color;
         }
 
-        &.active {
+        &.livemix-active {
             background: transparent;
             color: $light-text-color;
             box-shadow: inset 0 -2px 0 0 $primary-color;
         }
 
-        &.tab-dragging {
+        &.livemix-tab-dragging {
             @include carried;
         }
     }
 
-    &.tabs-front-named > .tab:not(.active),
-    &.tabs-glyphs > .tab {
+    &.livemix-tabs-front-named > .livemix-tab:not(.livemix-active),
+    &.livemix-tabs-glyphs > .livemix-tab {
         justify-content: center;
         width: $tab-height;
         padding: 0;
 
-        > .tab-text,
-        > .tab-close {
+        > .livemix-tab-text,
+        > .livemix-tab-close {
             display: none;
         }
     }
 }
 
-.tab {
+.livemix-tab {
     @include page-selector;
 }
 
-.tab-text {
+.livemix-tab-text {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
 
-.tab-close {
+.livemix-tab-close {
     @include bare-button;
 
     flex: 0 0 auto;
@@ -319,25 +320,25 @@ toggle.toolbar-item {
     }
 }
 
-.tab:hover > .tab-close,
-.tab.active > .tab-close,
-.tab-close:focus-visible {
+.livemix-tab:hover > .livemix-tab-close,
+.livemix-tab.livemix-active > .livemix-tab-close,
+.livemix-tab-close:focus-visible {
     opacity: 1;
     pointer-events: auto;
 }
 
-.tab.tab-ghost {
+.livemix-tab.livemix-tab-ghost {
     @include drop-ghost;
 
     color: theme.alpha($light-text-color, 75%);
     pointer-events: none;
 }
 
-.fill {
+.livemix-fill {
     flex: 1;
 }
 
-.app-notices {
+.livemix-app-notices {
     position: fixed;
     align-items: center;
     inset-inline: $padding-lg;
@@ -347,7 +348,7 @@ toggle.toolbar-item {
     pointer-events: none;
 }
 
-.banner.app-notice {
+.livemix-banner.livemix-app-notice {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -367,18 +368,18 @@ toggle.toolbar-item {
     line-height: $line-height-prose;
 }
 
-.banner-icon {
+.livemix-banner-icon {
     flex: none;
     width: 16px;
     height: 16px;
 }
 
-.banner-text {
+.livemix-banner-text {
     flex: 1 1 14rem;
     min-width: 0;
 }
 
-.plinth-button.app-notice-action {
+.plinth-button.livemix-app-notice-action {
     flex: none;
     margin-inline-start: auto;
     height: $menu-row-height;
@@ -393,4 +394,5 @@ toggle.toolbar-item {
     &:hover {
         background-color: theme.alpha($primary-color, 34%);
     }
+}
 }

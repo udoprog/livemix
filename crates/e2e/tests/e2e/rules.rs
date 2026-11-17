@@ -36,13 +36,14 @@ const RULE_MATCHES: &str = "[data-test='rule-matches']";
 /// One device in the tree of what a rule reaches, and the press that folds it
 /// open. The tree stands inside a window that is mostly rules, so it arrives
 /// folded and says so on the press.
-const INSPECTOR_ROW: &str = ".rules-matches [data-test='inspector-open']";
+const INSPECTOR_ROW: &str = ".livemix-rules-matches [data-test='inspector-open']";
 
 /// The press beside a narrowed row that widens it back to the whole Inspector,
 /// and the window that opens.
-const INSPECTOR_WHOLE: &str = ".rules-matches [data-test='inspector-whole']";
+const INSPECTOR_WHOLE: &str = ".livemix-rules-matches [data-test='inspector-whole']";
 const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
-const INSPECTOR_REVEALED: &str = "[data-window='inspector'] [data-test='inspector-open'].revealed";
+const INSPECTOR_REVEALED: &str =
+    "[data-window='inspector'] [data-test='inspector-open'].livemix-revealed";
 
 /// The device run on the source axis of the routing matrix, and the row of its
 /// line menu that opens the rules reaching that device.
@@ -58,7 +59,7 @@ const RULES_SHOWING_CLEAR: &str = "[data-test='rules-showing-clear']";
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
-const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].danger";
+const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].livemix-danger";
 
 /// Open the rules of the one input port on the desk, having made it.
 async fn open_rules(driver: &TestDriver) -> Result<()> {
@@ -169,7 +170,7 @@ pub async fn a_dormant_midi_rule_keeps_its_name_when_the_audio_width_changes(
     _: &mut Session,
 ) -> Result<()> {
     const MIDI: &str = "[data-test='config-midi-enabled']";
-    const MIDI_RULE: &str = ".rules-page > .rules-section:last-child";
+    const MIDI_RULE: &str = ".livemix-rules-page > .livemix-rules-section:last-child";
 
     open_rules(driver).await?;
     // A right-channel audio rule must be retired on narrowing, not mistaken
@@ -377,7 +378,7 @@ const STRIP_REMOVE: &str = "[data-test='strip-remove']";
 const STRIP_REMOVE_CONFIRM: &str = "[data-test='strip-remove-confirm']";
 
 /// The tabs of one dock, in the order the windows were put there.
-const TABS: &str = ".window-tabs .tab";
+const TABS: &str = ".livemix-window-tabs .livemix-tab";
 
 /// The shapes `render.rs` stamps those two tabs with. The rules window's key
 /// ends in the minted id of the port, so the test captures the whole key

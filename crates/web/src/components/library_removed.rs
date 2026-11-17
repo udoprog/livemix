@@ -13,6 +13,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::{when, when_short};
 use crate::components::settings::size;
@@ -421,20 +422,20 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
-                    <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
-                        <span class="library-recording-name">{self.shown(&key)}</span>
+                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_REMOVED_ROW, picked.then_some(class::SELECTED))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                    <button type="button" class={class::LIBRARY_REMOVED_NAME} data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
+                        <span class={class::LIBRARY_RECORDING_NAME}>{self.shown(&key)}</span>
                     </button>
                     if let Some(key) = self.problems.get(&key) {
                         <ProblemMark message={self.l10n.text(key)} test="library-removed-problem" />
                     }
-                    <span class="sort-cell sort-cell-modified" data-test="library-removed-at" title={format!("{pass} \u{b7} {}", when(take.at * 1000, self.l10n.text("retired-when-unknown")))}>{when_short(take.at * 1000, &self.l10n)}</span>
+                    <span class={classes!(class::SORT_CELL, class::SORT_CELL_MODIFIED)} data-test="library-removed-at" title={format!("{pass} \u{b7} {}", when(take.at * 1000, self.l10n.text("retired-when-unknown")))}>{when_short(take.at * 1000, &self.l10n)}</span>
                     if take.missing {
-                        <span class="sort-cell sort-cell-size" data-test="library-removed-missing" title={format!("{}. {}", self.l10n.text("retired-audio-missing"), self.l10n.text("retired-audio-missing-hint"))}>
-                            <icon name="exclamation-triangle" class="warning" />
+                        <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="library-removed-missing" title={format!("{}. {}", self.l10n.text("retired-audio-missing"), self.l10n.text("retired-audio-missing-hint"))}>
+                            <icon name="exclamation-triangle" class={class::WARNING} />
                         </span>
                     } else {
-                        <span class="sort-cell sort-cell-size" data-test="library-removed-size">{size(take.bytes)}</span>
+                        <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="library-removed-size">{size(take.bytes)}</span>
                     }
                     <span class={plinth::action_row(true, false)}>
                         <TakeLocation
@@ -455,26 +456,26 @@ impl Component for LibraryRemoved {
         });
 
         html! {
-            <div class={classes!(stack(Gap::Snug), "library-removed")} data-test="library-removed">
-                <div class="browse-head trailing">
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, "row-press")} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
+            <div class={classes!(stack(Gap::Snug), class::LIBRARY_REMOVED)} data-test="library-removed">
+                <div class={classes!(class::BROWSE_HEAD, class::TRAILING)}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::QUIET, class::ROW_PRESS)} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
                         <icon name="arrow-left" />
                     </button>
-                    <icon name="trash" class="library-removed-glyph" aria-hidden="true" />
-                    <strong class="library-removed-title">{self.l10n.text("library-removed")}</strong>
-                    <span class="folder-count">{takes.len()}</span>
+                    <icon name="trash" class={class::LIBRARY_REMOVED_GLYPH} aria-hidden="true" />
+                    <strong class={class::LIBRARY_REMOVED_TITLE}>{self.l10n.text("library-removed")}</strong>
+                    <span class={class::FOLDER_COUNT}>{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(plinth::class::BUTTON, plinth::class::QUIET, plinth::class::DANGER, "bar-action")} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(plinth::class::BUTTON, plinth::class::QUIET, plinth::class::DANGER, class::BAR_ACTION)} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
                             <icon name="x-circle" />
                             <span>{self.l10n.text("library-removed-empty")}</span>
                         </button>
                     }
                 </div>
-                <p class="library-removed-hint">{self.l10n.text("library-removed-hint")}</p>
+                <p class={class::LIBRARY_REMOVED_HINT}>{self.l10n.text("library-removed-hint")}</p>
                 {for confirm}
                 if takes.is_empty() {
                     if self.takes.is_some() {
-                        <p class="folder-empty compact" data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
+                        <p class={classes!(class::FOLDER_EMPTY, class::COMPACT)} data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
                     }
                 } else {
                     <SortHeader

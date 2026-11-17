@@ -5,6 +5,7 @@ use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSectio
 use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Dialog, MixView, Swatch, Switch, form};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -93,11 +94,11 @@ fn mixer_switches(
             };
 
             html! {
-                <div class="form-field" data-test="desk-export-mixer" data-mixer={id.to_string()}>
-                    <label class="form-label contain">
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "indent")}>
+                <div class={class::FORM_FIELD} data-test="desk-export-mixer" data-mixer={id.to_string()}>
+                    <label class={classes!(class::FORM_LABEL, class::CONTAIN)}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::INDENT)}>
                         <Swatch color={mix_view.color_of(id)} />
-                        <span class="truncate" data-test="desk-export-mixer-name">{name}</span>
+                        <span class={class::TRUNCATE} data-test="desk-export-mixer-name">{name}</span>
                         </div>
                     </label>
                     <Switch {on} {onchange} test="desk-export-mixer-switch" />
@@ -116,12 +117,12 @@ fn error_card(
     onclick: Callback<MouseEvent>,
 ) -> Html {
     html! {
-        <div class="error-card desk-file-error" role="alert" data-test={format!("{test}-error")}>
-            <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
-            <span class="error-card-text" title={message.clone()}>{message}</span>
+        <div class={classes!(class::ERROR_CARD, class::DESK_FILE_ERROR)} role="alert" data-test={format!("{test}-error")}>
+            <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
+            <span class={class::ERROR_CARD_TEXT} title={message.clone()}>{message}</span>
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, "error-card-action")}
+                class={classes!(plinth::class::BUTTON, class::ERROR_CARD_ACTION)}
                 data-test={format!("{test}-error-action")}
                 {onclick}
             >
@@ -240,8 +241,8 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
 
         html! {
             <>
-                <div class={classes!(form::class(false), "desk-file-form")}>
-                    <span class="form-hint">{l10n.text("desk-export-lead")}</span>
+                <div class={classes!(form::class(false), class::DESK_FILE_FORM)}>
+                    <span class={class::FORM_HINT}>{l10n.text("desk-export-lead")}</span>
                     {switches(&l10n, "desk-export", before, &chosen)}
                     if chosen.contains(&DeskSection::Mixers) {
                         {mixer_switches(&l10n, &mix_view, &offered, &chosen_mixers)}
@@ -251,7 +252,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                 <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, "desk-file-go", disabled.then_some("disabled"))}
+                        class={classes!(plinth::class::BUTTON, class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
                         data-test="desk-export-save"
                         title={l10n.text("desk-export-save-hint")}
                         {disabled}
@@ -270,7 +271,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
             test="desk-export"
             icon="arrow-up-tray"
             title={l10n.text("desk-export-title")}
-            class="desk-file-panel"
+            class={class::DESK_FILE_PANEL}
             on_close={props.on_close.clone()}
         >
             {body}
@@ -348,15 +349,15 @@ fn undo_body(
 
     html! {
         <>
-            <div class={classes!(form::class(false), "desk-file-form")}>
-                <span class="form-hint" data-test="desk-import-done">
+            <div class={classes!(form::class(false), class::DESK_FILE_FORM)}>
+                <span class={class::FORM_HINT} data-test="desk-import-done">
                     {l10n.text("desk-import-done")}
                 </span>
             </div>
             <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, "desk-file-undo", disabled.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
                     data-test="desk-import-undo"
                     title={l10n.text("desk-import-undo-hint")}
                     {disabled}
@@ -367,7 +368,7 @@ fn undo_body(
                 </button>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, "desk-file-go")}
+                    class={classes!(plinth::class::BUTTON, class::DESK_FILE_GO)}
                     data-test="desk-import-finish"
                     onclick={ondone}
                 >
@@ -456,7 +457,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
         )
     } else if held.is_empty() {
         html! {
-            <p class="empty-note desk-file-empty" data-test="desk-import-empty">
+            <p class={classes!(class::EMPTY_NOTE, class::DESK_FILE_EMPTY)} data-test="desk-import-empty">
                 {l10n.text("desk-import-empty")}
             </p>
         }
@@ -511,8 +512,8 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                 type="button"
                 class={classes!(
                     plinth::class::BUTTON,
-                    if from_mixer { "desk-file-go" } else { "desk-file-replace" },
-                    disabled.then_some("disabled"),
+                    if from_mixer { class::DESK_FILE_GO } else { class::DESK_FILE_REPLACE },
+                    disabled.then_some(class::DISABLED),
                 )}
                 data-test="desk-import-replace"
                 title={l10n.text(if from_mixer {
@@ -533,8 +534,8 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                 type="button"
                 class={classes!(
                     plinth::class::BUTTON,
-                    if from_mixer { "desk-file-add" } else { "desk-file-go" },
-                    disabled.then_some("disabled"),
+                    if from_mixer { class::DESK_FILE_ADD } else { class::DESK_FILE_GO },
+                    disabled.then_some(class::DISABLED),
                 )}
                 data-test="desk-import-add"
                 title={l10n.text("desk-import-add-hint")}
@@ -554,8 +555,8 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
 
         html! {
             <>
-                <div class={classes!(form::class(false), "desk-file-form")}>
-                    <span class="form-hint">{l10n.text("desk-import-lead")}</span>
+                <div class={classes!(form::class(false), class::DESK_FILE_FORM)}>
+                    <span class={class::FORM_HINT}>{l10n.text("desk-import-lead")}</span>
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
                 <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
@@ -571,7 +572,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             test="desk-import"
             icon="arrow-down-tray"
             title={l10n.text("desk-import-title")}
-            class="desk-file-panel"
+            class={class::DESK_FILE_PANEL}
             on_close={props.on_close.clone()}
         >
             {body}

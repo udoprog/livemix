@@ -5,6 +5,7 @@ use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::Toggle;
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -95,23 +96,23 @@ impl Component for ConfigStrip {
             html! {
                 <Toggle
                     key={device.name.clone()}
-                    class="packed config-strip-switch"
+                    class={classes!(class::PACKED, class::CONFIG_STRIP_SWITCH)}
                     {active}
                     pressed={active}
                     test="config-strip-latency-device"
                     {title}
                     onclick={link.callback(move |_: MouseEvent| Msg::SetActive(name.clone(), !active))}
                 >
-                    <icon name={if active { "check-circle" } else { "no-symbol" }} class="toggle-glyph" aria-hidden="true" />
-                    <span class="config-strip-name">{device.description}</span>
+                    <icon name={if active { "check-circle" } else { "no-symbol" }} class={class::TOGGLE_GLYPH} aria-hidden="true" />
+                    <span class={class::CONFIG_STRIP_NAME}>{device.description}</span>
                 </Toggle>
             }
         });
 
         html! {
-            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "config-strip")} data-test="config-strip">
-                <span class="config-strip-label">
-                    <icon name="clock" class="config-strip-glyph" aria-hidden="true" />
+            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::CONFIG_STRIP)} data-test="config-strip">
+                <span class={class::CONFIG_STRIP_LABEL}>
+                    <icon name="clock" class={class::CONFIG_STRIP_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("config-strip-latency")}</span>
                 </span>
                 {for switches}

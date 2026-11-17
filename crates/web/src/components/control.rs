@@ -8,6 +8,7 @@ use dsp::Unit;
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{
     Block, Choice, Face as SelectFace, Fader, Meter, Readout, Rotary, Scale, Select, Slider,
     StripTarget, dca_carries, tap_glyph,
@@ -1167,9 +1168,9 @@ fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
     /// some other build has asked to be pressed that this build sweeps.
     fn value(look: &Reading) -> Face {
         Face {
-            class: "control-plain",
+            class: class::CONTROL_PLAIN,
             title: AttrValue::from(look.label.clone()),
-            body: html! { <span class="control-value">{&look.text}</span> },
+            body: html! { <span class={class::CONTROL_VALUE}>{&look.text}</span> },
         }
     }
 
@@ -1194,19 +1195,19 @@ fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
 
     match control {
         StripControl::Mute => Face {
-            class: "mute",
+            class: class::MUTE,
             title,
             body: html! { {l10n.text("strip-mute-label")} },
         },
         StripControl::Solo => Face {
-            class: "solo",
+            class: class::SOLO,
             title,
             body: html! { {l10n.text("strip-solo-label")} },
         },
-        StripControl::Analyze => glyph("analyze", title, "chart-bar"),
-        StripControl::Record => glyph("record", title, "record-circle"),
+        StripControl::Analyze => glyph(class::ANALYZE, title, "chart-bar"),
+        StripControl::Record => glyph(class::RECORD, title, "record-circle"),
         StripControl::Monitor => glyph(
-            "monitor",
+            class::MONITOR,
             title,
             if look.on {
                 "speaker-wave"
@@ -1215,7 +1216,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
             },
         ),
         StripControl::Polarity { .. } => glyph(
-            "polarity",
+            class::POLARITY,
             title,
             if look.on {
                 "minus-circle"
@@ -1224,14 +1225,14 @@ fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
             },
         ),
         StripControl::Tap => Face {
-            class: "meter-tap",
+            class: class::METER_TAP,
             title,
             body: match StripTarget::from(target)
                 .tap_points()
                 .get(look.position.max(0) as usize)
             {
                 Some(&insertion) => tap_glyph(insertion),
-                None => html! { <span class="control-value">{&look.text}</span> },
+                None => html! { <span class={class::CONTROL_VALUE}>{&look.text}</span> },
             },
         },
         StripControl::Gain
@@ -1243,12 +1244,12 @@ fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
 
 /// The meters beside a borrowed control, in one run to its right.
 fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool, l10n: &Phrases) -> Html {
-    let dim = classes!((!target.signal()).then_some("unavailable"));
+    let dim = classes!((!target.signal()).then_some(class::UNAVAILABLE));
 
     let why = (!target.signal()).then(|| AttrValue::from(l10n.text("control-dca-unmetered")));
 
     html! {
-        <meters class={classes!((channels < 2).then_some("mono"))}>
+        <meters class={classes!((channels < 2).then_some(class::MONO))}>
             if audio {
                 { for (0..channels.max(1)).map(|channel| html! {
                     <Meter
@@ -1452,8 +1453,8 @@ impl Component for Control {
 
         let Some(look) = &self.look else {
             return html! {
-                <cell class="control control-missing" data-test="control-missing">
-                    <span class="control-label">{address.to_string()}</span>
+                <cell class={classes!(class::CONTROL, class::CONTROL_MISSING)} data-test="control-missing">
+                    <span class={class::CONTROL_LABEL}>{address.to_string()}</span>
                 </cell>
             };
         };
@@ -1486,19 +1487,19 @@ impl Component for Control {
 
                 match address.strip() {
                     Some(target) => html! {
-                        <controls class="control-fader">
+                        <controls class={class::CONTROL_FADER}>
                             {slider}
                             {meters(target, look.channels, look.midi, look.audio, &self.l10n)}
                         </controls>
                     },
                     None => html! {
-                        <controls class="control-fader">{slider}</controls>
+                        <controls class={class::CONTROL_FADER}>{slider}</controls>
                     },
                 }
             }
             Widget::Slider => html! {
                 <>
-                    <controls class="control-slider">
+                    <controls class={class::CONTROL_SLIDER}>
                         <Slider
                             value={self.knob.get()}
                             min={look.min}
@@ -1576,8 +1577,8 @@ impl Component for Control {
                     let global = self.global.clone();
 
                     let button = Callback::from(move |face: SelectFace| {
-                        Block::new("control-plain", "control-select", title.clone())
-                            .body(html! { <span class="control-value">{&text}</span> })
+                        Block::new(class::CONTROL_PLAIN, "control-select", title.clone())
+                            .body(html! { <span class={class::CONTROL_VALUE}>{&text}</span> })
                             .active(face.open)
                             .unavailable(face.disabled)
                             .anchor(face.anchor)
@@ -1603,7 +1604,7 @@ impl Component for Control {
             Widget::Readout => readout_of(look),
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
-                    <controls class="control-fader">
+                    <controls class={class::CONTROL_FADER}>
                         {meters(target, look.channels, look.midi, look.audio, &self.l10n)}
                     </controls>
                 },
@@ -1613,13 +1614,13 @@ impl Component for Control {
 
         html! {
             <cell
-                class={classes!("control", self.learning.then_some("learning"))}
+                class={classes!(class::CONTROL, self.learning.then_some(class::LEARNING))}
                 data-test="control"
                 data-learning={self.learning.then(|| "true".to_string())}
                 data-widget={props.widget.name()}
                 data-control={address.to_string()}
             >
-                <span class="control-label">{&look.label}</span>
+                <span class={class::CONTROL_LABEL}>{&look.label}</span>
                 {body}
             </cell>
         }
@@ -1735,7 +1736,7 @@ fn global_hint(control: api::GlobalControl) -> &'static str {
 
 /// The value, and nothing else.
 fn readout_of(look: &Reading) -> Html {
-    html! { <readout class="control-readout">{&look.text}</readout> }
+    html! { <readout class={class::CONTROL_READOUT}>{&look.text}</readout> }
 }
 
 #[cfg(test)]

@@ -225,7 +225,7 @@ it holds travels the same way, as a custom property the element's own rule
 reads: a strip sets `--unavailable-opacity` and `--unavailable-pointer` for
 the `.unavailable` things inside it, rather than a `strip .unavailable` rule.
 
-`style.scss` loads every module into a cascade layer, and a later layer beats
+`index.scss` loads every module into a cascade layer, and a later layer beats
 an earlier one whatever the specificity or file order. Put a rule in the layer
 that says what it is:
 

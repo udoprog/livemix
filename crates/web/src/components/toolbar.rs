@@ -5,6 +5,7 @@
 use api::SessionId;
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::error::RcError;
 use crate::l10n::{Locale, Phrases, args};
@@ -293,10 +294,10 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 test={hint}
                 {onclick}
             >
-                <icon name={icon} class="menu-glyph" />
-                <span class="fill">{l10n.text(label)}</span>
+                <icon name={icon} class={class::MENU_GLYPH} />
+                <span class={class::FILL}>{l10n.text(label)}</span>
                 if active {
-                    <span class="menu-open-mark" aria-hidden="true" />
+                    <span class={class::MENU_OPEN_MARK} aria-hidden="true" />
                 }
             </MenuItem>
         }
@@ -733,19 +734,19 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <menu-identity>
                 <MenuItem
-                    class="fill identity-name identity-label"
+                    class={classes!(class::FILL, class::IDENTITY_NAME, class::IDENTITY_LABEL)}
                     test={words.open_test}
                     title={l10n.text(words.open_hint)}
                     onclick={onopen}
                 >
-                    <icon name={made.icon()} class="menu-glyph" />
+                    <icon name={made.icon()} class={class::MENU_GLYPH} />
                     <Swatch color={color} label={name.clone()} />
-                    <span class="fill identity-name">{name}</span>
+                    <span class={classes!(class::FILL, class::IDENTITY_NAME)}>{name}</span>
                 </MenuItem>
-                <span class="segmented identity-actions">
+                <span class={classes!(class::SEGMENTED, class::IDENTITY_ACTIONS)}>
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS)}
                         data-test={words.configure_test}
                         title={l10n.text(words.configure_hint)}
                         onclick={onconfigure}
@@ -754,7 +755,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     </button>
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS)}
                         data-test={words.send_test}
                         title={l10n.text(words.send_hint)}
                         aria-haspopup="menu"
@@ -765,7 +766,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <button
                         ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, "identity-press")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, plinth::class::DANGER, class::IDENTITY_PRESS)}
                         data-test={words.forget_test}
                         title={l10n.text(words.forget_hint)}
                         onclick={onforget}
@@ -859,7 +860,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 <separator />
                 <button
                     type="button"
-                    class="menu-ghost"
+                    class={class::MENU_GHOST}
                     data-test="toolbar-add-mix"
                     title={l10n.text("toolbar-add-mix")}
                     onclick={on_add_mix.clone()}
@@ -936,7 +937,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 <separator />
                 <button
                     type="button"
-                    class="menu-ghost"
+                    class={class::MENU_GHOST}
                     data-test="toolbar-add-surface"
                     title={l10n.text("toolbar-add-surface")}
                     onclick={on_add_surface.clone()}
@@ -1005,17 +1006,17 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
                 let landed = *sent == Some((made, session_id));
 
-                let dead = value.is_none().then_some("disabled");
+                let dead = value.is_none().then_some(class::DISABLED);
 
                 html! {
                     <menu-identity key={session_id}>
-                        <span class="fill identity-name identity-label session-identity" style={session.style.port_style()}>
+                        <span class={classes!(class::FILL, class::IDENTITY_NAME, class::IDENTITY_LABEL, class::SESSION_IDENTITY)} style={session.style.port_style()}>
                             <Swatch color={session.style.color} label={name.clone()} />
-                            <span class="fill identity-name">{name.clone()}</span>
+                            <span class={classes!(class::FILL, class::IDENTITY_NAME)}>{name.clone()}</span>
                         </span>
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press", dead, landed.then_some(plinth::class::PRIMARY))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS, dead, landed.then_some(plinth::class::PRIMARY))}
                             data-test="session-copy-here"
                             title={l10n.msg(
                                 if landed { "send-copied" } else { "send-copy" },
@@ -1027,7 +1028,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         </button>
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "identity-press", dead)}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::IDENTITY_PRESS, dead)}
                             data-test="session-move-here"
                             title={l10n.msg("send-move", &args([("session", name.to_string())]))}
                             onclick={onsend(false)}
@@ -1066,9 +1067,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 opens=true
                 {onclick}
             >
-                <icon name={icon} class="menu-glyph" />
-                <span class="fill">{l10n.text(label)}</span>
-                <icon name="chevron-right" class="menu-glyph" />
+                <icon name={icon} class={class::MENU_GLYPH} />
+                <span class={class::FILL}>{l10n.text(label)}</span>
+                <icon name="chevron-right" class={class::MENU_GLYPH} />
             </MenuItem>
         }
     };
@@ -1179,9 +1180,13 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
     };
 
     let (icon, icon_color, title) = if props.connected {
-        ("signal", "success", l10n.text("toolbar-connected"))
+        ("signal", class::SUCCESS, l10n.text("toolbar-connected"))
     } else {
-        ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
+        (
+            "signal-slash",
+            class::DANGER,
+            l10n.text("toolbar-disconnected"),
+        )
     };
 
     let dsp = (props.ready && props.toolbar.shows(ToolbarItem::Dsp)).then(|| {
@@ -1200,7 +1205,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 )),
             ),
             (_, 1..) => (
-                "text-danger",
+                class::TEXT_DANGER,
                 AttrValue::from(l10n.msg(
                     "toolbar-dsp-glitches",
                     &args([("count", total.to_string())]),
@@ -1213,7 +1218,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     &args([("percent", load.percent()), ("budget", load.budget())]),
                 )),
             ),
-            _ => ("text-success", l10n.text("toolbar-dsp-open").into()),
+            _ => (class::TEXT_SUCCESS, l10n.text("toolbar-dsp-open").into()),
         };
 
         let open = windows.contains(WindowKind::Dsp);
@@ -1225,7 +1230,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <Toggle
-                class="toolbar-item"
+                class={class::TOOLBAR_ITEM}
                 {title}
                 test="toolbar-dsp"
                 active={open}
@@ -1234,7 +1239,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             >
                 <icon name={WindowKind::Dsp.icon()} class={color} />
                 if total > 0 {
-                    <span class={classes!("toolbar-count", color)}>{total.to_string()}</span>
+                    <span class={classes!(class::TOOLBAR_COUNT, color)}>{total.to_string()}</span>
                 }
             </Toggle>
         }
@@ -1249,7 +1254,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 if props.format != musli_web::api::Format::Descriptive {
                     <span class="text">{"/"}</span>
                     <span
-                        class="chip"
+                        class={class::CHIP}
                         data-test="toolbar-format"
                         title={l10n.msg("toolbar-format", &args([("format", props.format.name())]))}
                     >
@@ -1263,12 +1268,12 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <span class="text">{"/"}</span>
                 }
                 <InlineToggle
-                    class="toolbar-glyph"
+                    class={class::TOOLBAR_GLYPH}
                     title={l10n.text(error.message.key())}
                     test="toolbar-error"
                     onclick={on_error_click}
                 >
-                    <icon name="exclamation-triangle" class="danger" />
+                    <icon name="exclamation-triangle" class={class::DANGER} />
                 </InlineToggle>
             }
 
@@ -1280,14 +1285,14 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             <TransportBar
                 ready={props.ready}
                 class={classes!(
-                    "toolbar-transport",
-                    (!showing.shows(ToolbarItem::Transport)).then_some("away"),
+                    class::TOOLBAR_TRANSPORT,
+                    (!showing.shows(ToolbarItem::Transport)).then_some(class::AWAY),
                 )}
                 shortcuts={true}
             />
             <InlineToggle
                 node_ref={windows_anchor.clone()}
-                class="toolbar-glyph"
+                class={class::TOOLBAR_GLYPH}
                 title={l10n.text("windows-open")}
                 test="toolbar-windows"
                 expanded={*windows_open}
@@ -1319,7 +1324,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 />
             }
 
-            <span class="toolbar-end">
+            <span class={class::TOOLBAR_END}>
                 if showing.shows(ToolbarItem::Solo) {
                     <ClearSolo ready={props.ready} />
                 }

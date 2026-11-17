@@ -1,5 +1,6 @@
 //! Markdown, rendered into the virtual DOM rather than into a string of HTML.
 
+use crate::class;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -97,11 +98,11 @@ impl Builder<'_> {
             highlight.seen.set(nth + 1);
 
             let mut mark = VTag::new("mark");
-            mark.add_attribute("class", "help-hit");
+            mark.add_attribute("class", class::HELP_HIT);
             mark.add_child(VNode::VText(VText::new(text[start..end].to_owned())));
 
             if nth == highlight.at {
-                mark.add_attribute("class", "help-hit help-hit-current");
+                mark.add_attribute("class", "livemix-help-hit livemix-help-hit-current");
                 mark.node_ref = highlight.anchor.clone();
             }
 
@@ -159,7 +160,7 @@ impl Builder<'_> {
                 };
 
                 let mut wrapper = VTag::new("div");
-                wrapper.add_attribute("class", "help-demo");
+                wrapper.add_attribute("class", class::HELP_DEMO);
                 wrapper.add_attribute("data-demo", name.to_owned());
                 wrapper.add_child(demo);
                 self.push(VNode::VTag(Rc::new(wrapper)));
@@ -263,7 +264,7 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 Tag::Link { dest_url, .. } => match (b.links.go)(&dest_url) {
                     Some(onclick) => {
                         let link = b.open("a");
-                        link.add_attribute("class", "help-link");
+                        link.add_attribute("class", class::HELP_LINK);
                         link.add_attribute("role", "link");
                         link.add_attribute("tabindex", "0");
                         link.add_listener(Rc::new(onclick::Wrapper::new(onclick)));
@@ -284,7 +285,7 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 }
                 Tag::Table(_) => {
                     let wrapper = b.open("div");
-                    wrapper.add_attribute("class", "help-table");
+                    wrapper.add_attribute("class", class::HELP_TABLE);
 
                     b.open("table");
                 }

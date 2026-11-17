@@ -7,7 +7,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 const PITCH: &str = "builtin:pitch";
@@ -18,9 +18,9 @@ const OPTION: &str = "[data-test='select-option']";
 
 /// The controls each mode reads, each row found by the parameter key its
 /// control address ends in.
-const NOTES: &str = ".plugin-param[data-control$='/notes']";
-const CENTS: &str = ".plugin-param[data-control$='/cents']";
-const SHIFT: &str = ".plugin-param[data-control$='/shift']";
+const NOTES: &str = ".livemix-plugin-param[data-control$='/notes']";
+const CENTS: &str = ".livemix-plugin-param[data-control$='/cents']";
+const SHIFT: &str = ".livemix-plugin-param[data-control$='/shift']";
 
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;

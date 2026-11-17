@@ -9,6 +9,7 @@ use plinth::{Align, Gap, Justify, cluster, stack, use_width};
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{Choice, PageMenu};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
@@ -233,12 +234,12 @@ pub(crate) fn Help(props: &Props) -> Html {
         };
 
         let walk = html! {
-            <span class="segmented">
-                <span class="help-hits fill" data-test="help-hits">{reading}</span>
+            <span class={class::SEGMENTED}>
+                <span class={classes!(class::HELP_HITS, class::FILL)} data-test="help-hits">{reading}</span>
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some(class::DISABLED))}
                     data-test="help-previous"
                     disabled={hits.is_empty()}
                     onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
@@ -249,7 +250,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, hits.is_empty().then_some(class::DISABLED))}
                     data-test="help-forward"
                     disabled={hits.is_empty()}
                     onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
@@ -261,11 +262,11 @@ pub(crate) fn Help(props: &Props) -> Html {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Snug), "help-search")}>
-                <span class="joined">
+            <div class={classes!(stack(Gap::Snug), class::HELP_SEARCH)}>
+                <span class={class::JOINED}>
                     <input
                         type="search"
-                        class="input-text soft-field fill"
+                        class={classes!(class::INPUT_TEXT, class::SOFT_FIELD, class::FILL)}
                         data-test="help-search"
                         placeholder={l10n.text("help-search")}
                         title={l10n.text("help-search-hint")}
@@ -276,7 +277,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some("disabled"))}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some(class::DISABLED))}
                         data-test="help-search-clear"
                         disabled={empty}
                         onclick={onclear}
@@ -302,7 +303,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     .key(entry.id.clone())
                     .glyph(html! {
                         <icon
-                            name={entry.kind.icon()} class="menu-glyph"
+                            name={entry.kind.icon()} class={class::MENU_GLYPH}
                             aria-hidden="true"
                         />
                     })
@@ -328,10 +329,10 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     let pager = (!props.asked && pages.len() > 1).then(|| {
         html! {
-            <span class="segmented">
+            <span class={class::SEGMENTED}>
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index == 0).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index == 0).then_some(class::DISABLED))}
                     data-test="help-back"
                     disabled={index == 0}
                     onclick={turn(index.saturating_sub(1))}
@@ -340,13 +341,13 @@ pub(crate) fn Help(props: &Props) -> Html {
                     <icon name="arrow-left" />
                 </button>
 
-                <span class="help-position" data-test="help-position">
+                <span class={class::HELP_POSITION} data-test="help-position">
                     {format!("{}/{}", index + 1, pages.len())}
                 </span>
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index + 1 == pages.len()).then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, (index + 1 == pages.len()).then_some(class::DISABLED))}
                     data-test="help-next"
                     disabled={index + 1 == pages.len()}
                     onclick={turn(index + 1)}
@@ -371,17 +372,17 @@ pub(crate) fn Help(props: &Props) -> Html {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
             <div
                 ref={panel.clone()}
-                class={classes!(stack(Gap::Tight), "help-panel", props.asked.then_some("help-manual"))}
+                class={classes!(stack(Gap::Tight), class::HELP_PANEL, props.asked.then_some(class::HELP_MANUAL))}
             >
                 <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
                     <icon
-                        name={page.kind.icon()} class="help-header-glyph"
+                        name={page.kind.icon()} class={class::HELP_HEADER_GLYPH}
                         aria-hidden="true"
                     />
 
-                    <div class={classes!(stack(Gap::Tight), "fill")}>
-                        <h2 class="help-title" data-test="help-title">{page.title.clone()}</h2>
-                        <p class="help-kind">{l10n.text(page.kind.key())}</p>
+                    <div class={classes!(stack(Gap::Tight), class::FILL)}>
+                        <h2 class={class::HELP_TITLE} data-test="help-title">{page.title.clone()}</h2>
+                        <p class={class::HELP_KIND}>{l10n.text(page.kind.key())}</p>
                     </div>
 
                     <button
@@ -395,9 +396,9 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </button>
                 </div>
 
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "help-content", (!standing).then_some("folded"))}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::HELP_CONTENT, (!standing).then_some(class::FOLDED))}>
                     if search.is_some() || rail.is_some() {
-                        <div class={classes!(stack(Gap::Tight), "help-nav")}>
+                        <div class={classes!(stack(Gap::Tight), class::HELP_NAV)}>
                             {search}
                             {rail}
                         </div>
@@ -411,13 +412,13 @@ pub(crate) fn Help(props: &Props) -> Html {
                 <div class={plinth::action_row(false, false)}>
                     {pager}
 
-                    <span class="fill" />
+                    <span class={class::FILL} />
 
                     {done}
 
                     <button
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, "soft-field")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, class::SOFT_FIELD)}
                         data-test="help-later"
                         onclick={onclose}
                     >

@@ -5,6 +5,7 @@ use api::{ConfigField, RawTarget, SessionId, Style};
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{BarHost, Confirm, NameColour, Note, RelatedItem, RelatedToolbar, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -183,7 +184,7 @@ impl Component for SessionConfig {
         items.extend(self.related(ctx));
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
                     host={ctx.props().menus.clone()}
@@ -224,7 +225,7 @@ impl Component for SessionConfig {
                     "session-people-label",
                     "session-people-hint",
                     html! {
-                        <span class="form-hint session-people">
+                        <span class={classes!(class::FORM_HINT, class::SESSION_PEOPLE)}>
                             <icon name="users" />
                             <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
                         </span>

@@ -38,8 +38,8 @@ pub(crate) fn refocus_later(homes: Vec<Element>) {
             return;
         };
 
-        let target = if home.matches(".folder").unwrap_or(false) {
-            home.query_selector(".folder-toggle").ok().flatten()
+        let target = if home.matches(".livemix-folder").unwrap_or(false) {
+            home.query_selector(".livemix-folder-toggle").ok().flatten()
         } else {
             Some(home)
         };
@@ -58,7 +58,7 @@ pub(crate) fn refocus_later(homes: Vec<Element>) {
 pub(crate) fn homes_of(from: &Element) -> Vec<Element> {
     let mut homes = Vec::new();
 
-    if let Some(home) = from.closest(".folder, [tabindex]").ok().flatten() {
+    if let Some(home) = from.closest(".livemix-folder, [tabindex]").ok().flatten() {
         if let Some(outer) = home
             .parent_element()
             .and_then(|parent| parent.closest("[tabindex]").ok().flatten())
@@ -89,14 +89,19 @@ pub(crate) fn walk_rows(event: &web_sys::KeyboardEvent) -> bool {
     let key = event.key();
 
     let target = if key == "ArrowLeft" {
-        if from.matches(".folder-toggle").unwrap_or(false) {
+        if from.matches(".livemix-folder-toggle").unwrap_or(false) {
             return false;
         }
 
-        from.closest(".folder")
+        from.closest(".livemix-folder")
             .ok()
             .flatten()
-            .and_then(|folder| folder.query_selector(".folder-toggle").ok().flatten())
+            .and_then(|folder| {
+                folder
+                    .query_selector(".livemix-folder-toggle")
+                    .ok()
+                    .flatten()
+            })
     } else {
         let Some(rows) = from
             .closest("[data-rows]")
@@ -259,10 +264,15 @@ pub(crate) fn land(root: &Element, list: &str, up: &str, landing: &Landing) {
 
     let back = match landing {
         Landing::Inside => None,
-        Landing::Back(folder) => all(&format!("{list} .folder"))
+        Landing::Back(folder) => all(&format!("{list} .livemix-folder"))
             .into_iter()
             .find(|element| element.get_attribute("data-folder").as_deref() == Some(folder))
-            .and_then(|element| element.query_selector(".folder-toggle").ok().flatten())
+            .and_then(|element| {
+                element
+                    .query_selector(".livemix-folder-toggle")
+                    .ok()
+                    .flatten()
+            })
             .filter(drawn),
     };
 

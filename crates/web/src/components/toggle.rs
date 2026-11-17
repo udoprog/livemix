@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::{press, said};
 
 #[derive(Properties, PartialEq)]
@@ -57,8 +58,8 @@ pub(crate) fn toggle(props: &Props) -> Html {
             ref={props.node_ref.clone()}
             class={classes!(
                 props.class.clone(),
-                props.active.then_some("active"),
-                props.disabled.then_some("disabled"),
+                props.active.then_some(class::ACTIVE),
+                props.disabled.then_some(class::DISABLED),
             )}
             tabindex="0"
             data-test={props.test.clone()}

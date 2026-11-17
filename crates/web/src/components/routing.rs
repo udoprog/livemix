@@ -13,6 +13,7 @@ use plinth::{Align, Gap, Justify, PanelGround, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
@@ -639,31 +640,31 @@ fn published_name(global: &Global, row: Endpoints) -> Option<String> {
 /// is written on.
 fn drift(axis: RoutingAxis) -> &'static str {
     match axis {
-        RoutingAxis::From => "run-drift-x",
-        RoutingAxis::To => "run-drift-y",
+        RoutingAxis::From => class::RUN_DRIFT_X,
+        RoutingAxis::To => class::RUN_DRIFT_Y,
     }
 }
 
 /// An empty cell in the column of run heads, and one in the column of names.
 fn run_cell() -> Html {
-    html! { <section class="matrix-cell matrix-run" /> }
+    html! { <section class={classes!(class::MATRIX_CELL, class::MATRIX_RUN)} /> }
 }
 
 fn name_cell() -> Html {
-    html! { <section class="matrix-cell matrix-name" /> }
+    html! { <section class={classes!(class::MATRIX_CELL, class::MATRIX_NAME)} /> }
 }
 
 /// An empty cell in the column of presses, which is the third of the three the
 /// block of names is made of; see [`Routing::acts`].
 fn acts_cell() -> Html {
-    html! { <section class="matrix-cell matrix-acts" /> }
+    html! { <section class={classes!(class::MATRIX_CELL, class::MATRIX_ACTS)} /> }
 }
 
 /// A spacer among the heads, which are placed by the flow: a run with no head
 /// has none to stand over it, and the heads after it still have to land on their
 /// own columns.
 fn spacer() -> Html {
-    html! { <section class="matrix-cell" /> }
+    html! { <section class={class::MATRIX_CELL} /> }
 }
 
 /// One effect, and everything a matrix needs to draw both sides of it.
@@ -1819,7 +1820,7 @@ impl Component for Routing {
 
         let heads = Some(()).map(|()| {
             html! {
-                <section class="matrix-row">
+                <section class={class::MATRIX_ROW}>
                     {run_cell()}
                     {name_cell()}
                     {acts_cell()}
@@ -1831,7 +1832,7 @@ impl Component for Routing {
         });
 
         let corner = html! {
-            <section class="matrix-row">
+            <section class={class::MATRIX_ROW}>
                 {run_cell()}
                 {name_cell()}
 
@@ -1848,7 +1849,7 @@ impl Component for Routing {
         };
 
         let column_acts = html! {
-            <section class="matrix-row">
+            <section class={class::MATRIX_ROW}>
                 {self.axis_word(RoutingAxis::From)}
 
                 {for destinations.iter().map(|run| self.acts(ctx, run, RoutingAxis::To))}
@@ -1866,7 +1867,7 @@ impl Component for Routing {
                         .collect::<Vec<_>>();
 
                     html! {
-                        <section class="matrix-row">
+                        <section class={class::MATRIX_ROW}>
                             if index == 0 {
                                 {self.head(ctx, run, RoutingAxis::From)}
                             }
@@ -1889,7 +1890,7 @@ impl Component for Routing {
             .collect::<Vec<_>>();
 
         let ghost_row = html! {
-            <section class="matrix-row">
+            <section class={class::MATRIX_ROW}>
                 {self.add_ghost(ctx, RoutingAxis::From)}
                 {for (3..width).map(|_| spacer())}
             </section>
@@ -1905,7 +1906,7 @@ impl Component for Routing {
                 {self.filter_bar(ctx)}
 
                 <section
-                    class="matrix"
+                    class={class::MATRIX}
                     data-test="routing-matrix"
                     style={format!("grid-template-columns: repeat({width}, max-content);")}
                 >
@@ -2554,7 +2555,7 @@ impl Routing {
 
                 html! {
                     <section
-                        class="matrix-cell route"
+                        class={classes!(class::MATRIX_CELL, class::ROUTE)}
                         data-test={cell.test()}
                         data-control={address(cell)}
                         oncontextmenu={self.cell_press(ctx, row, port, channel)}
@@ -2572,7 +2573,7 @@ impl Routing {
 
                 html! {
                     <section
-                        class="matrix-cell route"
+                        class={classes!(class::MATRIX_CELL, class::ROUTE)}
                         data-test={cell.test()}
                         data-control={address(cell)}
                     >
@@ -2582,7 +2583,7 @@ impl Routing {
             }
             Crossing::Void(why) => html! {
                 <section
-                    class="matrix-cell route matrix-void"
+                    class={classes!(class::MATRIX_CELL, class::ROUTE, class::MATRIX_VOID)}
                     data-test="routing-void"
                     data-why={why}
                     title={self.l10n.text(why)}
@@ -2762,9 +2763,9 @@ impl Routing {
         html! {
             <section
                 class={classes!(
-                    "matrix-cell",
-                    "matrix-shade",
-                    matches!(axis, RoutingAxis::From).then_some("matrix-run"),
+                    class::MATRIX_CELL,
+                    class::MATRIX_SHADE,
+                    matches!(axis, RoutingAxis::From).then_some(class::MATRIX_RUN),
                 )}
                 style={format!("{grid} {}", run.style.port_style())}
                 data-test="routing-head"
@@ -2777,8 +2778,8 @@ impl Routing {
 
                 <run-name
                     class={classes!(
-                        "head-name",
-                        matches!(run.kind, RunKind::Device).then_some("graph-node"),
+                        class::HEAD_NAME,
+                        matches!(run.kind, RunKind::Device).then_some(class::GRAPH_NODE),
                     )}
                     title={run.name.clone()}
                     data-test={menu.is_some().then_some("routing-line-menu")}
@@ -2790,7 +2791,7 @@ impl Routing {
                     })}
                     onkeydown={pressable.then(press)}
                 >
-                    <span class={classes!("name", "run-drift", drift(axis))}>
+                    <span class={classes!(class::NAME, class::RUN_DRIFT, drift(axis))}>
                         {run.name.clone()}
                     </span>
                 </run-name>
@@ -2815,14 +2816,14 @@ impl Routing {
         Some(match turned {
             true => html! {
                 <Meter
-                    class="run-meter-column"
+                    class={class::RUN_METER_COLUMN}
                     sample_source={line.source}
                     channel={line.channel}
                     midi={line.signal.is_midi()} />
             },
             false => html! {
                 <LineMeter
-                    class="run-meter-line"
+                    class={class::RUN_METER_LINE}
                     target={Some(target)}
                     channel={line.channel}
                     midi={line.signal.is_midi()} />
@@ -2839,8 +2840,8 @@ impl Routing {
                 data-test="routing-line-menu"
                 oncontextmenu={self.menu_press(ctx, line.end)}
             >
-                <run-name class="run-band-name">
-                    <span class={classes!("name", "run-drift", drift(axis))}>
+                <run-name class={class::RUN_BAND_NAME}>
+                    <span class={classes!(class::NAME, class::RUN_DRIFT, drift(axis))}>
                         {line.label.clone()}
                     </span>
                 </run-name>
@@ -2860,16 +2861,16 @@ impl Routing {
         axis: RoutingAxis,
     ) -> Html {
         let (along, across) = match axis {
-            RoutingAxis::From => ("matrix-shade-column", "matrix-shade-row"),
-            RoutingAxis::To => ("matrix-shade-row", "matrix-shade-column"),
+            RoutingAxis::From => (class::MATRIX_SHADE_COLUMN, class::MATRIX_SHADE_ROW),
+            RoutingAxis::To => (class::MATRIX_SHADE_ROW, class::MATRIX_SHADE_COLUMN),
         };
 
         html! {
             <section
                 class={classes!(
-                    "matrix-cell",
-                    "matrix-shade",
-                    matches!(axis, RoutingAxis::From).then_some("matrix-name"),
+                    class::MATRIX_CELL,
+                    class::MATRIX_SHADE,
+                    matches!(axis, RoutingAxis::From).then_some(class::MATRIX_NAME),
                     along,
                     (index > 0).then_some(across),
                 )}
@@ -2916,14 +2917,14 @@ impl Routing {
 
         let (class, seam, style, stacked) = match axis {
             RoutingAxis::From => (
-                "matrix-acts",
-                "matrix-shade-column",
+                class::MATRIX_ACTS,
+                class::MATRIX_SHADE_COLUMN,
                 format!("grid-row: span {span}; {}", run.style.port_style()),
                 false,
             ),
             RoutingAxis::To => (
-                "matrix-acts matrix-acts-col",
-                "matrix-shade-row",
+                "livemix-matrix-acts livemix-matrix-acts-col",
+                class::MATRIX_SHADE_ROW,
                 format!("grid-column: span {span}; {}", run.style.port_style()),
                 true,
             ),
@@ -2931,7 +2932,7 @@ impl Routing {
 
         html! {
             <section
-                class={classes!("matrix-cell", class, "matrix-shade", seam)}
+                class={classes!(class::MATRIX_CELL, class, class::MATRIX_SHADE, seam)}
                 {style}
                 data-test="routing-actions"
                 data-axis={axis.test()}
@@ -2939,9 +2940,9 @@ impl Routing {
                 data-kind={run.kind.test()}
             >
                 <div class={classes!(
-                    "actions",
-                    "centered",
-                    stacked.then_some("stacked"),
+                    class::ACTIONS,
+                    class::CENTERED,
+                    stacked.then_some(class::STACKED),
                 )}>
                     {self.opener(ctx, run.channels)}
                     if let Some(second) = run.second {
@@ -2970,12 +2971,12 @@ impl Routing {
         };
 
         let side = match axis {
-            RoutingAxis::From => "matrix-kind-from",
-            RoutingAxis::To => "matrix-kind-to",
+            RoutingAxis::From => class::MATRIX_KIND_FROM,
+            RoutingAxis::To => class::MATRIX_KIND_TO,
         };
 
         html! {
-            <icon name={icon} class={classes!("matrix-kind", side)} aria-hidden="true" />
+            <icon name={icon} class={classes!(class::MATRIX_KIND, side)} aria-hidden="true" />
         }
     }
 
@@ -3037,9 +3038,9 @@ impl Routing {
         html! {
             <run-band
                 class={classes!(
-                    "effect",
-                    if post_fader { "post-fader" } else { "pre-fader" },
-                    (!enabled).then_some("bypassed"),
+                    class::EFFECT,
+                    if post_fader { class::POST_FADER } else { class::PRE_FADER },
+                    (!enabled).then_some(class::BYPASSED),
                 )}
                 {title}
                 role="button"
@@ -3050,7 +3051,7 @@ impl Routing {
                 onkeydown={press()}
             >
                 <InlineToggle
-                    class="run-effect-power"
+                    class={class::RUN_EFFECT_POWER}
                     test="routing-power"
                     control={engaged.to_string()}
                     pressed={enabled}
@@ -3058,7 +3059,7 @@ impl Routing {
                 >
                     <icon name="power" />
                 </InlineToggle>
-                <span class="name run-effect-name">{line.label.clone()}</span>
+                <span class={classes!(class::NAME, class::RUN_EFFECT_NAME)}>{line.label.clone()}</span>
                 <InlineToggle
                     test="routing-in-chain"
                     pressed={joined}
@@ -3156,7 +3157,7 @@ impl Routing {
                 on_close={link.callback(|()| Msg::CellMenu(None))}
             >
                 <MenuItem test="routing-cell-rules" {onclick}>
-                    <icon name={window.icon()} class="menu-glyph" aria-hidden="true" />
+                    <icon name={window.icon()} class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("routing-cell-rules")}</span>
                 </MenuItem>
             </ContextMenu>
@@ -3348,18 +3349,18 @@ impl Routing {
             >
                 if let Some(onclick) = only_effect {
                     <MenuItem test="routing-only-effect" {onclick}>
-                        <icon name="funnel" class="menu-glyph" aria-hidden="true" />
+                        <icon name="funnel" class={class::MENU_GLYPH} aria-hidden="true" />
                         <span>{self.l10n.text("routing-only-effect")}</span>
                     </MenuItem>
                 }
 
                 <MenuItem test="routing-line-config" onclick={settings}>
-                    <icon name="cog-6-tooth" class="menu-glyph" aria-hidden="true" />
+                    <icon name="cog-6-tooth" class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("routing-line-config")}</span>
                 </MenuItem>
                 if let Some((onclick, label, icon)) = rules {
                     <MenuItem test="routing-line-rules" {onclick}>
-                        <icon name={icon} class="menu-glyph" aria-hidden="true" />
+                        <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
                         <span>{label}</span>
                     </MenuItem>
                 }
@@ -3371,7 +3372,7 @@ impl Routing {
                         {onclick}
                     >
                         <icon
-                            name={WindowKind::MidiMonitor(None).icon()} class="menu-glyph"
+                            name={WindowKind::MidiMonitor(None).icon()} class={class::MENU_GLYPH}
                             aria-hidden="true"
                         />
                         <span>{self.l10n.text(match watched {
@@ -3387,7 +3388,7 @@ impl Routing {
                         {onclick}
                     >
                         <icon
-                            name={WindowKind::Inspector.icon()} class="menu-glyph"
+                            name={WindowKind::Inspector.icon()} class={class::MENU_GLYPH}
                             aria-hidden="true"
                         />
                         <span>{self.l10n.text("routing-line-inspect")}</span>
@@ -3401,7 +3402,7 @@ impl Routing {
                         node_ref={self.remove_anchor.clone()}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                     >
-                        <icon name="trash" class="menu-glyph danger" aria-hidden="true" />
+                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />
                         <span>{self.l10n.text("routing-line-remove")}</span>
                     </MenuItem>
                 }
@@ -3537,9 +3538,9 @@ impl Routing {
             html! {
                 <Toggle
                     class={classes!(
-                        "matrix-filter",
-                        shown.then_some("active"),
-                        empty.then_some("unreachable"),
+                        class::MATRIX_FILTER,
+                        shown.then_some(class::ACTIVE),
+                        empty.then_some(class::UNREACHABLE),
                     )}
                     test={which.test(axis)}
                     unreachable={empty}
@@ -3548,10 +3549,10 @@ impl Routing {
                     {onclick}
                 >
                     <icon
-                        name={which.icon()} class="matrix-filter-icon"
+                        name={which.icon()} class={class::MATRIX_FILTER_ICON}
                         aria-hidden="true"
                     />
-                    <span class="matrix-filter-name">
+                    <span class={class::MATRIX_FILTER_NAME}>
                         {self.l10n.text(which.short_key(axis))}
                     </span>
                 </Toggle>
@@ -3569,17 +3570,17 @@ impl Routing {
 
             html! {
                 <Toggle
-                    class={classes!("matrix-filter", shown.then_some("active"))}
+                    class={classes!(class::MATRIX_FILTER, shown.then_some(class::ACTIVE))}
                     test={which.test(axis)}
                     pressed={shown}
                     title={self.l10n.text(which.key())}
                     {onclick}
                 >
                     <icon
-                        name={which.icon()} class="matrix-filter-icon"
+                        name={which.icon()} class={class::MATRIX_FILTER_ICON}
                         aria-hidden="true"
                     />
-                    <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
+                    <span class={class::MATRIX_FILTER_NAME}>{self.l10n.text(which.short_key())}</span>
                 </Toggle>
             }
         };
@@ -3592,17 +3593,17 @@ impl Routing {
 
             html! {
                 <Toggle
-                    class={classes!("matrix-filter", shown.then_some("active"))}
+                    class={classes!(class::MATRIX_FILTER, shown.then_some(class::ACTIVE))}
                     test={which.test(axis)}
                     pressed={shown}
                     title={self.l10n.text(which.key())}
                     {onclick}
                 >
                     <icon
-                        name={which.icon()} class="matrix-filter-icon"
+                        name={which.icon()} class={class::MATRIX_FILTER_ICON}
                         aria-hidden="true"
                     />
-                    <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
+                    <span class={class::MATRIX_FILTER_NAME}>{self.l10n.text(which.short_key())}</span>
                 </Toggle>
             }
         };
@@ -3610,7 +3611,7 @@ impl Routing {
         let chip = |name: String, style: Style, glyph: Option<&'static str>, test: &'static str| {
             html! {
                 <span
-                    class={classes!("entity-tag", glyph.is_some().then_some("matrix-filter-effect"))}
+                    class={classes!(class::ENTITY_TAG, glyph.is_some().then_some(class::MATRIX_FILTER_EFFECT))}
                     style={style.port_style()}
                     data-test={test}
                     data-axis={axis.test()}
@@ -3618,10 +3619,10 @@ impl Routing {
                 >
                     if let Some(glyph) = glyph {
                         <icon
-                            name={glyph} class="matrix-filter-effect-icon"
+                            name={glyph} class={class::MATRIX_FILTER_EFFECT_ICON}
                             aria-hidden="true"
                         />
-                        <span class="matrix-filter-effect-name">{name}</span>
+                        <span class={class::MATRIX_FILTER_EFFECT_NAME}>{name}</span>
                     } else {
                         {name}
                     }
@@ -3653,14 +3654,14 @@ impl Routing {
             html! {
                 <button
                     type="button"
-                    class="matrix-filter matrix-filter-act"
+                    class={classes!(class::MATRIX_FILTER, class::MATRIX_FILTER_ACT)}
                     data-test="routing-clear-filter"
                     data-axis={axis.test()}
                     title={self.l10n.text("window-clear-filter")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Widen(axis))}
                 >
                     <icon
-                        name="backspace" class="matrix-filter-icon matrix-filter-act-icon"
+                        name="backspace" class={classes!(class::MATRIX_FILTER_ICON, class::MATRIX_FILTER_ACT_ICON)}
                         aria-hidden="true"
                     />
                 </button>
@@ -3678,17 +3679,17 @@ impl Routing {
                 data-test="routing-filters"
                 data-axis={axis.test()}
             >
-                <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
-                <div class="matrix-filter-set">
+                <span class={class::MATRIX_FILTER_GROUP_NAME}>{self.l10n.text(name)}</span>
+                <div class={class::MATRIX_FILTER_SET}>
                     {for RoutingOrigin::ALL.into_iter().map(&origin)}
                 </div>
-                <div class="matrix-filter-set">
-                    <span class="matrix-filter-set-name">
+                <div class={class::MATRIX_FILTER_SET}>
+                    <span class={class::MATRIX_FILTER_SET_NAME}>
                         {self.l10n.text("routing-show-devices-short")}
                     </span>
                     {signals()}
                 </div>
-                <div class="matrix-filter-set">
+                <div class={class::MATRIX_FILTER_SET}>
                     {for RoutingKind::ALL
                         .into_iter()
                         .filter(|&which| {
@@ -3808,26 +3809,26 @@ impl Routing {
         let (key, class, style, turned) = match axis {
             RoutingAxis::From => (
                 "matrix-from",
-                "matrix-axis-side",
+                class::MATRIX_AXIS_SIDE,
                 "grid-column: 1 / 3;",
                 None,
             ),
             RoutingAxis::To => (
                 "matrix-to",
-                "matrix-axis-col",
+                class::MATRIX_AXIS_COL,
                 "grid-row: span 2;",
-                Some("turned"),
+                Some(class::TURNED),
             ),
         };
 
         html! {
             <section
-                class={classes!("matrix-cell", "matrix-axis-cell", class)}
+                class={classes!(class::MATRIX_CELL, class::MATRIX_AXIS_CELL, class)}
                 {style}
                 data-test="routing-axis"
                 data-axis={axis.test()}
             >
-                <span class={classes!("matrix-axis", turned)}>{self.l10n.text(key)}</span>
+                <span class={classes!(class::MATRIX_AXIS, turned)}>{self.l10n.text(key)}</span>
             </section>
         }
     }
@@ -3838,13 +3839,13 @@ impl Routing {
 
         let (class, test, hint, style) = match axis {
             RoutingAxis::From => (
-                "matrix-cell matrix-name matrix-ghost",
+                "livemix-matrix-cell livemix-matrix-name livemix-matrix-ghost",
                 "routing-add-from",
                 self.l10n.text("routing-add-input"),
                 "grid-column: 1 / 4;",
             ),
             RoutingAxis::To => (
-                "matrix-cell matrix-col matrix-ghost",
+                "livemix-matrix-cell matrix-col livemix-matrix-ghost",
                 "routing-add-to",
                 self.l10n.text("routing-add-output"),
                 "grid-row: span 3;",
@@ -3895,7 +3896,7 @@ impl Routing {
                         Msg::AddPort(direction, api::Signal::Audio)
                     })}
                 >
-                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{port}</span>
                 </MenuItem>
                 <MenuItem
@@ -3904,7 +3905,7 @@ impl Routing {
                         Msg::AddPort(direction, api::Signal::Midi)
                     })}
                 >
-                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("routing-add-midi")}</span>
                 </MenuItem>
                 <MenuItem
@@ -3913,7 +3914,7 @@ impl Routing {
                         Msg::AddBus(api::Signal::Audio)
                     })}
                 >
-                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("routing-add-bus")}</span>
                 </MenuItem>
                 <MenuItem
@@ -3922,7 +3923,7 @@ impl Routing {
                         Msg::AddBus(api::Signal::Midi)
                     })}
                 >
-                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("routing-add-midi-bus")}</span>
                 </MenuItem>
             </ContextMenu>

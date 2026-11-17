@@ -1,5 +1,4 @@
 mod app;
-mod classes;
 mod colours;
 mod components;
 mod ctx;
@@ -31,6 +30,16 @@ use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use crate::app::App;
 
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
+
+#[allow(
+    dead_code,
+    reason = "a class written in a string of several, or built at runtime, leaves its constant unused"
+)]
+mod class {
+    include!(concat!(env!("OUT_DIR"), "/classes.rs"));
+}
+
+const STYLESHEET: &str = include_str!(concat!(env!("OUT_DIR"), "/style.css"));
 
 fn main() {
     console_error_panic_hook::set_once();

@@ -5,6 +5,7 @@
 use api::SessionId;
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::Listener;
@@ -156,26 +157,26 @@ impl Component for SessionSelector {
 
             html! {
                 <menu-identity
-                    class={classes!("session-option", active.then_some("active"))}
+                    class={classes!(class::SESSION_OPTION, active.then_some(class::ACTIVE))}
                     key={session_id}
                     style={session.style.port_style()}
                 >
                     <MenuItem
-                        class={classes!("session-item", "session-join")}
+                        class={classes!(class::SESSION_ITEM, class::SESSION_JOIN)}
                         lead=true
                         {active}
                         onclick={onjoin}
                     >
-                        <span class="session-name session-join-name">{name(session)}</span>
+                        <span class={classes!(class::SESSION_NAME, class::SESSION_JOIN_NAME)}>{name(session)}</span>
                         {self.people(presence.get(&session_id).copied().unwrap_or(0), false)}
                     </MenuItem>
                     <MenuItem
-                        class={classes!("session-item", "session-configure")}
+                        class={classes!(class::SESSION_ITEM, class::SESSION_CONFIGURE)}
                         test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
                     >
-                        <icon name={WindowKind::Session.icon()} class="menu-glyph" />
+                        <icon name={WindowKind::Session.icon()} class={class::MENU_GLYPH} />
                     </MenuItem>
                 </menu-identity>
             }
@@ -187,13 +188,13 @@ impl Component for SessionSelector {
             <>
                 <button
                     ref={self.anchor.clone()}
-                    class="session-select clickable"
+                    class={classes!(class::SESSION_SELECT, class::CLICKABLE)}
                     style={joined_style}
                     title={self.l10n.text("session-select-hint")}
                     data-test="session-select"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::Toggle(true))}
                 >
-                    <span class="session-name">
+                    <span class={class::SESSION_NAME}>
                         {joined
                             .map(name)
                             .unwrap_or_else(|| self.l10n.text("session-unnamed").into())}
@@ -205,7 +206,7 @@ impl Component for SessionSelector {
                     <ContextMenu
                         icon="rectangle-stack"
                         prompt={self.l10n.text("session-prompt")}
-                        class="session-menu"
+                        class={class::SESSION_MENU}
                         anchor={self.anchor.clone()}
                         on_close={ctx.link().callback(|()| Msg::Toggle(false))}
                     >
@@ -221,7 +222,7 @@ impl Component for SessionSelector {
                                 test="session-add"
                                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
                             >
-                                <icon name="plus" class="menu-glyph session-add-glyph" />
+                                <icon name="plus" class={classes!(class::MENU_GLYPH, class::SESSION_ADD_GLYPH)} />
                                 <span>{self.l10n.text("session-add")}</span>
                             </MenuItem>
                         </menu-group>
@@ -248,10 +249,10 @@ impl SessionSelector {
 
         html! {
             <span
-                class={classes!("session-people", hinted.then_some("hinted"))}
+                class={classes!(class::SESSION_PEOPLE, hinted.then_some(class::HINTED))}
                 title={self.l10n.msg("session-people", &args([("count", count)]))}
             >
-                <icon name="users" class="menu-glyph" />
+                <icon name="users" class={class::MENU_GLYPH} />
                 <span>{count.to_string()}</span>
             </span>
         }

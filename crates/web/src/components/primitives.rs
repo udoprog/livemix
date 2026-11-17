@@ -1,12 +1,13 @@
 //! The shared structures above `<row>`/`<column>`: a section head, a
 //! selection bar and a well, each with its modifiers.
 
+use crate::class;
 use yew::prelude::*;
 
 /// A group of a band's controls that holds blocks: they stand bare in the
 /// band rather than as a segmented row.
 pub(crate) fn band_part(ruled: bool) -> Classes {
-    classes!(plinth::toolbar_part(ruled), "band-part")
+    classes!(plinth::toolbar_part(ruled), class::BAND_PART)
 }
 
 /// The line over a section: its title, an optional detail standing at the end
@@ -26,8 +27,8 @@ impl SectionHead {
     /// end.
     pub(crate) fn title_classes(&self) -> Classes {
         classes!(
-            "section-head-title",
-            self.detail.is_none().then_some("fill")
+            class::SECTION_HEAD_TITLE,
+            self.detail.is_none().then_some(class::FILL)
         )
     }
 
@@ -36,12 +37,12 @@ impl SectionHead {
 
         let detail = self.detail.map(|detail| {
             html! {
-                <span class="section-head-detail" data-test="section-head-detail">{detail}</span>
+                <span class={class::SECTION_HEAD_DETAIL} data-test="section-head-detail">{detail}</span>
             }
         });
 
         html! {
-            <div class={classes!("section-head", self.inset.then_some("inset"))} data-test={self.test}>
+            <div class={classes!(class::SECTION_HEAD, self.inset.then_some(class::INSET))} data-test={self.test}>
                 <span class={title}>{self.title}</span>
                 {detail}
                 {self.actions}
@@ -89,7 +90,7 @@ impl Well {
     }
 
     pub(crate) fn classes(self) -> Classes {
-        classes!("well", self.scroll.then_some("scroll"))
+        classes!(class::WELL, self.scroll.then_some(class::SCROLL))
     }
 }
 
@@ -100,18 +101,27 @@ mod tests {
     #[test]
     fn section_head_title_fills_without_a_detail() {
         let head = SectionHead::default();
-        assert_eq!(head.title_classes().to_string(), "section-head-title fill");
+        assert_eq!(
+            head.title_classes().to_string(),
+            "livemix-section-head-title livemix-fill"
+        );
 
         let head = SectionHead {
             detail: Some(html! { "3" }),
             ..SectionHead::default()
         };
-        assert_eq!(head.title_classes().to_string(), "section-head-title");
+        assert_eq!(
+            head.title_classes().to_string(),
+            "livemix-section-head-title"
+        );
     }
 
     #[test]
     fn well_modifiers() {
-        assert_eq!(Well::new().classes().to_string(), "well");
-        assert_eq!(Well::new().scroll().classes().to_string(), "well scroll");
+        assert_eq!(Well::new().classes().to_string(), "livemix-well");
+        assert_eq!(
+            Well::new().scroll().classes().to_string(),
+            "livemix-well livemix-scroll"
+        );
     }
 }

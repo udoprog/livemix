@@ -10,6 +10,7 @@ use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, Place, Places, PluginPicker, Readout,
@@ -1958,7 +1959,7 @@ impl Component for Strip {
 
         let link_row = look.linked.map(|linked| {
             Block::new(
-                "link",
+                class::LINK,
                 "strip-link",
                 self.l10n.text(if linked {
                     "strip-unlink-hint"
@@ -1983,7 +1984,7 @@ impl Component for Strip {
 
         let connected_block = look.connected.map(|connected| {
             Block::new(
-                "strip-connected",
+                class::STRIP_CONNECTED,
                 "strip-connected",
                 connected_hint(connected),
             )
@@ -2010,7 +2011,7 @@ impl Component for Strip {
             html! {
                 <icon
                     name="link-slash"
-                    class="strip-disconnected"
+                    class={class::STRIP_DISCONNECTED}
                     data-test="strip-disconnected"
                     role="img"
                     aria-label={self.l10n.text("strip-disconnected")}
@@ -2020,7 +2021,7 @@ impl Component for Strip {
         });
 
         let shown_press = look.shown.map(|shown| StripPress {
-            purpose: "strip-eye",
+            purpose: class::STRIP_EYE,
             test: "strip-shown",
             on_strip: "strip-edit-shown",
             icon: if shown { "eye" } else { "eye-slash" },
@@ -2038,7 +2039,7 @@ impl Component for Strip {
         });
 
         let remove_press = look.removable.then(|| StripPress {
-            purpose: "remove",
+            purpose: class::REMOVE,
             test: "strip-remove",
             on_strip: "strip-edit-remove",
             icon: "trash",
@@ -2056,7 +2057,7 @@ impl Component for Strip {
         let go = |place: Place| link.callback(move |_: MouseEvent| Msg::Go(place));
 
         let config_press = StripPress {
-            purpose: "strip-press",
+            purpose: class::STRIP_PRESS,
             test: places.settings.test(),
             on_strip: "strip-edit-config",
             icon: places.settings.icon(),
@@ -2104,7 +2105,7 @@ impl Component for Strip {
                     .map(|press| press.block().anchor(self.strip_remove_anchor.clone())),
             );
 
-            block_row_of(blocks, classes!("strip-edit-presses"))
+            block_row_of(blocks, classes!(class::STRIP_EDIT_PRESSES))
         });
 
         let receives = look.receives.map(|enabled| {
@@ -2157,11 +2158,11 @@ impl Component for Strip {
                 nothing_reaches.clone().into()
             };
 
-            Block::new("plugins", "plugins", title)
+            Block::new(class::PLUGINS, "plugins", title)
                 .body(html! {
                     <>
                         <span>{self.l10n.text("strip-fx-label")}</span>
-                        <span class="plugin-count">{count}</span>
+                        <span class={class::PLUGIN_COUNT}>{count}</span>
                     </>
                 })
                 .pressed(look.plugins_open && hosts_chain)
@@ -2170,7 +2171,7 @@ impl Component for Strip {
         });
 
         let switches = look.fader.map(|fader| {
-            let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
+            let mute = Block::new(class::MUTE, "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
                 .address(
@@ -2182,7 +2183,7 @@ impl Component for Strip {
                 )
                 .onclick(presses.mute.clone());
 
-            let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
+            let solo = Block::new(class::SOLO, "solo", self.l10n.text("strip-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(fader.solo)
                 .address(
@@ -2204,7 +2205,7 @@ impl Component for Strip {
                 nothing_reaches.clone()
             };
 
-            Block::new("record", "strip-arm", title)
+            Block::new(class::RECORD, "strip-arm", title)
                 .icon("record-circle")
                 .pressed(record && usable)
                 .unavailable(!usable)
@@ -2227,7 +2228,7 @@ impl Component for Strip {
                 nothing_reaches.clone()
             };
 
-            let block = Block::new("analyze", "analyze", title)
+            let block = Block::new(class::ANALYZE, "analyze", title)
                 .icon("chart-bar")
                 .pressed(look.analyze && live)
                 .address(
@@ -2256,7 +2257,7 @@ impl Component for Strip {
                     disabled={!usable}
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
-                    class="menu-select"
+                    class={class::MENU_SELECT}
                     soft=false
                     onchange={presses.set_meter.clone()} />
             }
@@ -2270,7 +2271,7 @@ impl Component for Strip {
                     menu_headed=false
                     disabled={!usable}
                     test="source-tap"
-                    class="menu-select"
+                    class={class::MENU_SELECT}
                     soft=false
                     onchange={presses.set_source.clone()} />
             }
@@ -2290,20 +2291,20 @@ impl Component for Strip {
                         })}
                         disabled={!usable}
                         address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
-                        purpose="meter-tap"
+                        purpose={class::METER_TAP}
                         onchange={presses.set_meter.clone()} />
                 }
             });
 
             html! {
-                <block-row class="segmented menu-row">
+                <block-row class={classes!(class::SEGMENTED, class::MENU_ROW)}>
                     {meter}
                     <TapSelect
                         current={source}
                         prompt={source_prompt.clone()}
                         help={self.l10n.text("strip-source-tap-hint")}
                         disabled={!usable}
-                        purpose="source-tap"
+                        purpose={class::SOURCE_TAP}
                         onchange={presses.set_source.clone()} />
                 </block-row>
             }
@@ -2365,9 +2366,9 @@ impl Component for Strip {
                 );
 
                 let side = if plugin.post_fader {
-                    "post-fader"
+                    class::POST_FADER
                 } else {
-                    "pre-fader"
+                    class::PRE_FADER
                 };
 
                 let ondragstart = link.callback(move |event: DragEvent| {
@@ -2400,8 +2401,8 @@ impl Component for Strip {
                         key={format!("{id}")}
                         class={classes!(
                             side,
-                            (!enabled).then_some("bypassed"),
-                            (lifted == Some(id)).then_some("dragging"),
+                            (!enabled).then_some(class::BYPASSED),
+                            (lifted == Some(id)).then_some(class::DRAGGING),
                         )}
                         {title}
                         role="button"
@@ -2418,7 +2419,7 @@ impl Component for Strip {
                     >
                         if adding {
                             <InlineToggle
-                                class="chain-remove chain-slot-glyph"
+                                class={classes!(class::CHAIN_REMOVE, class::CHAIN_SLOT_GLYPH)}
                                 test="plugin-remove"
                                 title={self.l10n.text("config-remove")}
                                 onclick={onremove}
@@ -2427,7 +2428,7 @@ impl Component for Strip {
                             </InlineToggle>
                         } else {
                             <InlineToggle
-                                class="chain-power chain-slot-glyph"
+                                class={classes!(class::CHAIN_POWER, class::CHAIN_SLOT_GLYPH)}
                                 control={power.to_string()}
                                 pressed={enabled}
                                 onclick={onpower}
@@ -2435,7 +2436,7 @@ impl Component for Strip {
                                 <icon name="power" />
                             </InlineToggle>
                         }
-                        <span class="chain-name">{plugin.tag.clone()}</span>
+                        <span class={class::CHAIN_NAME}>{plugin.tag.clone()}</span>
                     </chain-slot>
                 }
             };
@@ -2479,12 +2480,12 @@ impl Component for Strip {
                 html! {
                     <chain-drop
                         class={classes!(
-                            if insertion.is_post_fader() { "post-fader" } else { "pre-fader" },
-                            aimed.map(|_| "target"),
+                            if insertion.is_post_fader() { class::POST_FADER } else { class::PRE_FADER },
+                            aimed.map(|_| class::TARGET),
                             aimed
                                 .filter(|over| over.transfer == Transfer::Copy)
-                                .map(|_| "copying"),
-                            picking.then_some("picking"),
+                                .map(|_| class::COPYING),
+                            picking.then_some(class::PICKING),
                         )}
                         ref={if picking { self.add_anchor.clone() } else { Default::default() }}
                         title={adding.then(|| self.l10n.msg("fx-add-here", &args([
@@ -2504,7 +2505,7 @@ impl Component for Strip {
                         data-test="plugin-drop-zone"
                     >
                         if adding {
-                            <icon name="plus" class="chain-add" aria-hidden="true" />
+                            <icon name="plus" class={class::CHAIN_ADD} aria-hidden="true" />
                         }
                     </chain-drop>
                 }
@@ -2513,11 +2514,11 @@ impl Component for Strip {
             // The fader's marker is held to what a plugin's slot has room for:
             // a glyph of the same size and a three-letter tag beside it.
             let fader = html! {
-                <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")} data-test="chain-fader">
-                    <span class="chain-slot-glyph" aria-hidden="true">
+                <chain-slot class={class::CHAIN_FADER} title={self.l10n.text("strip-chain-fader-hint")} data-test="chain-fader">
+                    <span class={class::CHAIN_SLOT_GLYPH} aria-hidden="true">
                         <icon name="adjustments-vertical" />
                     </span>
-                    <span class="chain-name">{self.l10n.text("strip-chain-fader-tag")}</span>
+                    <span class={class::CHAIN_NAME}>{self.l10n.text("strip-chain-fader-tag")}</span>
                 </chain-slot>
             };
 
@@ -2568,9 +2569,9 @@ impl Component for Strip {
                 <>
                     <div class={classes!(
                         stack(Gap::None),
-                        "chain",
-                        self.carry.is_carrying().then_some("dragging"),
-                        adding.then_some("adding"),
+                        class::CHAIN,
+                        self.carry.is_carrying().then_some(class::DRAGGING),
+                        adding.then_some(class::ADDING),
                     )}>
                         {for rail}
                     </div>
@@ -2578,17 +2579,19 @@ impl Component for Strip {
                 </>
             }
         } else {
-            html! { <div class={classes!(stack(Gap::None), "chain", "empty")} /> }
+            html! { <div class={classes!(stack(Gap::None), class::CHAIN, class::EMPTY)} /> }
         };
 
         let classes = classes!(
             match look.reorder {
-                Some(Reorder::Source) => Some("dragging"),
-                Some(Reorder::Target) => Some("drop-target"),
+                Some(Reorder::Source) => Some(class::DRAGGING),
+                Some(Reorder::Target) => Some(class::DROP_TARGET),
                 Some(Reorder::Idle) | None => None,
             },
-            look.shown.is_some_and(|shown| !shown).then_some("hidden"),
-            (look.connected == Some(false)).then_some("disconnected"),
+            look.shown
+                .is_some_and(|shown| !shown)
+                .then_some(class::HIDDEN),
+            (look.connected == Some(false)).then_some(class::DISCONNECTED),
         );
 
         let name_band = {
@@ -2737,7 +2740,7 @@ impl Component for Strip {
         let knobs = (look.trim.is_some() || look.output_gain.is_some() || look.balance.is_some())
             .then(|| {
                 html! {
-                    <block-row class="segmented menu-knobs">
+                    <block-row class={classes!(class::SEGMENTED, class::MENU_KNOBS)}>
                         {trim(true)}
                         {output_gain(true)}
                         {balance(true)}
@@ -2769,7 +2772,7 @@ impl Component for Strip {
                     );
 
                     Block::new(
-                        "polarity",
+                        class::POLARITY,
                         "polarity",
                         if usable {
                             AttrValue::from(title)
@@ -2848,7 +2851,7 @@ impl Component for Strip {
                     on_close={presses.close_plugin_menu.clone()}
                 >
                     <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
-                        <icon name="trash" class="menu-glyph danger" />
+                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
                         <span>{self.l10n.text("fx-remove")}</span>
                     </MenuItem>
                 </ContextMenu>
@@ -2856,7 +2859,7 @@ impl Component for Strip {
         });
 
         let glyph_bar = html! {
-            <menu-group class="segmented">
+            <menu-group class={class::SEGMENTED}>
                 {for record.clone().map(Block::render)}
                 {config_press.row().render()}
                 {raw}
@@ -2874,17 +2877,20 @@ impl Component for Strip {
                 <div class={stack(Gap::None)} data-test="readouts">
                     <MidiReadout
                         sample_source={target.sample()}
-                        class={classes!("strip-reading", (!signal).then_some("unavailable"))} />
+                        class={classes!(class::STRIP_READING, (!signal).then_some(class::UNAVAILABLE))} />
                 </div>
             })
         } else if look.fader.is_some() {
             // The level is a setting and greys with the fader it belongs to;
             // the peak is a measurement and needs a signal to measure, which a
             // DCA does not have at all.
-            let unset = classes!("strip-reading", (!usable).then_some("unavailable"));
+            let unset = classes!(
+                class::STRIP_READING,
+                (!usable).then_some(class::UNAVAILABLE)
+            );
             let unread = classes!(
-                "strip-reading",
-                (!signal || !usable).then_some("unavailable")
+                class::STRIP_READING,
+                (!signal || !usable).then_some(class::UNAVAILABLE)
             );
 
             Some(html! {
@@ -2892,7 +2898,7 @@ impl Component for Strip {
                     <ValueField<u32>
                         test="position"
                         class={unset}
-                        field_class="strip-value"
+                        field_class={class::STRIP_VALUE}
                         disabled={!usable}
                         title={match usable {
                             true => self.l10n.text("strip-gain-unity"),
@@ -2918,14 +2924,14 @@ impl Component for Strip {
 
         let controls = html! {
             <controls>
-                <meters class={classes!((look.channels < 2).then_some("mono"))}>
+                <meters class={classes!((look.channels < 2).then_some(class::MONO))}>
                     if look.audio_meter {
                         { for (0..look.channels.max(1)).map(|channel| html! {
                             <Meter
                                 sample_source={target.sample()}
                                 channel={channel}
                                 midi=false
-                                class={classes!((!signal).then_some("unavailable"))} />
+                                class={classes!((!signal).then_some(class::UNAVAILABLE))} />
                         }) }
                     }
 
@@ -2934,7 +2940,7 @@ impl Component for Strip {
                             sample_source={target.sample()}
                             channel={0usize}
                             midi=true
-                            class={classes!((!signal).then_some("unavailable"))} />
+                            class={classes!((!signal).then_some(class::UNAVAILABLE))} />
                     }
                 </meters>
 
@@ -2972,18 +2978,18 @@ impl Component for Strip {
                 },
                 StripWidget::Chain => chain.clone(),
                 StripWidget::Switches => {
-                    block_row_of(switches.clone()?, classes!("strip-switches"))
+                    block_row_of(switches.clone()?, classes!(class::STRIP_SWITCHES))
                 }
                 StripWidget::Arm => block_row([record.clone()?]),
                 StripWidget::Polarity if polarity.is_empty() => return None,
                 StripWidget::Polarity => menu_row_middle(polarity.clone()),
                 StripWidget::Trim => html! {
-                    <block-row class="segmented">
+                    <block-row class={class::SEGMENTED}>
                         {trim(false).or_else(|| output_gain(false))?}
                     </block-row>
                 },
                 StripWidget::Balance => html! {
-                    <block-row class="segmented">{balance(false)?}</block-row>
+                    <block-row class={class::SEGMENTED}>{balance(false)?}</block-row>
                 },
                 StripWidget::Fader => html! {
                     <>
@@ -3020,7 +3026,7 @@ impl Component for Strip {
                     // The chain hangs from its FX row with no gap between them.
                     let gap = if widget == StripWidget::Chain { Gap::None } else { Gap::Tight };
                     cells.push(
-                        html! { <div class={classes!(stack(gap), "strip-cell")}>{drawn}</div> },
+                        html! { <div class={classes!(stack(gap), class::STRIP_CELL)}>{drawn}</div> },
                     );
                 }
 
@@ -3029,7 +3035,7 @@ impl Component for Strip {
                 }
 
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strip-row", adding.then_some("adding"))} data-grow={grow}>{for cells}</div>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIP_ROW, adding.then_some(class::ADDING))} data-grow={grow}>{for cells}</div>
                 }
             })
             .collect::<Vec<_>>();
@@ -3136,7 +3142,7 @@ impl Component for Strip {
                 if look.editing {
                     <strip-grip
                         ref={self.grip.clone()}
-                        class={classes!(self.resize.is_some().then_some("active"))}
+                        class={classes!(self.resize.is_some().then_some(class::ACTIVE))}
                         data-test="strip-resize"
                         title={self.l10n.msg(
                             "strip-resize",

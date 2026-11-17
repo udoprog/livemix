@@ -398,7 +398,9 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
 
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 1)
+        .await?;
 
     driver
         .wait_until("the take to hold more than a beat of audio", async || {
@@ -429,7 +431,7 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
 
     ensure!(
         driver
-            .find_all(By::Css(&format!("{TAKE}.recording")))
+            .find_all(By::Css(&format!("{TAKE}.livemix-recording")))
             .await?
             .len()
             == 1,
@@ -463,7 +465,9 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
         .await?;
 
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver
         .wait_until_within(
@@ -849,13 +853,13 @@ pub async fn the_take_players_scroll_survives_moving_its_window(
 ) -> Result<()> {
     const TAKE_RATE: u32 = 48_000;
     const FRAMES: u64 = TAKE_RATE as u64 * 20;
-    const TITLE: &str = "[data-window='player'] .window-title";
-    const FLOATING: &str = "[data-window='player'].window-floating";
+    const TITLE: &str = "[data-window='player'] .livemix-window-title";
+    const FLOATING: &str = "[data-window='player'].livemix-window-floating";
     const SCROLL: &str = "[data-test='take-player-scroll']";
     const TRACK: &str = "[data-test='take-player-track']";
     const ZOOM_IN: &str = "[data-test='take-player-zoom-in']";
-    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
-    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
+    const LEFT_DROP: &str = ".livemix-window-dock-left .livemix-window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".livemix-window-dock-left [data-window='player']";
 
     async fn scrolled_to_end(driver: &TestDriver) -> Result<bool> {
         let scroll = driver.find_one_by(SCROLL).await?;
@@ -918,7 +922,11 @@ pub async fn the_take_players_scroll_survives_moving_its_window(
         })
         .await?;
 
-    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let row = driver
+        .find_one_by(".livemix-workspace-row")
+        .await?
+        .rect()
+        .await?;
     let title = driver.find_one_by(TITLE).await?;
     let from = title.rect().await?.icenter();
     let middle = (
@@ -969,10 +977,12 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
     // Select's own rows -- ChoiceBar's always-on-page grid-spacing row reuses
     // it too, and an unscoped selector picks those up as well.
     const BUS_OPTION: &str = "menu [data-test='select-option']";
-    const BUS_OPTION_OTHER: &str = "menu [data-test='select-option']:not(.active)";
+    const BUS_OPTION_OTHER: &str = "menu [data-test='select-option']:not(.livemix-active)";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Mixer").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -1041,10 +1051,12 @@ pub async fn a_take_player_can_play_into_an_output_port(
     // Scoped under `menu`: `data-test='select-option'` is not unique to a
     // Select's own rows -- ChoiceBar's always-on-page grid-spacing row reuses
     // it too, and an unscoped selector picks those up as well.
-    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.livemix-active)";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     // `import_take_of` already brought up one lane, and with it the one
     // input port that taps -- so this is the desk's second port, not its
@@ -1117,7 +1129,9 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
     const FEED_NOTE: &str = "[data-test='take-player-feed-deaf']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Tracks").await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
@@ -1216,7 +1230,9 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
         |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Tracks").await?;
     driver.find_one_by(TAKE).await?.context_click().await?;
@@ -1345,7 +1361,9 @@ pub async fn a_players_state_survives_a_page_reload(
 
     ensure_take_plays(TAKE_RATE)?;
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Tracks").await?;
     driver.find_one_by(TAKE).await?.context_click().await?;
@@ -1423,7 +1441,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
     const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
     const OPTION: &str = "menu [data-test='select-option']";
-    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.livemix-active)";
     let feed_option =
         |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
@@ -1435,11 +1453,15 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     // them, which would otherwise read as a frozen or reset clock rather
     // than what it actually is: nothing left to advance.
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 30).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
     export_import(driver, &second, 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Mixer").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -1788,10 +1810,10 @@ pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
+    const CLOCK: &str = "toolbar .livemix-transport [data-test='transport-clock']";
     const GRID_SPACING: &str = "[data-test='grid-spacing']";
-    const MENU: &str = "menu:not(.page-menu)";
-    const CATCHER: &str = ".context-catcher";
+    const MENU: &str = "menu:not(.livemix-page-menu)";
+    const CATCHER: &str = ".livemix-context-catcher";
 
     driver.wait_page("page-mix").await?;
 
@@ -1820,14 +1842,14 @@ pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const TITLE: &str = "[data-window='player'] .window-title";
-    const LONE_TITLE: &str = "[data-window='player'] .window-title-lone";
-    const FLOATING: &str = "[data-window='player'].window-floating";
-    const RESIZE: &str = "[data-window='player'] .window-resize-south-east";
-    const EDIT_IN_RIGHT_DOCK: &str = ".window-dock-right [data-window='config']";
-    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
-    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
-    const PLAYER_EMPTY: &str = "[data-window='player'] .player-empty";
+    const TITLE: &str = "[data-window='player'] .livemix-window-title";
+    const LONE_TITLE: &str = "[data-window='player'] .livemix-window-title-lone";
+    const FLOATING: &str = "[data-window='player'].livemix-window-floating";
+    const RESIZE: &str = "[data-window='player'] .livemix-window-resize-south-east";
+    const EDIT_IN_RIGHT_DOCK: &str = ".livemix-window-dock-right [data-window='config']";
+    const LEFT_DROP: &str = ".livemix-window-dock-left .livemix-window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".livemix-window-dock-left [data-window='player']";
+    const PLAYER_EMPTY: &str = "[data-window='player'] .livemix-player-empty";
 
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
@@ -1877,7 +1899,11 @@ pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
 
     driver.snapshot("take-player-resized").await?;
 
-    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let row = driver
+        .find_one_by(".livemix-workspace-row")
+        .await?
+        .rect()
+        .await?;
     let title = driver.find_one_by(TITLE).await?;
     let from = title.rect().await?.icenter();
     let middle = (
@@ -1944,7 +1970,9 @@ pub async fn the_take_players_playlist_is_added_to_loaded_from_and_removed_from(
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
     export_import(driver, &second, 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-player").await?;
     driver.wait_count(EMPTY, 1).await?;
@@ -2041,7 +2069,9 @@ pub async fn the_take_players_playlist_is_reordered_from_the_keyboard(
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
     export_import(driver, &second, 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-player").await?;
 
@@ -2144,7 +2174,9 @@ pub async fn the_take_player_skips_to_the_previous_and_next_playlist_row(
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 3)?;
     export_import(driver, &second, 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-player").await?;
 
@@ -2232,14 +2264,16 @@ pub async fn the_space_bar_plays_and_pauses_the_focused_player(
     const LOAD: &str = "[data-test='take-playlist-load']";
     const WAVEFORM: &str = "[data-test='take-player-waveform']";
     const IDENTITY: &str = "[data-window='player'] [data-test='take-player-recording']";
-    const TRANSPORT_PLAY: &str = ".toolbar-transport [data-test='play']";
+    const TRANSPORT_PLAY: &str = ".livemix-toolbar-transport [data-test='play']";
 
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
 
     driver.set_window_size(1600, 900).await?;
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 20).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-player").await?;
 
@@ -2339,7 +2373,9 @@ pub async fn a_library_pick_leaves_the_player_alone(
 
     driver.set_window_size(1600, 900).await?;
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
@@ -2477,7 +2513,9 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     driver.set_window_size(1600, 900).await?;
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
@@ -2527,13 +2565,13 @@ pub async fn a_library_recording_plays_in_the_take_player(
     driver.wait_count(PLAYER_WINDOW, 1).await?;
     driver
         .wait_count(
-            "[data-test='library-play'][disabled][aria-busy='true'] .library-spinner",
+            "[data-test='library-play'][disabled][aria-busy='true'] .livemix-library-spinner",
             1,
         )
         .await?;
     driver
         .wait_count(
-            "[data-test='take-player-play'][disabled][aria-busy='true'] .action-spinner",
+            "[data-test='take-player-play'][disabled][aria-busy='true'] .livemix-action-spinner",
             1,
         )
         .await?;
@@ -2700,7 +2738,9 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
     export_import(driver, &second, 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.open_window("toolbar-player").await?;
     driver.wait_count(PLAY_THROUGH, 1).await?;
@@ -2853,7 +2893,9 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     const OPTION: &str = "menu [data-test='select-option']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Mixer").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -2965,20 +3007,22 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const TITLE: &str = "[data-window='player'] .window-title";
-    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
-    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
+    const TITLE: &str = "[data-window='player'] .livemix-window-title";
+    const LEFT_DROP: &str = ".livemix-window-dock-left .livemix-window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".livemix-window-dock-left [data-window='player']";
     const PLAYER_BUS: &str = "[data-test='take-player-bus']";
     const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const OPTION: &str = "menu [data-test='select-option']";
-    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.livemix-active)";
     let feed_option =
         |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     driver.set_window_size(1600, 900).await?;
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Mixer").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -2996,7 +3040,11 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     // `the_take_player_is_moved_resized_and_docked_like_any_window` proves
     // works for the window itself; this test is about the pickers, not
     // about docking.
-    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let row = driver
+        .find_one_by(".livemix-workspace-row")
+        .await?
+        .rect()
+        .await?;
     let title = driver.find_one_by(TITLE).await?;
     let from = title.rect().await?.icenter();
     let middle = (
@@ -3100,7 +3148,9 @@ pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_seco
     const OPTION: &str = "menu [data-test='select-option']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
         .format(Format::Descriptive)
@@ -3248,7 +3298,9 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
     session: &mut Session,
 ) -> Result<()> {
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
         .format(Format::Descriptive)
@@ -3336,7 +3388,9 @@ pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_c
     const FEED_OPTIONS: &str = "menu [data-test='select-option']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.delay_websocket_sends(1_500).await?;
 
@@ -3407,12 +3461,14 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     const LIBRARY_PLAY: &str = "[data-test='library-play']";
     const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const OPTION: &str = "menu [data-test='select-option']";
-    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.livemix-active)";
     let feed_option =
         |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Mixer").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -3522,7 +3578,9 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
     const PLAYER_BUS: &str = "[data-test='take-player-bus']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
         .format(Format::Descriptive)
@@ -3566,7 +3624,7 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
 
         driver
             .wait_count(
-                "[data-test='take-player-play'][disabled][aria-busy='true'] .action-spinner",
+                "[data-test='take-player-play'][disabled][aria-busy='true'] .livemix-action-spinner",
                 1,
             )
             .await?;
@@ -3618,7 +3676,9 @@ pub async fn two_tabs_agree_when_a_take_reaches_its_end(
 
     ensure_take_plays(TAKE_RATE)?;
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 2).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{TAKE}.livemix-recording"), 0)
+        .await?;
 
     driver.raise_tab("Tracks").await?;
     driver.find_one_by(TAKE).await?.context_click().await?;

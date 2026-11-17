@@ -6,6 +6,7 @@ use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::address_field::strip_look;
 use crate::components::{Choice, ControlAddress, ControlAddressExt, Select, Swatch, TextInput};
 use crate::ctx::link_ctx;
@@ -593,7 +594,7 @@ impl Component for ControlList {
         let body = match (self.listed, shown.is_empty()) {
             (false, _) => Html::default(),
             (true, true) => html! {
-                <p class="empty-note inset" data-test="control-list-empty">
+                <p class={classes!(class::EMPTY_NOTE, class::INSET)} data-test="control-list-empty">
                     {self.l10n.text(if all.is_empty() { "controls-none" } else { "controls-none-found" })}
                 </p>
             },
@@ -605,10 +606,10 @@ impl Component for ControlList {
         };
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "control-list-page")}>
+            <div class={classes!(stack(Gap::Tight), class::CONTROL_LIST_PAGE)}>
                 <div class={plinth::tool_band(false, true)}>
                     <TextInput
-                        class="fill"
+                        class={class::FILL}
                         value={self.search.clone()}
                         placeholder={self.l10n.text("controls-search")}
                         title={self.l10n.text("controls-search-hint")}
@@ -621,12 +622,12 @@ impl Component for ControlList {
                         {options}
                         prompt={self.l10n.text("controls-family")}
                         test="control-list-family"
-                        class="control-list-family"
+                        class={class::CONTROL_LIST_FAMILY}
                         onchange={link.callback(Msg::Family)}
                     />
                 </div>
 
-                <div class="control-list" data-test="control-list">
+                <div class={class::CONTROL_LIST} data-test="control-list">
                     {body}
                 </div>
             </div>
@@ -658,12 +659,12 @@ impl ControlList {
     fn group(&self, group: &Group, ruled: bool) -> Html {
         html! {
             <div
-                class={classes!(stack(Gap::None), "control-group", ruled.then_some("ruled"))}
+                class={classes!(stack(Gap::None), class::CONTROL_GROUP, ruled.then_some(class::RULED))}
                 data-test="control-group"
                 data-family={group.family.slug()}
                 key={group.family.slug()}
             >
-                <h3 class="control-group-label">{self.l10n.text(group.family.label())}</h3>
+                <h3 class={class::CONTROL_GROUP_LABEL}>{self.l10n.text(group.family.label())}</h3>
                 { for group.entities.iter().map(|entity| self.entity(entity)) }
             </div>
         }
@@ -676,9 +677,9 @@ impl ControlList {
                 data-name={entity.name.clone()}
             >
                 if let Some(name) = &entity.name {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "control-entity-name")} data-test="control-entity-name">
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::CONTROL_ENTITY_NAME)} data-test="control-entity-name">
                         <Swatch color={entity.color} />
-                        <span class="control-entity-text">{name.clone()}</span>
+                        <span class={class::CONTROL_ENTITY_TEXT}>{name.clone()}</span>
                     </div>
                 }
                 { for entity.rows.iter().map(|r| row_html(r, false)) }
@@ -687,9 +688,9 @@ impl ControlList {
                         data-test={child.kind.test()}
                         data-name={child.name.clone()}
                     >
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "control-child-name")} data-test="control-child-name">
-                            <icon name={child.kind.icon()} class="menu-glyph" aria-hidden="true" />
-                            <span class="control-entity-text">{child.name.clone()}</span>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::CONTROL_CHILD_NAME)} data-test="control-child-name">
+                            <icon name={child.kind.icon()} class={class::MENU_GLYPH} aria-hidden="true" />
+                            <span class={class::CONTROL_ENTITY_TEXT}>{child.name.clone()}</span>
                         </div>
                         { for child.rows.iter().map(|r| row_html(r, true)) }
                     </div>
@@ -702,14 +703,14 @@ impl ControlList {
 fn row_html(row: &Row, nested: bool) -> Html {
     html! {
         <div
-            class={classes!("control-row", nested.then_some("nested"))}
+            class={classes!(class::CONTROL_ROW, nested.then_some(class::NESTED))}
             data-test="control-row"
             data-control={row.address.clone()}
             title={row.address.clone()}
         >
-            <span class="control-row-name">{row.name.clone()}</span>
-            <span class="control-row-address">{row.address.clone()}</span>
-            <span class="control-row-value" data-test="control-row-value">{row.value.clone()}</span>
+            <span class={class::CONTROL_ROW_NAME}>{row.name.clone()}</span>
+            <span class={class::CONTROL_ROW_ADDRESS}>{row.address.clone()}</span>
+            <span class={class::CONTROL_ROW_VALUE} data-test="control-row-value">{row.value.clone()}</span>
         </div>
     }
 }

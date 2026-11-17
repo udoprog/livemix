@@ -1,4 +1,6 @@
-.joined-name.systray-name {
+@layer components {
+.livemix-joined-name.livemix-systray-name {
     flex: 1 1 auto;
     max-width: none;
+}
 }

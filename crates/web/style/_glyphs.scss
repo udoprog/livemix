@@ -1,42 +1,43 @@
 @use 'variables' as *;
 
-.menu-glyph,
-.menu-tap {
+@layer components {
+.livemix-menu-glyph,
+.livemix-menu-tap {
     flex: 0 0 auto;
     height: var(--menu-glyph, 1.1em);
 }
 
-.row-glyph,
-.toggle-glyph,
-.window-glyph {
+.livemix-row-glyph,
+.livemix-toggle-glyph,
+.livemix-window-glyph {
     flex: 0 0 auto;
     height: 1em;
 }
 
-.block-glyph {
+.livemix-block-glyph {
     height: 60%;
 }
 
-.help-header-glyph {
+.livemix-help-header-glyph {
     flex: 0 0 auto;
     height: 24px;
     color: $primary-color;
 }
 
-.value-select-glyph {
+.livemix-value-select-glyph {
     height: 1em;
 }
 
-.midi-answer-glyph {
+.livemix-midi-answer-glyph {
     flex: 0 0 auto;
     height: 1em;
 }
 
-.group-title-glyph {
+.livemix-group-title-glyph {
     flex: 0 0 auto;
 }
 
-.chain-slot-glyph {
+.livemix-chain-slot-glyph {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -49,7 +50,7 @@
     }
 }
 
-.toolbar-glyph {
+.livemix-toolbar-glyph {
     height: 1.1em;
     aspect-ratio: 1;
     border-radius: $border-radius-md;
@@ -60,7 +61,7 @@
         background-color: $raised-color;
     }
 
-    &.labelled {
+    &.livemix-labelled {
         aspect-ratio: auto;
         gap: $text-gap-sm;
     }
@@ -70,32 +71,33 @@
     }
 }
 
-.out-tap-glyph {
+.livemix-out-tap-glyph {
     height: 1em;
 }
 
-.surface-remove-glyph {
+.livemix-surface-remove-glyph {
     height: 60%;
     --icon-color: #{$danger-color};
 }
 
-.surface-remove:hover .surface-remove-glyph {
+.livemix-surface-remove:hover .livemix-surface-remove-glyph {
     --icon-color: #{$dark-text-color};
 }
 
-.channel-glyph {
+.livemix-channel-glyph {
     height: 50%;
 }
 
-.body-tap {
+.livemix-body-tap {
     flex: 0 0 auto;
     height: var(--body-tap, 78%);
 }
 
-.identity-glyph {
+.livemix-identity-glyph {
     height: 1.1em;
 }
 
-block.link.active .block-glyph {
+block.livemix-link.livemix-active .livemix-block-glyph {
     --icon-color: #{$success-color};
+}
 }

@@ -2,16 +2,17 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 $surface-handle: 20px;
 
-.surface {
+.livemix-surface {
   position: relative;
   height: 100%;
   padding: $padding;
   overflow: auto;
 }
 
-.surface-grid {
+.livemix-surface-grid {
   display: grid;
   flex: 1 1 auto;
   gap: $padding-sm;
@@ -19,7 +20,7 @@ $surface-handle: 20px;
   min-height: 0;
 }
 
-.surface-cell {
+.livemix-surface-cell {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -33,17 +34,17 @@ $surface-handle: 20px;
   background-color: $input-background-color;
   overflow: hidden;
 
-  &.arranging {
+  &.livemix-arranging {
     cursor: grab;
     @include dashed-ring($hint-color, $ring-width);
   }
 
-  &.dragging {
+  &.livemix-dragging {
     @include carried;
   }
 }
 
-.control {
+.livemix-control {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -55,12 +56,12 @@ $surface-handle: 20px;
   min-height: 0;
 }
 
-.control.learning {
+.livemix-control.livemix-learning {
   outline-offset: -1px;
   border-radius: $border-radius-sm;
 }
 
-.control-label {
+.livemix-control-label {
   max-width: 100%;
   overflow: hidden;
   font-size: $font-size-detail;
@@ -69,27 +70,27 @@ $surface-handle: 20px;
   white-space: nowrap;
 }
 
-.control-readout,
-.control-value {
+.livemix-control-readout,
+.livemix-control-value {
   font-size: $font-size-detail;
   font-variant-numeric: tabular-nums;
 }
 
-.control-fader {
+.livemix-control-fader {
   flex: 1 1 auto;
   justify-content: center;
   min-height: 0;
   width: 100%;
 }
 
-.control-slider {
+.livemix-control-slider {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   width: 100%;
 }
 
-.control > block {
+.livemix-control > block {
   flex: 1 1 auto;
   width: 100%;
   height: auto;
@@ -97,7 +98,7 @@ $surface-handle: 20px;
 
 }
 
-.control-missing {
+.livemix-control-missing {
   @include center;
   height: 100%;
   padding: $padding-sm;
@@ -108,13 +109,13 @@ $surface-handle: 20px;
   text-overflow: ellipsis;
 }
 
-.surface-empty {
+.livemix-surface-empty {
   border-radius: $border-radius;
   @include dashed-ring($hint-color, $ring-width);
   opacity: 0.35;
 }
 
-.surface-ghost {
+.livemix-surface-ghost {
   pointer-events: none;
   border-radius: $border-radius;
   background-color: theme.alpha($primary-color, 15%);
@@ -122,7 +123,7 @@ $surface-handle: 20px;
   outline-offset: -1px;
 }
 
-.surface-resize {
+.livemix-surface-resize {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -140,7 +141,7 @@ $surface-handle: 20px;
   }
 }
 
-.surface-remove {
+.livemix-surface-remove {
   display: flex;
   position: absolute;
   top: $padding-xs;
@@ -160,7 +161,7 @@ $surface-handle: 20px;
   }
 }
 
-.surface-hint {
+.livemix-surface-hint {
   margin: 0;
   padding: $padding;
   font-size: $font-size-detail;
@@ -168,7 +169,7 @@ $surface-handle: 20px;
   text-align: center;
 }
 
-.surface-shield {
+.livemix-surface-shield {
   position: absolute;
   inset: 0;
   z-index: 10;
@@ -176,7 +177,7 @@ $surface-handle: 20px;
   background: transparent;
 }
 
-.context-anchor {
+.livemix-context-anchor {
   position: fixed;
   width: 0;
   height: 0;
@@ -184,10 +185,11 @@ $surface-handle: 20px;
 }
 
 
-.control > block .block-glyph {
+.livemix-control > block .livemix-block-glyph {
   max-height: $input-height * 0.6;
 }
 
-.control > block .body-tap {
+.livemix-control > block .livemix-body-tap {
   max-height: $input-height * 0.78;
+}
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::class;
 use crate::components::library_names::synced_recording_name;
 
 impl Tracks {
@@ -12,7 +13,7 @@ impl Tracks {
 
         html! {
             <section
-                class="tracks-take tracks-library-ghost"
+                class={classes!(class::TRACKS_TAKE, class::TRACKS_LIBRARY_GHOST)}
                 style={format!(
                     "left: {left:.4}%; width: {width:.4}%; \
                      --take-top: 0%; --take-height: 100%",
@@ -23,7 +24,7 @@ impl Tracks {
                 aria-hidden="true"
             >
                 if seen {
-                    <span class="tracks-take-label">{self.l10n.text("tracks-library-take-ghost")}</span>
+                    <span class={class::TRACKS_TAKE_LABEL}>{self.l10n.text("tracks-library-take-ghost")}</span>
                 }
             </section>
         }
@@ -137,14 +138,14 @@ impl Tracks {
         let problem = self.take_problem(snippet, recording.as_ref());
 
         let class = classes!(
-            "tracks-take",
-            selected.then_some("selected"),
-            snippet.recording.then_some("recording"),
-            stale.then_some("stale"),
-            (!fits).then_some("mismatched"),
-            problem.is_some().then_some("no-audio"),
-            snippet.muted.then_some("muted"),
-            silenced.then_some("silenced"),
+            class::TRACKS_TAKE,
+            selected.then_some(class::SELECTED),
+            snippet.recording.then_some(class::RECORDING),
+            stale.then_some(class::STALE),
+            (!fits).then_some(class::MISMATCHED),
+            problem.is_some().then_some(class::NO_AUDIO),
+            snippet.muted.then_some(class::MUTED),
+            silenced.then_some(class::SILENCED),
         );
 
         let recording = snippet.recording;
@@ -185,7 +186,7 @@ impl Tracks {
 
                         html! {
                             <span
-                                class="tracks-part"
+                                class={class::TRACKS_PART}
                                 data-test="take-part"
                                 data-part={index.to_string()}
                                 key={index}
@@ -209,7 +210,7 @@ impl Tracks {
 
                         html! {
                             <span
-                                class="tracks-shadow"
+                                class={class::TRACKS_SHADOW}
                                 data-test="take-shadow"
                                 data-from={from.to_string()}
                                 data-to={to.to_string()}
@@ -402,7 +403,7 @@ impl Tracks {
 
         html! {
             <span
-                class={classes!("tracks-edge", right.then_some("right"))}
+                class={classes!(class::TRACKS_EDGE, right.then_some(class::RIGHT))}
                 data-test={if right { "take-end" } else { "take-start" }}
                 {onpointerdown}
             />
@@ -653,13 +654,13 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
-                <menu-group class="segmented">{for primary}</menu-group>
+                <menu-group class={class::SEGMENTED}>{for primary}</menu-group>
 
                 if let Some(recording) = recording {
                     <crate::ui::RecordingProgress recording_id={recording.id} />
                     <menu-identity>
                         <data
-                            class="fill identity-name identity-label"
+                            class={classes!(class::FILL, class::IDENTITY_NAME, class::IDENTITY_LABEL)}
                             data-test="take-recording"
                             value={recording.file.clone()}
                             title={self.take_path(recording)}
@@ -680,8 +681,8 @@ impl Tracks {
                         <TakeLocation
                             path={self.take_path(recording)}
                             folder={TakeFolder::Recording(recording.id)}
-                            button_class={classes!(plinth::class::BUTTON, "identity-press")}
-                            icon_class={classes!("identity-glyph")}
+                            button_class={classes!(plinth::class::BUTTON, class::IDENTITY_PRESS)}
+                            icon_class={classes!(class::IDENTITY_GLYPH)}
                             copy_test="take-copy-path"
                             reveal_test="take-reveal"
                         />
@@ -801,7 +802,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
-                <menu-group class="segmented">
+                <menu-group class={class::SEGMENTED}>
                     {row(
                         "playhead-to-start",
                         "playhead-start",

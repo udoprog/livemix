@@ -5,6 +5,7 @@ use api::Style;
 use plinth::{PanelGround, panel};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 
@@ -15,7 +16,7 @@ pub(crate) fn chip(name: impl Into<AttrValue>, style: Style, test: impl Into<Att
 
     html! {
         <span
-            class="entity-tag"
+            class={class::ENTITY_TAG}
             style={style.port_style()}
             data-test={test.into()}
             title={name.clone()}
@@ -71,7 +72,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
             )}
             data-test={props.test.clone()}
         >
-            <span class="phrase">
+            <span class={class::PHRASE}>
                 <span data-test={props.label_test.clone()}>
                     {props.label.clone()}
                 </span>
@@ -79,12 +80,12 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
                 {props.children.clone()}
             </span>
 
-            <span class="actions">
+            <span class={class::ACTIONS}>
                 {props.actions.clone()}
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "filter-bar-clear")}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::FILTER_BAR_CLEAR)}
                     data-test={props.clear_test.clone()}
                     title={l10n.text("window-clear-filter")}
                     {onclick}

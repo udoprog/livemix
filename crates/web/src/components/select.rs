@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{ControlAddress, Number, NumberField};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -186,7 +187,7 @@ where
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!(plinth::class::BUTTON, "value-select", "fill", props.soft.then_some("soft-field"), props.class.clone(), props.disabled.then_some("disabled"))}
+                class={classes!(plinth::class::BUTTON, class::VALUE_SELECT, class::FILL, props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
                 style={props.style.clone()}
                 aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"
@@ -198,8 +199,8 @@ where
                 {onclick}
             >
                 {current.and_then(|choice| choice.glyph.clone())}
-                <span class="fill">{current_label}</span>
-                <icon name="chevron-down" class="value-select-glyph" />
+                <span class={class::FILL}>{current_label}</span>
+                <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} />
             </button>
         },
     };
@@ -219,7 +220,7 @@ where
                     {rows}
 
                     if let Some(number) = &props.custom {
-                        <menu-item class="menu-form">
+                        <menu-item class={class::MENU_FORM}>
                             <NumberField<T>
                                 number={number.clone().under(props.test.as_ref())}
                                 soft=false
@@ -291,9 +292,9 @@ where
         html! {
             <MenuItem
                 class={classes!(
-                    choice.glyph.is_some().then_some("menu-choice"),
-                    (choice.glyph.is_some() && page).then_some("page"),
-                    choice.live.then_some("live"),
+                    choice.glyph.is_some().then_some(class::MENU_CHOICE),
+                    (choice.glyph.is_some() && page).then_some(class::PAGE),
+                    choice.live.then_some(class::LIVE),
                 )}
                 {active}
                 pressed={active}

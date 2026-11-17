@@ -11,6 +11,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{Choice, Expander, Note, Select, clock, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
@@ -201,18 +202,18 @@ impl Band {
     /// the application.
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Band::Clear => "text-success",
-            Band::Tight => "text-warning",
-            Band::Over => "text-danger",
+            Band::Clear => class::TEXT_SUCCESS,
+            Band::Tight => class::TEXT_WARNING,
+            Band::Over => class::TEXT_DANGER,
         }
     }
 
     /// The modifier the headroom bar's fill is tinted by.
     fn fill(self) -> &'static str {
         match self {
-            Band::Clear => "clear",
-            Band::Tight => "tight",
-            Band::Over => "over",
+            Band::Clear => class::CLEAR,
+            Band::Tight => class::TIGHT,
+            Band::Over => class::OVER,
         }
     }
 }
@@ -535,14 +536,24 @@ impl Family {
         !matches!(self, Family::Transient)
     }
 
-    /// What the stylesheet bands it by, and what the legend calls it. A name
-    /// rather than a colour, so the two desks answer it themselves.
+    /// What the legend calls it.
     const fn key(self) -> &'static str {
         match self {
             Family::Mix => "dsp-family-mix",
             Family::Clock => "dsp-family-clock",
             Family::Disk => "dsp-family-disk",
             Family::Transient => "dsp-family-transient",
+        }
+    }
+
+    /// What the stylesheet bands it by: a name rather than a colour, so the
+    /// two desks answer it themselves.
+    const fn class(self) -> &'static str {
+        match self {
+            Family::Mix => class::DSP_FAMILY_MIX,
+            Family::Clock => class::DSP_FAMILY_CLOCK,
+            Family::Disk => class::DSP_FAMILY_DISK,
+            Family::Transient => class::DSP_FAMILY_TRANSIENT,
         }
     }
 }
@@ -774,7 +785,7 @@ impl Component for Dsp {
         let recent = timings.health.total();
 
         let row = |counter: Counter| {
-            let value_color = (counter.fault() && counter.value > 0).then_some("text-danger");
+            let value_color = (counter.fault() && counter.value > 0).then_some(class::TEXT_DANGER);
             let Counter { name, value, .. } = counter;
 
             form::setting(
@@ -782,7 +793,7 @@ impl Component for Dsp {
                 name,
                 &format!("{name}-hint"),
                 html! {
-                    <span class={classes!("form-value", value_color)}>{value.to_string()}</span>
+                    <span class={classes!(class::FORM_VALUE, value_color)}>{value.to_string()}</span>
                 },
                 None,
             )
@@ -793,7 +804,7 @@ impl Component for Dsp {
                 let share = load.share(value);
 
                 html! {
-                    <span class={classes!("dsp-timing-share", Band::of(share).text())}>
+                    <span class={classes!(class::DSP_TIMING_SHARE, Band::of(share).text())}>
                         {l10n.msg("dsp-percent", &args([("percent", percent(share))]))}
                     </span>
                 }
@@ -805,7 +816,7 @@ impl Component for Dsp {
                 html! {
                     <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
                         {share}
-                        <span class="form-value">{timing(value)}</span>
+                        <span class={class::FORM_VALUE}>{timing(value)}</span>
                     </div>
                 },
             )
@@ -859,13 +870,13 @@ impl Component for Dsp {
         };
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 {form::setting(
                     l10n,
                     "dsp-headroom",
                     "dsp-headroom-hint",
                     html! {
-                        <span class={classes!("form-value", "dsp-headroom-value", band.map(Band::text))}>
+                        <span class={classes!(class::FORM_VALUE, class::DSP_HEADROOM_VALUE, band.map(Band::text))}>
                             {headroom}
                         </span>
                     },
@@ -873,7 +884,7 @@ impl Component for Dsp {
                 )}
 
                 <div
-                    class="dsp-bar form-wide"
+                    class={classes!(class::DSP_BAR, class::FORM_WIDE)}
                     role="meter"
                     aria-label={l10n.text("dsp-headroom")}
                     aria-valuemin="0"
@@ -881,7 +892,7 @@ impl Component for Dsp {
                     aria-valuenow={format!("{fill:.0}")}
                 >
                     <div
-                        class={classes!("dsp-bar-fill", band.map(Band::fill))}
+                        class={classes!(class::DSP_BAR_FILL, band.map(Band::fill))}
                         style={format!("width: {fill:.1}%")}
                     />
                 </div>
@@ -890,30 +901,30 @@ impl Component for Dsp {
                     <Note text={state} {detail} />
                 }
 
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
 
                 {form::reading(
                     l10n,
                     "dsp-budget",
-                    html! { <span class="form-value">{budget}</span> },
+                    html! { <span class={class::FORM_VALUE}>{budget}</span> },
                 )}
 
                 {row(Counter { name: "dsp-recent", value: recent, family: Family::Mix })}
 
                 {self.chart(ctx, load, frame.as_ref())}
 
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
 
                 {form::setting(
                     l10n,
                     "dsp-region",
                     "dsp-region-hint",
-                    html! { <span class="form-value">{self.region(frame.as_ref())}</span> },
+                    html! { <span class={class::FORM_VALUE}>{self.region(frame.as_ref())}</span> },
                     None,
                 )}
 
                 if focus.is_empty() {
-                    <span class="empty-note">{l10n.text("dsp-region-empty")}</span>
+                    <span class={class::EMPTY_NOTE}>{l10n.text("dsp-region-empty")}</span>
                 } else {
                     <>
                         {self.section(
@@ -932,7 +943,7 @@ impl Component for Dsp {
                                     {form::reading(
                                         l10n,
                                         "dsp-cycles",
-                                        html! { <span class="form-value">{focus.count.to_string()}</span> },
+                                        html! { <span class={class::FORM_VALUE}>{focus.count.to_string()}</span> },
                                     )}
 
                                     {reading("dsp-min", focus.min)}
@@ -999,16 +1010,16 @@ impl Dsp {
         let worst = worst_column(&series, columns);
 
         let lanes = series.iter().map(|s| {
-            let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
+            let value_color = (s.family.fault() && s.total > 0).then_some(class::TEXT_DANGER);
 
             form::setting(
                 l10n,
                 s.name,
                 &format!("{}-hint", s.name),
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dsp-health-row")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::DSP_HEALTH_ROW)}>
                         {lane(s, worst, columns)}
-                        <span class={classes!("form-value", value_color)}>
+                        <span class={classes!(class::FORM_VALUE, value_color)}>
                             {s.total.to_string()}
                         </span>
                     </div>
@@ -1022,8 +1033,8 @@ impl Dsp {
             .filter(|family| series.iter().any(|s| s.family == *family && s.total > 0))
             .map(|family| {
                 html! {
-                    <span class="dsp-legend-item">
-                        <span class={classes!("dsp-legend-swatch", family.key())} />
+                    <span class={class::DSP_LEGEND_ITEM}>
+                        <span class={classes!(class::DSP_LEGEND_SWATCH, family.class())} />
                         {l10n.text(family.key())}
                     </span>
                 }
@@ -1034,10 +1045,10 @@ impl Dsp {
 
         html! {
             <>
-                <div class={classes!(stack(Gap::Snug), "form-wide")}>
+                <div class={classes!(stack(Gap::Snug), class::FORM_WIDE)}>
                     {stacked(&series, columns)}
                     if !legend.is_empty() {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, true, false), "dsp-legend")}>{for legend}</div>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, true, false), class::DSP_LEGEND)}>{for legend}</div>
                     }
                 </div>
 
@@ -1106,16 +1117,16 @@ impl Dsp {
             let worst = worst_column(&series, columns);
 
             let lanes = series.iter().map(|s| {
-                let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
+                let value_color = (s.family.fault() && s.total > 0).then_some(class::TEXT_DANGER);
 
                 form::setting(
                     l10n,
                     s.name,
                     &format!("{}-hint", s.name),
                     html! {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dsp-health-row")}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::DSP_HEALTH_ROW)}>
                             {lane(s, worst, columns)}
-                            <span class={classes!("form-value", value_color)}>
+                            <span class={classes!(class::FORM_VALUE, value_color)}>
                                 {s.total.to_string()}
                             </span>
                         </div>
@@ -1157,20 +1168,20 @@ impl Dsp {
                                 {form::reading(
                                     l10n,
                                     "clock-device-running",
-                                    html! { <span class="form-value">{frames(health.period)}</span> },
+                                    html! { <span class={class::FORM_VALUE}>{frames(health.period)}</span> },
                                 )}
 
                                 {form::reading(
                                     l10n,
                                     "clock-device-buffer",
-                                    html! { <span class="form-value">{frames(health.buffer)}</span> },
+                                    html! { <span class={class::FORM_VALUE}>{frames(health.buffer)}</span> },
                                 )}
 
                                 {form::setting(
                                     l10n,
                                     "dsp-device-slack",
                                     "dsp-device-slack-hint",
-                                    html! { <span class="form-value">{slack.clone()}</span> },
+                                    html! { <span class={class::FORM_VALUE}>{slack.clone()}</span> },
                                     None,
                                 )}
 
@@ -1205,12 +1216,12 @@ impl Dsp {
         html! {
             <button
                 type="button"
-                class={classes!(plinth::class::BUTTON, plinth::class::ICON, "expander-action", plinth::class::QUIET)}
+                class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::EXPANDER_ACTION, plinth::class::QUIET)}
                 data-test="dsp-device-configure"
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}
             >
-                <icon name={WindowKind::Settings.icon()} class="expander-action-icon" />
+                <icon name={WindowKind::Settings.icon()} class={class::EXPANDER_ACTION_ICON} />
             </button>
         }
     }
@@ -1301,7 +1312,7 @@ impl Dsp {
             html! {
                 <button
                     type="button"
-                    class="chip"
+                    class={class::CHIP}
                     title={self.l10n.text("dsp-zoom-live-hint")}
                     {onclick}
                 >
@@ -1357,23 +1368,23 @@ impl Dsp {
             let band = load.map(|load| Band::of(load.share(sample.max)).fill());
 
             Some(html! {
-                <g class={classes!("dsp-chart-column", band)}>
+                <g class={classes!(class::DSP_CHART_COLUMN, band)}>
                     <rect
-                        class="dsp-chart-range"
+                        class={class::DSP_CHART_RANGE}
                         x={(centre - 0.5).to_string()}
                         y={top.to_string()}
                         width="1"
                         height={(bottom - top).max(1.0).to_string()}
                     />
                     <rect
-                        class="dsp-chart-spread"
+                        class={class::DSP_CHART_SPREAD}
                         x={(centre - SLOT * 0.3).to_string()}
                         y={spread_top.to_string()}
                         width={(SLOT * 0.6).to_string()}
                         height={spread_height.to_string()}
                     />
                     <rect
-                        class="dsp-chart-average"
+                        class={class::DSP_CHART_AVERAGE}
                         x={(centre - SLOT * 0.35).to_string()}
                         y={(average - 0.5).to_string()}
                         width={(SLOT * 0.7).to_string()}
@@ -1400,7 +1411,7 @@ impl Dsp {
 
                 Some(html! {
                     <rect
-                        class="dsp-chart-fault"
+                        class={class::DSP_CHART_FAULT}
                         x={(centre - SLOT * 0.3).to_string()}
                         y={(PLOT_HEIGHT - height).to_string()}
                         width={(SLOT * 0.6).to_string()}
@@ -1417,7 +1428,7 @@ impl Dsp {
 
                 html! {
                     <line
-                        class="dsp-chart-deadline"
+                        class={class::DSP_CHART_DEADLINE}
                         x1="0"
                         y1={y.to_string()}
                         x2={(COLUMNS as f64 * SLOT).to_string()}
@@ -1431,7 +1442,7 @@ impl Dsp {
         let marked = self.hover.map(|column| {
             html! {
                 <rect
-                    class="dsp-chart-hover"
+                    class={class::DSP_CHART_HOVER}
                     x={(column as f64 * SLOT).to_string()}
                     y="0"
                     width={SLOT.to_string()}
@@ -1443,7 +1454,7 @@ impl Dsp {
         let selection = self.drag.filter(|drag| drag.is_zoom()).map(|drag| {
             html! {
                 <rect
-                    class="dsp-chart-selection"
+                    class={class::DSP_CHART_SELECTION}
                     x={(drag.lo() * width).to_string()}
                     y="0"
                     width={((drag.hi() - drag.lo()) * width).to_string()}
@@ -1456,10 +1467,10 @@ impl Dsp {
 
         html! {
             <>
-                <div class="dsp-chart-wrap form-wide">
+                <div class={classes!(class::DSP_CHART_WRAP, class::FORM_WIDE)}>
                     <svg
                         ref={self.plot.clone()}
-                        class={classes!("dsp-chart", self.drag.is_some().then_some("dragging"))}
+                        class={classes!(class::DSP_CHART, self.drag.is_some().then_some(class::DRAGGING))}
                         viewBox={format!("0 0 {width} {PLOT_HEIGHT}")}
                         preserveAspectRatio="none"
                         role="img"
@@ -1481,15 +1492,15 @@ impl Dsp {
                         {selection}
                     </svg>
 
-                    <span class="dsp-chart-label dsp-chart-label-top">
+                    <span class={classes!(class::DSP_CHART_LABEL, class::DSP_CHART_LABEL_TOP)}>
                         {timing(ceiling as u64)}
                     </span>
-                    <span class="dsp-chart-label dsp-chart-label-bottom">
+                    <span class={classes!(class::DSP_CHART_LABEL, class::DSP_CHART_LABEL_BOTTOM)}>
                         {timing(floor as u64)}
                     </span>
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), "form-wide")}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), class::FORM_WIDE)}>
                     {span_select}
                     {follow}
                 </div>
@@ -1582,7 +1593,7 @@ fn stacked(series: &[Series], columns: usize) -> Html {
 
                 Some(html! {
                     <rect
-                        class={classes!("dsp-health-bar", family.key())}
+                        class={classes!("dsp-health-bar", family.class())}
                         x={(centre - SLOT * 0.3).to_string()}
                         y={y.to_string()}
                         width={(SLOT * 0.6).to_string()}
@@ -1595,7 +1606,7 @@ fn stacked(series: &[Series], columns: usize) -> Html {
 
     html! {
         <svg
-            class="dsp-health-plot"
+            class={class::DSP_HEALTH_PLOT}
             viewBox={format!("0 0 {} {HEALTH_HEIGHT}", columns as f64 * SLOT)}
             preserveAspectRatio="none"
             aria-hidden="true"
@@ -1619,7 +1630,7 @@ fn lane(series: &Series, worst: u64, columns: usize) -> Html {
 
         Some(html! {
             <rect
-                class={classes!("dsp-health-bar", series.family.key())}
+                class={classes!("dsp-health-bar", series.family.class())}
                 x={(centre - SLOT * 0.3).to_string()}
                 y={(LANE_HEIGHT - height).to_string()}
                 width={(SLOT * 0.6).to_string()}
@@ -1630,7 +1641,7 @@ fn lane(series: &Series, worst: u64, columns: usize) -> Html {
 
     html! {
         <svg
-            class="dsp-health-lane"
+            class={class::DSP_HEALTH_LANE}
             viewBox={format!("0 0 {} {LANE_HEIGHT}", columns as f64 * SLOT)}
             preserveAspectRatio="none"
             aria-hidden="true"

@@ -2,6 +2,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer components {
 @mixin session-dot {
     content: '';
     flex: 0 0 auto;
@@ -11,7 +12,7 @@
     background: var(--port-color, #{$hint-color});
 }
 
-.session-select {
+.livemix-session-select {
     display: inline-flex;
     align-items: center;
     gap: $padding;
@@ -37,12 +38,12 @@
     }
 }
 
-.session-name {
+.livemix-session-name {
     @include truncate;
     min-width: 0;
 }
 
-.session-people {
+.livemix-session-people {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
@@ -51,57 +52,57 @@
     font-size: $font-size-detail;
 }
 
-.session-people.hinted {
+.livemix-session-people.livemix-hinted {
     color: $hint-color;
     opacity: 1;
 }
 
-.session-name + .session-people {
+.livemix-session-name + .livemix-session-people {
     margin-left: $text-gap-sm;
     margin-right: $padding-xs;
 }
 
-.session-menu {
+.livemix-session-menu {
     min-width: 16em;
 }
 
-.session-option {
+.livemix-session-option {
     align-items: stretch;
     gap: $text-gap-sm;
     border-radius: $border-radius-md;
     color: $text-color;
     font-weight: 500;
 
-    &:not(.active):hover {
+    &:not(.livemix-active):hover {
         background: $raised-high-color;
     }
 
-    &.active {
+    &.livemix-active {
         @include soft-lit;
     }
 }
 
-.session-join {
+.livemix-session-join {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.session-join-name {
+.livemix-session-join-name {
     flex: 1 1 auto;
 }
 
-.session-join::before {
+.livemix-session-join::before {
     @include session-dot;
 }
 
-.session-configure {
+.livemix-session-configure {
     flex: 0 0 auto;
     padding: $padding-sm;
 }
 
-menu-item.session-item {
+menu-item.livemix-session-item {
     &,
-    &.active {
+    &.livemix-active {
         color: inherit;
     }
 
@@ -110,13 +111,14 @@ menu-item.session-item {
     }
 }
 
-.session-add-glyph {
+.livemix-session-add-glyph {
     --icon-color: #{$hint-color};
 }
 
-.session-identity {
+.livemix-session-identity {
     @include port-colour;
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
+}
 }

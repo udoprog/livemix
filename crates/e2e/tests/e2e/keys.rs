@@ -26,7 +26,7 @@ const EDITOR_TAB: &str = "[data-tab^='plugin:']";
 /// The gaps, once the FX button has put the rail in add mode. `.adding` is the
 /// chain's own class for that, which is what tells a revealed gap from a
 /// resting one.
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 
 /// The kinds these tests reach for, as the stable strings a slot and a menu
 /// entry are both marked with. One name each rather than a selector each: what
@@ -61,15 +61,15 @@ const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([ari
 const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to']";
-const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
-const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
-const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";
+const KEY_CELL: &str = "[data-test='routing-key-cell'] .livemix-link-toggle";
+const KEY_ON: &str = "[data-test='routing-key-cell'] .livemix-link-toggle.livemix-on";
+const KEY_OFF: &str = "[data-test='routing-key-cell'] .livemix-link-toggle.livemix-off";
 
 /// The lower half of that section: one row per plugin output, one column per
 /// destination channel. Free toggles rather than one-hot, because an output is a
 /// source like any other and may feed as many destinations as it is pointed at.
-const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
-const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle.livemix-on";
+const TAP_OFF: &str = "[data-test='routing-tap-cell'] .livemix-link-toggle.livemix-off";
 
 /// One row of the ports panel in an effect's own window, and the switch on it
 /// saying whether the strip runs through that port.
@@ -714,8 +714,8 @@ pub async fn the_matrix_feeds_one_effect_into_a_later_one(
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const MATRIX: &str = "[data-test='routing-matrix']";
     const FEED: &str = "[data-test='routing-feed-cell']";
-    const FEED_OFF: &str = "[data-test='routing-feed-cell'] .link-toggle.off";
-    const FEED_ON: &str = "[data-test='routing-feed-cell'] .link-toggle.on";
+    const FEED_OFF: &str = "[data-test='routing-feed-cell'] .livemix-link-toggle.livemix-off";
+    const FEED_ON: &str = "[data-test='routing-feed-cell'] .livemix-link-toggle.livemix-on";
     const BACKWARD: &str = "[data-test='routing-void'][data-why='routing-void-feed-back']";
     const KEY_ROW: &str = "[data-test='plugin-port-row'][data-side='input'][data-port='1']";
     const ROUTING_WINDOW: &str = "[data-window^='routing']";
@@ -743,7 +743,7 @@ pub async fn the_matrix_feeds_one_effect_into_a_later_one(
     driver.wait_count(FEED_OFF, 6).await?;
     driver.wait_count(BACKWARD, 6).await?;
     driver
-        .wait_count(format!("{BACKWARD} .link-toggle").as_str(), 0)
+        .wait_count(format!("{BACKWARD} .livemix-link-toggle").as_str(), 0)
         .await?;
 
     driver.snapshot("routing-chain-feeds").await?;

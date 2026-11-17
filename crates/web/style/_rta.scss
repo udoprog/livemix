@@ -2,29 +2,30 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.rta {
+@layer components {
+.livemix-rta {
     position: relative;
     width: 380px;
     max-width: 80vw;
 }
 
-.rta-embedded {
+.livemix-rta-embedded {
     width: 100%;
     max-width: none;
 }
 
-.rta:not(.floating) {
+.livemix-rta:not(.livemix-floating) {
     width: 100%;
     max-width: none;
 }
 
-.rta.floating {
+.livemix-rta.livemix-floating {
     width: 100%;
     height: 100%;
     max-width: none;
 }
 
-.rta-plot-wrap {
+.livemix-rta-plot-wrap {
     position: relative;
     flex: 0 0 auto;
     height: 220px;
@@ -34,7 +35,7 @@
     overflow: hidden;
 }
 
-.rta-plot {
+.livemix-rta-plot {
     display: block;
     width: 100%;
     height: 100%;
@@ -44,7 +45,7 @@
     overflow: hidden;
 }
 
-.rta-spectrogram {
+.livemix-rta-spectrogram {
     position: absolute;
     inset: 0;
     display: block;
@@ -53,13 +54,13 @@
     pointer-events: none;
 }
 
-.rta-key {
+.livemix-rta-key {
     flex: 0 0 auto;
     font-size: $font-size-detail;
     color: $hint-color;
 }
 
-.rta-key-ramp {
+.livemix-rta-key-ramp {
     flex: 1;
     height: $padding-sm;
     border-radius: $border-radius-sm;
@@ -67,27 +68,27 @@
     @include ring($border-color);
 }
 
-.rta-key-label {
+.livemix-rta-key-label {
     flex: 0 0 auto;
     font-variant-numeric: tabular-nums;
 }
 
-.rta-plot-fill {
+.livemix-rta-plot-fill {
     flex: 1 1 auto;
     height: auto;
 }
 
-.rta-grid {
+.livemix-rta-grid {
     stroke: $plot-grid-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
-.rta-plot-divide {
+.livemix-rta-plot-divide {
     stroke: $plot-rule-color;
 }
 
-.rta-axis-label {
+.livemix-rta-axis-label {
     position: absolute;
     color: $plot-rule-color;
     font-size: $font-size-detail;
@@ -97,47 +98,47 @@
     user-select: none;
 }
 
-.rta-db-label {
+.livemix-rta-db-label {
     left: $padding-sm;
 }
 
-.rta-axis-label-top {
+.livemix-rta-axis-label-top {
     transform: translateY($padding-xs);
 }
 
-.rta-axis-label-middle {
+.livemix-rta-axis-label-middle {
     transform: translateY(-50%);
 }
 
-.rta-axis-label-bottom {
+.livemix-rta-axis-label-bottom {
     transform: translateY(calc(-100% - #{$padding-xs}));
 }
 
-.rta-frequency-label {
+.livemix-rta-frequency-label {
     bottom: $padding-sm;
     transform: translateX(-50%);
 }
 
-.rta-frequency-label-start {
+.livemix-rta-frequency-label-start {
     transform: translateX($padding-sm);
 }
 
-.rta-frequency-label-end {
+.livemix-rta-frequency-label-end {
     transform: translateX(calc(-100% - #{$padding-sm}));
 }
 
-.rta-bar {
+.livemix-rta-bar {
     opacity: 0.82;
 }
 
-.rta-cursor {
+.livemix-rta-cursor {
     stroke: $plot-cursor-color;
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
 }
 
-.rta-readout {
+.livemix-rta-readout {
     position: absolute;
     right: $padding;
     bottom: $padding;
@@ -156,7 +157,7 @@
     @include ring(rgba($light-color, 0.18));
 }
 
-.rta-hint {
+.livemix-rta-hint {
     position: absolute;
     top: $padding-sm;
     right: $padding;
@@ -170,28 +171,28 @@
     @include truncate;
 }
 
-.rta-readout-freq {
+.livemix-rta-readout-freq {
     color: $light-color;
     font-weight: bold;
 }
 
-.rta-readout-name {
+.livemix-rta-readout-name {
     flex: 1;
     @include truncate;
 }
 
-.rta-readout-db {
+.livemix-rta-readout-db {
     font-variant-numeric: tabular-nums;
 }
 
-.rta-empty {
+.livemix-rta-empty {
     @include center;
     @include empty-note;
 
     height: 100%;
 }
 
-.rta-sources {
+.livemix-rta-sources {
     flex: 0 0 auto;
     gap: $padding-xs;
     padding-top: $padding;
@@ -199,7 +200,7 @@
     font-size: $font-size-detail;
 }
 
-.rta-source-filter {
+.livemix-rta-source-filter {
     @include bare-button;
     @include pressable;
 
@@ -216,17 +217,17 @@
     }
 }
 
-.rta-source-name {
+.livemix-rta-source-name {
     flex: 1;
     min-width: 0;
     @include truncate;
 }
 
-.rta-source-hidden {
+.livemix-rta-source-hidden {
     color: $hint-color;
 }
 
-.rta-source-remove {
+.livemix-rta-source-remove {
     @include center;
     flex: none;
     aspect-ratio: 1;
@@ -250,4 +251,5 @@
             --icon-color: #{$danger-color};
         }
     }
+}
 }

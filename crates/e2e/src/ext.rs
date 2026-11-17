@@ -265,7 +265,7 @@ impl DriverExt for TestDriver {
             .attr("data-recording-id")
             .await?;
         let shown = match self
-            .find_all(By::Css(".library-details[data-recording-id]"))
+            .find_all(By::Css(".livemix-library-details[data-recording-id]"))
             .await?
             .first()
         {
@@ -554,7 +554,7 @@ impl DriverExt for TestDriver {
     }
 
     async fn tab_key(&self, prefix: &str) -> Result<String> {
-        const TABS: &str = ".window-tabs .tab";
+        const TABS: &str = ".livemix-window-tabs .livemix-tab";
 
         tracing::trace!(prefix, "Reading a tab key");
 
@@ -611,7 +611,7 @@ impl DriverExt for TestDriver {
     async fn close_menu(&self) -> Result<()> {
         tracing::trace!("Closing whatever menus are up");
 
-        const MENUS: &str = "menu:not(.page-menu)";
+        const MENUS: &str = "menu:not(.livemix-page-menu)";
 
         self.wait_until("every menu to come down", async || {
             let up = self.find_all(By::Css(MENUS)).await?.len();
@@ -664,7 +664,7 @@ async fn try_close_window(driver: &TestDriver, by: By) -> Result<()> {
 /// flake at every one of these call sites, so the refusal is only spent
 /// once the wait is genuinely up.
 async fn raise_tab_by(driver: &TestDriver, attr: &str, said: &str, want: &str) -> Result<()> {
-    const TABS: &str = ".window-tabs .tab";
+    const TABS: &str = ".livemix-window-tabs .livemix-tab";
 
     let deadline = time::Instant::now() + driver.wait_timeout();
 

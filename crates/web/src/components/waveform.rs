@@ -18,6 +18,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement};
 use yew::prelude::*;
 
+use crate::class;
 use crate::state::Peaks;
 use crate::ui::{SizeWatch, device_pixel_ratio};
 
@@ -393,7 +394,7 @@ impl Component for Waveform {
         html! {
             <canvas
                 ref={self.canvas.clone()}
-                class="tracks-wave"
+                class={class::TRACKS_WAVE}
                 style={format!("position: absolute; top: 0; bottom: 0; left: {left:.6}%; width: {width}")}
                 data-peak-count={peak_count}
                 data-peak-bucket={peak_bucket}

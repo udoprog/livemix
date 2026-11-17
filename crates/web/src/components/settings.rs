@@ -11,6 +11,7 @@ use plinth::{Align, Gap, Justify, cluster, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::link_ctx;
 /// The port livemix offers to take datagrams on when somebody turns them on.
 const DATAGRAM_PORT: u16 = 8141;
@@ -1067,7 +1068,7 @@ impl Component for Settings {
                 Choice::new(tab, self.l10n.text(tab.label()))
                     .key(tab.test_name())
                     .glyph(html! {
-                        <icon name={tab.icon()} class="menu-glyph" aria-hidden="true" />
+                        <icon name={tab.icon()} class={class::MENU_GLYPH} aria-hidden="true" />
                     })
             })
             .collect::<Vec<_>>();
@@ -1082,7 +1083,7 @@ impl Component for Settings {
                     <button
                         ref={face.anchor}
                         type="button"
-                        class={classes!("settings-page-select", face.open.then_some("active"))}
+                        class={classes!(class::SETTINGS_PAGE_SELECT, face.open.then_some(class::ACTIVE))}
                         aria-haspopup="menu"
                         aria-expanded={face.open.to_string()}
                         data-test="settings-tab"
@@ -1090,8 +1091,8 @@ impl Component for Settings {
                         onclick={face.onclick}
                     >
                         <icon name={glyph} aria-hidden="true" />
-                        <span class="settings-page-label fill">{label.clone()}</span>
-                        <icon name="chevron-down" class="value-select-glyph" />
+                        <span class={classes!(class::SETTINGS_PAGE_LABEL, class::FILL)}>{label.clone()}</span>
+                        <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} />
                     </button>
                 }
             })
@@ -1118,7 +1119,7 @@ impl Component for Settings {
 
         html! {
             <div
-                class={classes!("settings-window", self.standing.then_some("standing"))}
+                class={classes!(class::SETTINGS_WINDOW, self.standing.then_some(class::STANDING))}
                 ref={self.root.clone()}
             >
                 <RelatedToolbar
@@ -1131,12 +1132,12 @@ impl Component for Settings {
                 <input
                     ref={self.desk_input.clone()}
                     type="file"
-                    class="offscreen"
+                    class={class::OFFSCREEN}
                     accept=".json,application/json"
                     data-test="desk-import-file"
                     onchange={link.callback(|_: Event| Msg::DeskPicked)}
                 />
-                <div class={classes!(stack(Gap::Snug), "settings-tabs")}>
+                <div class={classes!(stack(Gap::Snug), class::SETTINGS_TABS)}>
                     <PageMenu<SettingsTab>
                         {current}
                         options={pages}
@@ -1147,7 +1148,7 @@ impl Component for Settings {
                         onchange={link.callback(Msg::Pick)}
                     />
                 </div>
-                <div class="settings-page">{page}</div>
+                <div class={class::SETTINGS_PAGE}>{page}</div>
             </div>
         }
     }
@@ -1275,7 +1276,7 @@ impl Settings {
 
         html! {
             <div class={self.form_class()}>
-                <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
+                <span class={class::FORM_HINT}>{self.l10n.text("meters-global-hint")}</span>
 
                 {self.chooser("meters-attack", "meters-attack-hint",
                     self.named(Attack::ALL, |value| value.label()),
@@ -1430,7 +1431,7 @@ impl Settings {
                 {self.setting(
                     "clock-backend",
                     "clock-backend-hint",
-                    html! { <div class={classes!("segmented-table", "choice-table", self.narrow.then_some("narrow"))}>{choices}</div> },
+                    html! { <div class={classes!(class::SEGMENTED_TABLE, class::CHOICE_TABLE, self.narrow.then_some(class::NARROW))}>{choices}</div> },
                     Some(link.callback(|()| Msg::SetBackend(GraphConfig::default().backend))),
                 )}
 
@@ -1540,7 +1541,7 @@ impl Settings {
                     </>
                 }
 
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
             </>
         };
 
@@ -1636,13 +1637,13 @@ impl Settings {
                             <button
                                 ref={self.sizes_anchor.clone()}
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
+                                class={classes!(plinth::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
                                 aria-haspopup="menu"
                                 aria-expanded={sizes_open.to_string()}
                                 data-test="clock-size"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
                             >
-                                <span class="fill">{size_label}</span>
+                                <span class={class::FILL}>{size_label}</span>
                                 <icon name="chevron-down" />
                             </button>
                             {sizes}
@@ -1674,7 +1675,7 @@ impl Settings {
 
                 {enforce_why}
 
-                <div class="form-field">
+                <div class={class::FORM_FIELD}>
                     <button
                         type="button"
                         class={plinth::class::BUTTON}
@@ -1755,7 +1756,7 @@ impl Settings {
 
         html! {
             <>
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
 
                 {self.switched(
                     "clock-async-outputs",
@@ -1785,7 +1786,7 @@ impl Settings {
 
         html! {
             <>
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
 
                 {self.switched(
                     "clock-realtime",
@@ -1831,7 +1832,7 @@ impl Settings {
 
         if !autostart.supported {
             return html! {
-                <div class="banner">
+                <div class={class::BANNER}>
                     {self.l10n.text("startup-unsupported")}
                     <Help text={self.l10n.text("startup-unsupported-detail")} />
                 </div>
@@ -1879,8 +1880,8 @@ impl Settings {
             "peers-own-key",
             "peers-own-key-hint",
             html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "form-reading-row")}>
-                    <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
+                    <span class={class::FORM_READING} data-test="peers-own-key">{key.clone()}</span>
                     <button
                         type="button"
                         class={plinth::class::BUTTON}
@@ -1955,13 +1956,13 @@ impl Settings {
                         <button
                             ref={self.datagram_host_anchor.clone()}
                             type="button"
-                            class={classes!(plinth::class::BUTTON, "fill")}
+                            class={classes!(plinth::class::BUTTON, class::FILL)}
                             data-test="peers-udp-host"
                             disabled={!udp_on}
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
                         >
                             <icon name="globe-alt" aria-hidden="true" />
-                            <span class="form-reading btn-reading fill">{host}</span>
+                            <span class={classes!(class::FORM_READING, class::BTN_READING, class::FILL)}>{host}</span>
                         </button>
                         {menu}
                     </>
@@ -1986,15 +1987,15 @@ impl Settings {
                         <button
                             ref={face.anchor}
                             type="button"
-                            class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
+                            class={classes!(plinth::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
                             aria-haspopup="menu"
                             aria-expanded={face.open.to_string()}
                             data-test="peers-jitter"
                             {disabled}
                             onclick={face.onclick}
                         >
-                            <span class="fill">{label.clone()}</span>
-                            <icon name="chevron-down" class="value-select-glyph" />
+                            <span class={class::FILL}>{label.clone()}</span>
+                            <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} />
                         </button>
                     }
                 })
@@ -2050,13 +2051,13 @@ impl Settings {
             };
 
             html! {
-                <div class="entity-row joined-row" data-test="peer" key={id.to_string()}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "peer-cell")}>
-                        <span class="joined-name" data-test="peer-name" title={name.clone()}>{name}</span>
+                <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="peer" key={id.to_string()}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::PEER_CELL)}>
+                        <span class={class::JOINED_NAME} data-test="peer-name" title={name.clone()}>{name}</span>
 
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-facts")}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
                             <span
-                                class={classes!("joined-fact", "peer-state", state.short())}
+                                class={classes!(class::JOINED_FACT, class::PEER_STATE, format!("livemix-{}", state.short()))}
                                 data-test="peer-state"
                                 data-state={state.short()}
                             >
@@ -2065,7 +2066,7 @@ impl Settings {
 
                             if fast {
                                 <span
-                                    class="joined-fact"
+                                    class={class::JOINED_FACT}
                                     data-test="peer-fast"
                                     title={self.l10n.text("peers-fast-hint")}
                                 >
@@ -2075,7 +2076,7 @@ impl Settings {
 
                             if faults.any() {
                                 <span
-                                    class={classes!("joined-fact", "peer-state", "faulted")}
+                                    class={classes!(class::JOINED_FACT, class::PEER_STATE, class::FAULTED)}
                                     data-test="peer-faults"
                                     data-faults={faults.total().to_string()}
                                     title={self.l10n.msg("peers-faults-hint", &crate::l10n::args([
@@ -2091,7 +2092,7 @@ impl Settings {
                             }
 
                             if let Some(address) = reading {
-                                <span class="joined-fact joined-fact-long" data-test="peer-address" title={address.clone()}>
+                                <span class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG)} data-test="peer-address" title={address.clone()}>
                                     {address}
                                 </span>
                             }
@@ -2101,14 +2102,14 @@ impl Settings {
                     <button
                         ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
                         type="button"
-                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
+                        class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                         data-test="peer-remove"
                         title={self.l10n.text("peers-remove")}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::ArmRemovePeer(Some(id))
                         })}
                     >
-                        <icon name="trash" class="danger" />
+                        <icon name="trash" class={class::DANGER} />
                     </button>
 
                     {confirm}
@@ -2137,9 +2138,9 @@ impl Settings {
 
         let peer_draft = self.peer_adding.then(|| {
             html! {
-                <div class="peer-draft" data-test="peer-draft">
+                <div class={class::PEER_DRAFT} data-test="peer-draft">
                     <input
-                        class="input-text soft-field"
+                        class={classes!(class::INPUT_TEXT, class::SOFT_FIELD)}
                         type="text"
                         data-test="peer-add-address"
                         placeholder={self.l10n.text("peers-add-address")}
@@ -2149,7 +2150,7 @@ impl Settings {
                     />
 
                     <input
-                        class="input-text soft-field"
+                        class={classes!(class::INPUT_TEXT, class::SOFT_FIELD)}
                         type="text"
                         data-test="peer-add-name"
                         placeholder={self.l10n.text("peers-add-name")}
@@ -2158,9 +2159,9 @@ impl Settings {
                         onchange={onname}
                     />
 
-                    <span class="joined">
+                    <span class={class::JOINED}>
                         <input
-                            class="input-text"
+                            class={class::INPUT_TEXT}
                             type="text"
                             data-test="peer-add-key"
                             placeholder={self.l10n.text("peers-add-key")}
@@ -2171,18 +2172,18 @@ impl Settings {
 
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                             data-test="peer-add"
                             disabled={!ready}
                             title={self.l10n.text("peers-add")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
                         >
-                            <icon name="check" class={classes!(ready.then_some("primary"))} />
+                            <icon name="check" class={classes!(ready.then_some(class::PRIMARY))} />
                         </button>
 
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS)}
                             data-test="peer-add-cancel"
                             title={self.l10n.text("peers-add-cancel")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(false))}
@@ -2205,7 +2206,7 @@ impl Settings {
                 />
 
                 <Banner
-                    class="form-wide banner-note"
+                    class={classes!(class::FORM_WIDE, class::BANNER_NOTE)}
                     test="peers-trust"
                     text={self.l10n.text("peers-trust")}
                     detail={self.l10n.text("peers-trust-detail")}
@@ -2218,7 +2219,7 @@ impl Settings {
 
                 if unbound {
                     <Banner
-                        class="form-wide banner-note"
+                        class={classes!(class::FORM_WIDE, class::BANNER_NOTE)}
                         test="peers-udp-unbound"
                         text={self.l10n.text("peers-udp-unbound")}
                         detail={self.l10n.text("peers-udp-unbound-detail")}
@@ -2231,7 +2232,7 @@ impl Settings {
 
                 <EntityTable
                     test="peers-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     empty={peers_empty.then(|| self.l10n.text("peers-none"))}
                     {onadd}
                     add_test="peer-add-open"
@@ -2298,12 +2299,12 @@ impl Settings {
                 <button
                     ref={self.host_anchor.clone()}
                     type="button"
-                    class={classes!(plinth::class::BUTTON, "fill")}
+                    class={classes!(plinth::class::BUTTON, class::FILL)}
                     data-test="server-host"
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
                     <icon name="globe-alt" aria-hidden="true" />
-                    <span class="form-reading btn-reading fill">{bind.host.clone()}</span>
+                    <span class={classes!(class::FORM_READING, class::BTN_READING, class::FILL)}>{bind.host.clone()}</span>
                 </button>
                 {host_menu}
             </>
@@ -2315,7 +2316,7 @@ impl Settings {
 
         let port_field = html! {
             <NumberField<u16>
-                class="server-port-field"
+                class={class::SERVER_PORT_FIELD}
                 number={
                     Number::new(Some(fixed), 1, u16::MAX)
                         .label(self.l10n.text("server-port-fixed"))
@@ -2328,7 +2329,7 @@ impl Settings {
         let warning = (!bind.is_local()).then(|| {
             html! {
                 <Banner
-                    class="form-wide banner-note"
+                    class={classes!(class::FORM_WIDE, class::BANNER_NOTE)}
                     test="server-remote-warning"
                     text={self.l10n.text("server-remote-warning")}
                     detail={self.l10n.text("server-remote-warning-detail")}
@@ -2339,7 +2340,7 @@ impl Settings {
         let unset = stored.is_none().then(|| {
             html! {
                 <Note
-                    class="form-wide"
+                    class={class::FORM_WIDE}
                     test="server-unset"
                     text={self.l10n.text("server-unset")}
                     detail={self.l10n.text("server-unset-detail")}
@@ -2381,12 +2382,12 @@ impl Settings {
 
         let action = match &self.restarting {
             Some(Restarting::Following(origin)) => Some(html! {
-                <span class="form-value" data-test="server-restarting">
+                <span class={class::FORM_VALUE} data-test="server-restarting">
                     {self.l10n.msg("server-restarting", &args([("url", origin.clone())]))}
                 </span>
             }),
             Some(Restarting::Lost) => Some(html! {
-                <span class="form-value" data-test="server-restarting">
+                <span class={class::FORM_VALUE} data-test="server-restarting">
                     {self.l10n.text("server-restarting-lost")}
                 </span>
             }),
@@ -2401,7 +2402,7 @@ impl Settings {
                         <icon name="arrow-path" aria-hidden="true" />
                         <span>{self.l10n.text("server-apply")}</span>
                     </button>
-                    <span class="form-hint">{self.follow_hint(ctx, &stored)}</span>
+                    <span class={class::FORM_HINT}>{self.follow_hint(ctx, &stored)}</span>
                 </>
             }),
             None => None,
@@ -2417,7 +2418,7 @@ impl Settings {
                 "server-logs",
                 "server-logs-hint",
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), "form-reading-row")}>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
                         <button
                             type="button"
                             class={plinth::class::BUTTON}
@@ -2455,7 +2456,7 @@ impl Settings {
                     )}
 
                     {self.field("server-port", "server-port-hint", html! {
-                        <div class="server-port" data-test="server-port">
+                        <div class={class::SERVER_PORT} data-test="server-port">
                             <Toggle test="server-port-auto" active={auto} pressed={auto} onclick={link.callback(|_: MouseEvent| Msg::SetPort(None))}>
                                 if auto { <icon name="check" /> }
                                 {self.l10n.text("server-port-auto")}
@@ -2493,7 +2494,7 @@ impl Settings {
 
                 if server.overridden {
                     {self.field("server-bound", "server-bound-overridden-hint", html! {
-                        <span class="form-value" data-test="server-overridden">{server.bound.clone()}</span>
+                        <span class={class::FORM_VALUE} data-test="server-overridden">{server.bound.clone()}</span>
                     })}
                 } else {
                     {self.reading("server-bound", server.bound.clone())}
@@ -2570,7 +2571,7 @@ impl Settings {
                 html! {
                     <StripName
                         target={StripTarget::Port(Direction::Output, p.id)}
-                        class="member-token port-token"
+                        class={classes!(class::MEMBER_TOKEN, class::PORT_TOKEN)}
                         style={AttrValue::from(p.style.port_style().to_string())}
                         test="solo-monitor"
                         name={AttrValue::from(p.name.clone())} />
@@ -2725,7 +2726,7 @@ impl Settings {
                 }
 
                 {self.field("tracks-directory-in-use", in_use_hint, html! {
-                    <span class="form-reading" data-test="tracks-directory-in-use">
+                    <span class={class::FORM_READING} data-test="tracks-directory-in-use">
                         {if in_use.is_empty() {
                             self.l10n.text("tracks-directory-none").to_string()
                         } else {
@@ -2739,7 +2740,7 @@ impl Settings {
                 }
 
                 {self.field("peaks-directory-in-use", peaks_in_use_hint, html! {
-                    <span class="form-reading" data-test="peaks-directory-in-use">
+                    <span class={class::FORM_READING} data-test="peaks-directory-in-use">
                         {if peaks_in_use.is_empty() {
                             self.l10n.text("peaks-directory-none").to_string()
                         } else {
@@ -2773,7 +2774,7 @@ impl Settings {
                         Msg::SetTakeFormat(api::TracksConfig::default().take_format)
                     }))}
 
-                <div class="form-rule" />
+                <div class={class::FORM_RULE} />
 
                 {self.chooser("tracks-zoom-focus", "tracks-zoom-focus-hint",
                     self.named(api::ZoomFocus::ALL, |focus| match focus {
@@ -2928,9 +2929,9 @@ impl Settings {
             });
 
             html! {
-                <div class="entity-row joined-row" data-test="strip-template-row" key={id.to_string()}>
+                <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="strip-template-row" key={id.to_string()}>
                     <TextInput
-                        class="strip-template-field"
+                        class={class::STRIP_TEMPLATE_FIELD}
                         value={name}
                         test="strip-template-name"
                         title={self.l10n.text("strip-template-name")}
@@ -2939,7 +2940,7 @@ impl Settings {
                     >
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", open.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, open.then_some(class::ACTIVE))}
                             aria-pressed={open.to_string()}
                             data-test="strip-template-open"
                             title={self.l10n.text("strip-template-open")}
@@ -2953,14 +2954,14 @@ impl Settings {
                         <button
                             ref={armed.then(|| self.template_anchor.clone()).unwrap_or_default()}
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                             data-test="strip-template-remove"
                             title={self.l10n.text("strip-template-remove")}
                             onclick={link.callback(move |_: MouseEvent| {
                                 Msg::ArmRemoveTemplate(Some(id))
                             })}
                         >
-                            <icon name="trash" class="danger" />
+                            <icon name="trash" class={class::DANGER} />
                         </button>
                     </TextInput>
 
@@ -2994,7 +2995,7 @@ impl Settings {
 
                 <EntityTable
                     test="strip-templates-table"
-                    class="joined-list"
+                    class={class::JOINED_LIST}
                     empty={ids.is_empty().then(|| self.l10n.text("strip-templates-none"))}
                     empty_test="strip-templates-none"
                     onadd={link.callback(|_: MouseEvent| Msg::AddTemplate)}
@@ -3070,7 +3071,7 @@ impl Settings {
     fn named_reading(&self, label: AttrValue, value: impl Into<AttrValue>) -> Html {
         form::named_reading(
             label,
-            html! { <span class="form-value">{value.into()}</span> },
+            html! { <span class={class::FORM_VALUE}>{value.into()}</span> },
         )
     }
 
@@ -3078,7 +3079,7 @@ impl Settings {
     fn closing_reading(&self, label: &str, value: impl Into<AttrValue>) -> Html {
         form::closing_reading(
             self.l10n.text(label).into(),
-            html! { <span class="form-value">{value.into()}</span> },
+            html! { <span class={class::FORM_VALUE}>{value.into()}</span> },
         )
     }
 
@@ -3099,7 +3100,7 @@ impl Settings {
 
         html! {
             <Toggle
-                class={classes!(row.then_some("segmented-row"))}
+                class={classes!(row.then_some(class::SEGMENTED_ROW))}
                 {active}
                 pressed={active}
                 {onclick}
@@ -3442,7 +3443,7 @@ impl Settings {
             return html! {
                 <>
                     {heading}
-                    <span class="form-hint">{self.l10n.text("clock-device-none")}</span>
+                    <span class={class::FORM_HINT}>{self.l10n.text("clock-device-none")}</span>
                 </>
             };
         }
@@ -3589,13 +3590,13 @@ impl Settings {
                             <button
                                 ref={self.device_sizes_anchor.clone()}
                                 type="button"
-                                class={classes!(plinth::class::BUTTON, "value-select", "fill", "soft-field")}
+                                class={classes!(plinth::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
                                 aria-haspopup="menu"
                                 aria-expanded={open.to_string()}
                                 data-test="clock-device-size"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
                             >
-                                <span class="fill">{size_label}</span>
+                                <span class={class::FILL}>{size_label}</span>
                                 <icon name="chevron-down" />
                             </button>
                             {menu}
@@ -3727,7 +3728,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
     html! {
         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
             <input
-                class="form-range-input banded"
+                class={classes!(class::FORM_RANGE_INPUT, class::BANDED)}
                 type="range"
                 data-test={test}
                 style={format!("--range-from:0%;--range-to:{fill:.2}%")}
@@ -3735,7 +3736,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
                 max={max.to_string()}
                 value={value.to_string()}
                 {oninput} />
-            <span class="form-range-value">{label}</span>
+            <span class={class::FORM_RANGE_VALUE}>{label}</span>
         </div>
     }
 }

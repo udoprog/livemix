@@ -2,7 +2,7 @@ use super::*;
 
 const SCROLL: &str = "tracks-lane-scroll";
 const PITCH: &str = "tracks-pitch-view";
-const LANES: &str = ".tracks-lanes";
+const LANES: &str = ".livemix-tracks-lanes";
 
 /// Parse a DOM scroll-geometry property (`scrollTop`, `scrollHeight`,
 /// `clientHeight`) as pixels, rounding to the nearest whole pixel.

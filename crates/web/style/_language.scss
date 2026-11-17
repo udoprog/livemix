@@ -1,6 +1,7 @@
 @use 'variables' as *;
 
-.lang-select {
+@layer components {
+.livemix-lang-select {
     display: inline-flex;
     align-items: center;
     padding: 0;
@@ -16,4 +17,5 @@
 
 flag {
     border-radius: $border-radius-sm;
+}
 }

@@ -4,6 +4,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ControlAddress, ControlAddressExt};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -1190,7 +1191,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         html! {
             <div
                 key="suggest"
-                class="address-suggest"
+                class={class::ADDRESS_SUGGEST}
                 data-test="address-suggest"
                 role="listbox"
                 onmousedown={Callback::from(|e: MouseEvent| e.prevent_default())}
@@ -1206,22 +1207,22 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     html! {
                         <>
                         if let Some(group) = heading {
-                            <span class="address-suggest-group">{group}</span>
+                            <span class={class::ADDRESS_SUGGEST_GROUP}>{group}</span>
                         }
                         <button
                             style={coloured.then(|| offer.style.port_style().to_string())}
                             type="button"
                             class={classes!(
-                                "address-suggest-row",
-                                coloured.then_some("coloured"),
-                                (index == lit).then_some("active"),
+                                class::ADDRESS_SUGGEST_ROW,
+                                coloured.then_some(class::COLOURED),
+                                (index == lit).then_some(class::ACTIVE),
                             )}
                             data-test="address-suggestion"
                             data-address={offer.path.clone()}
                             onclick={Callback::from(move |_: MouseEvent| pick.emit(()))}
                         >
-                            <span class="address-suggest-name">{offer.label.clone()}</span>
-                            <span class="address-suggest-path">{offer.path.clone()}</span>
+                            <span class={class::ADDRESS_SUGGEST_NAME}>{offer.label.clone()}</span>
+                            <span class={class::ADDRESS_SUGGEST_PATH}>{offer.path.clone()}</span>
                         </button>
                         </>
                     }
@@ -1233,14 +1234,14 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     let anchor = use_node_ref();
 
     html! {
-        <span class={classes!("address-field", props.class.clone())}>
-        <span key="row" class="joined address-field-row">
+        <span class={classes!(class::ADDRESS_FIELD, props.class.clone())}>
+        <span key="row" class={classes!(class::JOINED, class::ADDRESS_FIELD_ROW)}>
             <input
                 type="text"
                 class={classes!(
-                    "input-text",
-                    "fill",
-                    matches!(standing, Standing::Absent).then_some("mistake"),
+                    class::INPUT_TEXT,
+                    class::FILL,
+                    matches!(standing, Standing::Absent).then_some(class::MISTAKE),
                 )}
                 value={showing}
                 disabled={props.disabled}

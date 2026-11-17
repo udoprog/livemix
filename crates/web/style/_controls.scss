@@ -2,6 +2,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@layer base {
 block {
     @include center;
 
@@ -14,37 +15,37 @@ block {
 
     @include pressable($press: false);
 
-    &.unavailable {
+    &.livemix-unavailable {
         opacity: 0.5;
         cursor: not-allowed;
     }
 }
 
-.segmented {
+.livemix-segmented {
     @include segmented-blocks;
 }
 
-block.plugins,
-block.strip-press {
+block.livemix-plugins,
+block.livemix-strip-press {
     @include block-plain;
 }
 
-block.mute {
+block.livemix-mute {
     @include block-variant($mute-color, $hover: true);
 }
 
-block.solo {
+block.livemix-solo {
     @include block-variant($solo-color, $hover: true);
 }
 
-block.record {
+block.livemix-record {
     @include block-variant($record-color, $hover: true);
 
-    &.active {
+    &.livemix-active {
         @include record-lit;
     }
 
-    &.capturing {
+    &.livemix-capturing {
         @include attention(record-pulse);
     }
 }
@@ -55,7 +56,7 @@ block.record {
     }
 }
 
-.transport block.record.active:not(.capturing) {
+.livemix-transport block.livemix-record.livemix-active:not(.livemix-capturing) {
     animation: record-armed $attention-duration * 2.5 ease-in-out infinite;
 
     @media (prefers-reduced-motion: reduce) {
@@ -69,11 +70,11 @@ block.record {
     }
 }
 
-block.learning,
-fader.learning,
-slider.learning,
-.rotary.learning,
-.control.learning {
+block.livemix-learning,
+fader.livemix-learning,
+slider.livemix-learning,
+.livemix-rotary.livemix-learning,
+.livemix-control.livemix-learning {
     outline: 1px solid $meter-midi-color;
     outline-offset: 1px;
     @include attention(control-learning);
@@ -105,39 +106,39 @@ icon[name="dice"] {
     background-color: var(--icon-color, currentColor);
 }
 
-block.play,
-block.stop,
-block.rewind {
+block.livemix-play,
+block.livemix-stop,
+block.livemix-rewind {
     @include block-plain;
 }
 
-block.analyze,
-block.meter-tap,
-block.monitor {
+block.livemix-analyze,
+block.livemix-meter-tap,
+block.livemix-monitor {
     @include block-variant($primary-color, $hover: true);
 }
 
-block.source-tap {
+block.livemix-source-tap {
     @include block-variant($bus-color, $hover: true);
 }
 
-block.snap,
-block.source {
+block.livemix-snap,
+block.livemix-source {
     @include block-plain;
 }
 
-block.polarity {
+block.livemix-polarity {
     @include block-plain;
 }
 
-block.strip-connected {
+block.livemix-strip-connected {
     @include block-plain;
 }
 
-block.strip-eye {
+block.livemix-strip-eye {
     @include block-plain;
 
-    &.active {
+    &.livemix-active {
         color: $text-color;
         background-color: $raised-color;
 
@@ -147,32 +148,32 @@ block.strip-eye {
     }
 }
 
-block.remove {
+block.livemix-remove {
     @include block-variant($danger-color, $hover: true);
 
-    &.active {
+    &.livemix-active {
         @include danger-lit;
     }
 }
 
-block.follow {
+block.livemix-follow {
     @include block-variant($primary-color, $hover: true);
 }
 
-block.link {
+block.livemix-link {
     &:hover {
         background: $hover-background-color;
     }
 }
 
-block.choice {
+block.livemix-choice {
     @include block-plain;
 
     gap: $text-gap-sm;
     padding: 0 $padding;
 }
 
-block.control-plain {
+block.livemix-control-plain {
     @include block-plain;
 }
 
@@ -183,8 +184,8 @@ controls {
     gap: $text-gap-xs;
     min-height: 0;
 
-    > .meter,
-    > meters > .meter {
+    > .livemix-meter,
+    > meters > .livemix-meter {
         top: $fader-inset;
         height: 100% - $fader-inset * 2;
     }
@@ -216,13 +217,13 @@ fader {
     &:focus-visible {
         @include ring($primary-color);
 
-        &:not(.learning) {
+        &:not(.livemix-learning) {
             outline: none;
         }
     }
 }
 
-.fader-ticks {
+.livemix-fader-ticks {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -230,12 +231,12 @@ fader {
     pointer-events: none;
 }
 
-.fader-tick {
+.livemix-fader-tick {
     fill: none;
     stroke: $hint-color;
     stroke-linecap: round;
 
-    &.minor {
+    &.livemix-minor {
         opacity: 0.45;
     }
 }
@@ -290,7 +291,7 @@ fader-thumb {
     }
 }
 
-.seam {
+.livemix-seam {
     @include grip($vertical: false);
 
     left: 0;
@@ -304,7 +305,7 @@ fader-thumb {
     }
 }
 
-.error-card {
+.livemix-error-card {
     min-width: 0;
     padding: $padding-lg ($padding-lg + $padding-xs);
     border-radius: $border-radius-lg;
@@ -314,9 +315,9 @@ fader-thumb {
     line-height: $line-height-prose;
 }
 
-.error-card-icon { flex: none; width: 16px; height: 16px; --icon-color: #{$danger-color}; }
+.livemix-error-card-icon { flex: none; width: 16px; height: 16px; --icon-color: #{$danger-color}; }
 
-.error-card-text {
+.livemix-error-card-text {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -324,13 +325,14 @@ fader-thumb {
     white-space: nowrap;
 }
 
-.error-card-action-icon { width: 14px; height: 14px; }
+.livemix-error-card-action-icon { width: 14px; height: 14px; }
 
-.plinth-button.error-card-action {
+.plinth-button.livemix-error-card-action {
     flex: none;
     gap: $padding;
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding-lg;
     font-size: $font-size-menu;
+}
 }

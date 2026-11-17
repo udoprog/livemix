@@ -8,6 +8,7 @@ use wasm_bindgen::prelude::Closure;
 use web_sys::{Element, HtmlElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::class;
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
 use crate::ui::{Help, PortalHost, homes_of, is_typing, popover, refocus_later};
@@ -320,15 +321,15 @@ impl Component for ContextMenu {
                             {glyph.clone()}
                         } else if let Some(ref icon) = props.icon {
                             <icon
-                                name={icon} class={classes!("menu-glyph", props.danger.then_some("danger"))}
+                                name={icon} class={classes!(class::MENU_GLYPH, props.danger.then_some(class::DANGER))}
                             />
                         }
 
-                        <span class="menu-prompt">{prompt}</span>
+                        <span class={class::MENU_PROMPT}>{prompt}</span>
 
                         if let Some(ref label) = props.label {
-                            <span class="menu-prompt">
-                                <span class="menu-focus">{label}</span>
+                            <span class={class::MENU_PROMPT}>
+                                <span class={class::MENU_FOCUS}>{label}</span>
                                 <span>{"?"}</span>
                             </span>
                         }
@@ -349,13 +350,13 @@ impl Component for ContextMenu {
             if let Some((x, y)) = props.at {
                 <span
                     ref={self.pointer.clone()}
-                    class="context-anchor"
+                    class={class::CONTEXT_ANCHOR}
                     style={format!("left: {x}px; top: {y}px;")} />
             }
 
             if props.modal {
                 <div
-                    class="context-catcher"
+                    class={class::CONTEXT_CATCHER}
                     onclick={dismiss}
                     oncontextmenu={dismiss_right}
                     onpointerdown={swallow.clone()}
@@ -382,7 +383,7 @@ impl ContextMenu {
         };
 
         let Ok(found) =
-            menu.query_selector_all("button:not([disabled]), [tabindex]:not(.disabled)")
+            menu.query_selector_all("button:not([disabled]), [tabindex]:not(.livemix-disabled)")
         else {
             return;
         };

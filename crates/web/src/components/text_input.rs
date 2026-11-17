@@ -1,6 +1,7 @@
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::reset_button;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -114,9 +115,9 @@ pub(crate) fn TextInput(props: &Props) -> Html {
     });
 
     html! {
-        <div class={classes!("joined", props.class.clone())}>
+        <div class={classes!(class::JOINED, props.class.clone())}>
             <input
-                class="input-text soft-field"
+                class={classes!(class::INPUT_TEXT, class::SOFT_FIELD)}
                 type="text"
                 data-test={props.test.clone()}
                 title={props.title.clone()}

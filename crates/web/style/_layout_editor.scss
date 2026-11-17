@@ -1,22 +1,23 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.layout-editor {
+@layer components {
+.livemix-layout-editor {
     grid-column: 1 / -1;
     gap: $padding-xs;
     min-width: 0;
 }
 
-.layout-row {
+.livemix-layout-row {
     align-items: stretch;
     gap: $padding-xs;
     min-width: 0;
 
-    &.dragging {
+    &.livemix-dragging {
         @include carried;
     }
 
-    &.drop-target {
+    &.livemix-drop-target {
         @include drop-target($offset: -$focus-ring-width, $radius: $border-radius-sm);
     }
 }
@@ -50,17 +51,17 @@ layout-cell {
     }
 }
 
-.layout-cell-glyph {
+.livemix-layout-cell-glyph {
     flex: 0 0 auto;
     height: 1em;
 }
 
-.layout-cell-name {
+.livemix-layout-cell-name {
     min-width: 0;
     @include truncate;
 }
 
-.layout-add {
+.livemix-layout-add {
     @include ghost-add;
 
     flex: 0 0 auto;
@@ -68,11 +69,12 @@ layout-cell {
     padding: 0;
 }
 
-.layout-add-row {
+.livemix-layout-add-row {
     @include ghost-add;
 
     gap: $text-gap-sm;
     padding: $padding-sm;
     border-radius: $border-radius-lg;
     font-size: $font-size-menu;
+}
 }

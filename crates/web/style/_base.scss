@@ -2,11 +2,12 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.inset {
+@layer base {
+.livemix-inset {
     @include inset;
 }
 
-.link {
+.livemix-link {
     text-decoration: none;
     color: $link-color;
     cursor: pointer;
@@ -16,15 +17,15 @@
     }
 }
 
-.segmented {
+.livemix-segmented {
     @include segmented;
 }
 
-.segmented-column {
+.livemix-segmented-column {
     @include segmented($vertical: true);
 }
 
-.phrase {
+.livemix-phrase {
     display: flex;
     align-items: center;
     min-width: 0;
@@ -33,17 +34,17 @@
     flex: 1;
 }
 
-.actions {
+.livemix-actions {
     @include segmented;
 
     align-items: center;
     flex: 0 0 auto;
 
-    &.centered {
+    &.livemix-centered {
         justify-content: center;
     }
 
-    &.stacked {
+    &.livemix-stacked {
         flex-direction: column;
     }
 }
@@ -52,7 +53,7 @@
     overflow: hidden;
     user-select: none;
 
-    &.active {
+    &.livemix-active {
         color: $dark-text-color;
         background-color: $block-lit-color;
     }
@@ -63,12 +64,12 @@
     height: 1em;
 }
 
-.plinth-button:has(> .fill) {
+.plinth-button:has(> .livemix-fill) {
     justify-content: start;
     text-align: start;
 }
 
-.swatch {
+.livemix-swatch {
     flex: 0 0 auto;
     display: inline-block;
     width: 0.85em;
@@ -79,7 +80,7 @@
     @include ring(theme.alpha($text-color, 25%));
 }
 
-.chip {
+.livemix-chip {
     padding: $padding-sm $padding;
     border: 0;
     border-radius: $border-radius;
@@ -101,39 +102,39 @@
         cursor: default;
     }
 
-    &.selected {
+    &.livemix-selected {
         background: theme.wash($primary-color, 22%, $sunken-color);
         color: $light-text-color;
 
         @include ring($primary-color);
     }
 
-    &.bypassed {
+    &.livemix-bypassed {
         opacity: 0.5;
     }
 }
 
-.empty-note {
+.livemix-empty-note {
     grid-column: 1 / -1;
     margin: 0;
 
     @include empty-note;
 }
 
-.empty-page {
+.livemix-empty-page {
     @include empty-page;
 }
 
-.section-label {
+.livemix-section-label {
     @include section-label;
 }
 
-.plinth-button.soft-field,
-.input-text.soft-field {
+.plinth-button.livemix-soft-field,
+.livemix-input-text.livemix-soft-field {
     @include soft-field;
 }
 
-toggle.quiet {
+toggle.livemix-quiet {
     @include quiet-press;
 }
 
@@ -142,7 +143,7 @@ toggle.quiet {
     border-radius: $border-radius-lg;
 }
 
-.plinth-button.plinth-quiet.row-press {
+.plinth-button.plinth-quiet.livemix-row-press {
     width: $row-press-height;
     height: $row-press-height;
     min-height: $row-press-height;
@@ -153,7 +154,7 @@ toggle.quiet {
     }
 }
 
-.status-label {
+.livemix-status-label {
     display: inline-flex;
     align-items: center;
     width: fit-content;
@@ -164,56 +165,57 @@ toggle.quiet {
     font-size: $font-size-detail;
     font-weight: 600;
 
-    &.success {
+    &.livemix-success {
         color: $success-color;
     }
 
-    &.warning {
+    &.livemix-warning {
         color: $warning-color;
     }
 
-    &.danger {
+    &.livemix-danger {
         color: $danger-color;
     }
 
-    &.pill {
+    &.livemix-pill {
         padding: 1px ($padding + $padding-xs);
         border-radius: 10px;
         font-size: $font-size-caption;
         font-weight: 500;
 
-        &.success { background: theme.alpha($success-color, 14%); }
-        &.warning { background: theme.alpha($warning-color, 16%); }
-        &.danger { background: theme.alpha($danger-color, 16%); }
+        &.livemix-success { background: theme.alpha($success-color, 14%); }
+        &.livemix-warning { background: theme.alpha($warning-color, 16%); }
+        &.livemix-danger { background: theme.alpha($danger-color, 16%); }
     }
 }
 
-.text {
+.livemix-text {
     @include color-variants();
 }
 
-.clickable {
+.livemix-clickable {
     cursor: pointer;
 }
 
-:where(.unavailable) {
+:where(.livemix-unavailable) {
     opacity: var(--unavailable-opacity, 1);
     pointer-events: var(--unavailable-pointer, auto);
 }
 
-.joined > .input-text,
-.joined > .plinth-button {
+.livemix-joined > .livemix-input-text,
+.livemix-joined > .plinth-button {
     @include soft-field;
 }
 
-.banner {
+.livemix-banner {
     font-size: $text-lg;
     font-weight: bold;
     text-align: center;
 }
 
-.banner-warning {
+.livemix-banner-warning {
     font-size: inherit;
     text-align: left;
     color: $warning-color;
+}
 }

@@ -11,6 +11,7 @@ use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ControlAddress, RangeStrip};
 use crate::ctx::link_ctx;
 use crate::knob::Knob;
@@ -322,7 +323,7 @@ impl Component for Slider {
 
         html! {
             <slider
-                class={classes!(props.class.clone(), self.learning.then_some("learning"))}
+                class={classes!(props.class.clone(), self.learning.then_some(class::LEARNING))}
                 role="slider"
                 aria-orientation="horizontal"
                 aria-valuemin={props.min.to_string()}

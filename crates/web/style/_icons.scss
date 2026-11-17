@@ -1,6 +1,7 @@
 @use 'icons_generated' as icons;
 @use 'variables' as *;
 
+@layer elements {
 @mixin icon($name) {
     &[name="#{$name}"] {
         mask-image: url('/static/icons/#{$name}.svg');
@@ -22,4 +23,5 @@ icon {
     @each $name in icons.$names {
         @include icon($name);
     }
+}
 }

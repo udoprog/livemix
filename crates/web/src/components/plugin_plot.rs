@@ -15,6 +15,7 @@ use dsp::{
 };
 use yew::prelude::*;
 
+use crate::class;
 use crate::state::Plugin;
 
 /// The wide plot's size in viewBox units: a time or frequency across, a level
@@ -145,15 +146,15 @@ fn static_plot(props: &StaticPlotProps) -> Html {
     };
 
     let (svg_class, width, height) = match figure.frame {
-        Frame::Square => ("transfer-plot", SQ, SQ),
-        Frame::Wide => ("plugin-plot", W, H),
+        Frame::Square => (class::TRANSFER_PLOT, SQ, SQ),
+        Frame::Wide => (class::PLUGIN_PLOT, W, H),
     };
 
     let marks = figure.marks.iter().map(|mark| draw(mark, height));
 
     let axis = figure.axis.map(|(start, end)| {
         html! {
-            <div class="plugin-plot-axis">
+            <div class={class::PLUGIN_PLOT_AXIS}>
                 <span>{start}</span>
                 <span>{end}</span>
             </div>
@@ -161,8 +162,8 @@ fn static_plot(props: &StaticPlotProps) -> Html {
     });
 
     let class = classes!(
-        "plugin-plot-frame",
-        (!props.plugin.enabled).then_some("plugin-plot-bypassed"),
+        class::PLUGIN_PLOT_FRAME,
+        (!props.plugin.enabled).then_some(class::PLUGIN_PLOT_BYPASSED),
     );
 
     html! {
@@ -179,35 +180,35 @@ fn draw(mark: &Mark, height: f64) -> Html {
     match mark {
         Mark::Rule(at) => html! {
             <line
-                class="plot-rule"
+                class={class::PLOT_RULE}
                 x1={fmt(at.x1)} y1={fmt(at.y1)}
                 x2={fmt(at.x2)} y2={fmt(at.y2)}
             />
         },
         Mark::Guide(at) => html! {
             <line
-                class="plot-guide"
+                class={class::PLOT_GUIDE}
                 x1={fmt(at.x1)} y1={fmt(at.y1)}
                 x2={fmt(at.x2)} y2={fmt(at.y2)}
             />
         },
         Mark::Curve(points) => html! {
-            <polyline class="plugin-curve" points={points_of(points)} />
+            <polyline class={class::PLUGIN_CURVE} points={points_of(points)} />
         },
         Mark::Second(points) => html! {
-            <polyline class="plugin-curve plot-second" points={points_of(points)} />
+            <polyline class={classes!(class::PLUGIN_CURVE, class::PLOT_SECOND)} points={points_of(points)} />
         },
         Mark::Reference(points) => html! {
-            <polyline class="plot-reference" points={points_of(points)} />
+            <polyline class={class::PLOT_REFERENCE} points={points_of(points)} />
         },
         Mark::Area(points) => html! {
-            <path class="plot-area" d={area_of(points, height)} />
+            <path class={class::PLOT_AREA} d={area_of(points, height)} />
         },
         Mark::Stem { x, y } => html! {
-            <line class="plot-stem" x1={fmt(*x)} y1={fmt(height)} x2={fmt(*x)} y2={fmt(*y)} />
+            <line class={class::PLOT_STEM} x1={fmt(*x)} y1={fmt(height)} x2={fmt(*x)} y2={fmt(*y)} />
         },
         Mark::DryStem { x, y } => html! {
-            <line class="plot-stem-dry" x1={fmt(*x)} y1={fmt(height)} x2={fmt(*x)} y2={fmt(*y)} />
+            <line class={class::PLOT_STEM_DRY} x1={fmt(*x)} y1={fmt(height)} x2={fmt(*x)} y2={fmt(*y)} />
         },
     }
 }

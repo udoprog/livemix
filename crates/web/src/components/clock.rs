@@ -6,6 +6,7 @@ use api::{GraphClockEvent, GraphConfig};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{InlineToggle, Number, NumberField};
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{Phrases, args};
@@ -102,7 +103,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
         html! {
             <MenuItem {active} pressed={active} {onclick}>
-                <span class="fill">{label}</span>
+                <span class={class::FILL}>{label}</span>
 
                 if let Some(ms) = ms {
                     // Subordinate to its row, which is itself scaled against the
@@ -144,14 +145,14 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     html! {
         <ContextMenu anchor={props.anchor.clone()} on_close={props.on_close.clone()}>
-            <menu-group class="clock-options">
+            <menu-group class={class::CLOCK_OPTIONS}>
                 {auto}
                 { for offered }
             </menu-group>
 
             <separator />
 
-            <menu-item class="menu-form clock-option-custom">
+            <menu-item class={classes!(class::MENU_FORM, class::CLOCK_OPTION_CUSTOM)}>
                 <NumberField<u32>
                     soft=false
                     number={
@@ -288,7 +289,7 @@ impl Component for ToolbarClock {
             <>
                 <InlineToggle
                     node_ref={self.anchor.clone()}
-                    class="toolbar-glyph labelled"
+                    class={classes!(class::TOOLBAR_GLYPH, class::LABELLED)}
                     test="toolbar-clock"
                     {title}
                     expanded={open}
@@ -296,7 +297,7 @@ impl Component for ToolbarClock {
                 >
                     <icon name="clock" />
                     if let Some(quantum) = running {
-                        <span class="toolbar-quantum">{quantum.to_string()}</span>
+                        <span class={class::TOOLBAR_QUANTUM}>{quantum.to_string()}</span>
                     }
                 </InlineToggle>
 

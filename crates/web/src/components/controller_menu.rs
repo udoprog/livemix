@@ -19,6 +19,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{ConfigTarget, controllers};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -149,7 +150,7 @@ impl Component for ControllerMenu {
                    on: Callback<MouseEvent>| {
             html! {
                 <MenuItem {test} onclick={on}>
-                    <icon name={icon} class="menu-glyph" aria-hidden="true" />
+                    <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text(label)}</span>
                 </MenuItem>
             }

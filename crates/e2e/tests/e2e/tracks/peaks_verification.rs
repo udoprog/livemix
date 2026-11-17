@@ -43,7 +43,7 @@ async fn resize(session: &Session, snippet_id: api::SnippetId, len: u64) -> Resu
 /// range the canvas's own x axis spans, so a sampled column's x fraction
 /// converts back to the frame it was drawn at.
 async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64, f64)>> {
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
     let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
     ensure!(end > start, "invalid waveform visible range {start}..{end}");
@@ -74,7 +74,7 @@ async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64, f64)>> {
 async fn wait_for_coverage(driver: &TestDriver, frames: u64) -> Result<u32> {
     driver
         .wait_until("the waveform canvas to cover the take", async || {
-            let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+            let Ok(canvas) = driver.find_one_by(".livemix-tracks-wave").await else {
                 return Ok(false);
             };
             let (Ok(bucket), Ok(count)) = (
@@ -90,7 +90,7 @@ async fn wait_for_coverage(driver: &TestDriver, frames: u64) -> Result<u32> {
         })
         .await?;
 
-    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let canvas = driver.find_one_by(".livemix-tracks-wave").await?;
     Ok(canvas.attr("data-peak-bucket").await?.parse()?)
 }
 

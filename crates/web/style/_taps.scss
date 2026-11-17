@@ -1,14 +1,15 @@
 @use 'taps_generated' as taps;
 @use 'variables' as *;
 
+@layer elements {
 @mixin tap($name) {
-    &.#{$name} {
+    &.livemix-#{$name} {
         mask-image: url('/static/taps/#{$name}.svg');
         background-color: var(--icon-color, currentColor);
     }
 }
 
-.tap {
+.livemix-tap {
     display: inline-block;
     vertical-align: middle;
 
@@ -22,4 +23,5 @@
     @each $name in taps.$names {
         @include tap($name);
     }
+}
 }

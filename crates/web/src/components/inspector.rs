@@ -11,6 +11,7 @@ use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, form,
 };
@@ -274,7 +275,7 @@ impl Component for Inspector {
                 "inspector-empty"
             };
 
-            html! { <p class="empty-page">{self.l10n.text(empty)}</p> }
+            html! { <p class={class::EMPTY_PAGE}>{self.l10n.text(empty)}</p> }
         } else {
             listed
                 .into_iter()
@@ -283,7 +284,7 @@ impl Component for Inspector {
         };
 
         if ctx.props().only.is_some() {
-            return html! { <div class="data-table">{rows}</div> };
+            return html! { <div class={class::DATA_TABLE}>{rows}</div> };
         }
 
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
@@ -292,7 +293,7 @@ impl Component for Inspector {
             self.command_bar(ctx),
             html! {
                 <Note
-                    class="inset"
+                    class={class::INSET}
                     text={self.l10n.text("inspector-hint")}
                     detail={self.l10n.text("inspector-hint-detail")}
                 />
@@ -315,7 +316,7 @@ impl Component for Inspector {
                     )}
                 </div>
             },
-            html! { <div class="data-table">{rows}</div> },
+            html! { <div class={class::DATA_TABLE}>{rows}</div> },
         ]}</div> }
     }
 }
@@ -404,9 +405,9 @@ impl Inspector {
             "inspector-filter",
             "inspector-filter-hint",
             html! {
-                <div class="joined">
+                <div class={class::JOINED}>
                     <input
-                        class={classes!("input-text", "input-rule", "soft-field", invalid.then_some("invalid"))}
+                        class={classes!(class::INPUT_TEXT, class::INPUT_RULE, class::SOFT_FIELD, invalid.then_some(class::INVALID))}
                         type="text"
                         spellcheck="false"
                         autocapitalize="off"
@@ -479,9 +480,9 @@ impl Inspector {
                             });
 
                             let mark = if self.wired == Some((id, 0)) {
-                                html! { <icon name="check" class="menu-glyph" /> }
+                                html! { <icon name="check" class={class::MENU_GLYPH} /> }
                             } else if channels > 1 {
-                                html! { <icon name="chevron-right" class="menu-glyph" /> }
+                                html! { <icon name="chevron-right" class={class::MENU_GLYPH} /> }
                             } else {
                                 Html::default()
                             };
@@ -493,7 +494,7 @@ impl Inspector {
                                     {onclick}
                                 >
                                     {swatch}
-                                    <span class="fill">{port.name.clone()}</span>
+                                    <span class={class::FILL}>{port.name.clone()}</span>
                                     {mark}
                                 </MenuItem>
                             }
@@ -527,7 +528,7 @@ impl Inspector {
                         let onclick = link.callback(move |_: MouseEvent| Msg::Attach(id, channel));
 
                         let mark = (self.wired == Some((id, channel)))
-                            .then(|| html! { <icon name="check" class="menu-glyph" /> });
+                            .then(|| html! { <icon name="check" class={class::MENU_GLYPH} /> });
 
                         html! {
                             <MenuItem
@@ -535,7 +536,7 @@ impl Inspector {
                                 test="inspector-wire-side"
                                 {onclick}
                             >
-                                <span class="fill">
+                                <span class={class::FILL}>
                                     {if port.midi_enabled && channel as usize == port.kind.channels() {
                                         self.l10n.text("kind-midi").to_string()
                                     } else {
@@ -558,8 +559,8 @@ impl Inspector {
                                     Msg::Pick(Some(Picking::Strip))
                                 })}
                             >
-                                <icon name="arrow-left" class="menu-glyph" />
-                                <span class="fill">{self.l10n.text("windows-back")}</span>
+                                <icon name="arrow-left" class={class::MENU_GLYPH} />
+                                <span class={class::FILL}>{self.l10n.text("windows-back")}</span>
                             </MenuItem>
                         </menu-group>
 
@@ -635,8 +636,8 @@ impl Inspector {
     /// action to put in it.
     fn table_class(&self, ctx: &Context<Self>) -> Classes {
         classes!(
-            "data-table",
-            ctx.props().on_add.is_some().then_some("actionable")
+            class::DATA_TABLE,
+            ctx.props().on_add.is_some().then_some(class::ACTIONABLE)
         )
     }
 
@@ -650,7 +651,7 @@ impl Inspector {
             .collect::<Vec<_>>();
 
         if shown.is_empty() {
-            return html! { <span class="empty-note">{"-"}</span> };
+            return html! { <span class={class::EMPTY_NOTE}>{"-"}</span> };
         }
 
         shown
@@ -665,7 +666,7 @@ impl Inspector {
 
                     html! {
                         <button
-                            class="data-action"
+                            class={class::DATA_ACTION}
                             title={self.l10n.text("inspector-add-condition")}
                             data-test="add-condition"
                             {onclick}
@@ -676,9 +677,9 @@ impl Inspector {
                 });
 
                 html! {
-                    <div class="data-row" key={key.clone()}>
-                        <span class="data-key">{key.clone()}</span>
-                        <span class="data-value">{value.clone()}</span>
+                    <div class={class::DATA_ROW} key={key.clone()}>
+                        <span class={class::DATA_KEY}>{key.clone()}</span>
+                        <span class={class::DATA_VALUE}>{value.clone()}</span>
                         {add}
                     </div>
                 }
@@ -751,7 +752,7 @@ impl Inspector {
 
         let body = open.then(|| {
             let port_rows = if owned.is_empty() {
-                html! { <span class="empty-note">{self.l10n.text("inspector-no-ports")}</span> }
+                html! { <span class={class::EMPTY_NOTE}>{self.l10n.text("inspector-no-ports")}</span> }
             } else {
                 owned
                     .into_iter()
@@ -760,14 +761,14 @@ impl Inspector {
             };
 
             html! {
-                <div class={classes!(stack(Gap::Tight), "data-nested")}>
+                <div class={classes!(stack(Gap::Tight), class::DATA_NESTED)}>
                     <div class={self.table_class(ctx)}>
-                        <span class="data-heading">{self.l10n.text("inspector-properties")}</span>
+                        <span class={class::DATA_HEADING}>{self.l10n.text("inspector-properties")}</span>
                         {self.properties(ctx, &node.props)}
                     </div>
 
-                    <div class="data-table">
-                        <span class="data-heading">{self.l10n.text("inspector-ports")}</span>
+                    <div class={class::DATA_TABLE}>
+                        <span class={class::DATA_HEADING}>{self.l10n.text("inspector-ports")}</span>
                         {port_rows}
                     </div>
                 </div>
@@ -800,7 +801,7 @@ impl Inspector {
 
         let body = open.then(|| {
             html! {
-                <div class={classes!(stack(Gap::Tight), "data-nested")}>
+                <div class={classes!(stack(Gap::Tight), class::DATA_NESTED)}>
                     <div class={self.table_class(ctx)}>{self.properties(ctx, &port.props)}</div>
                 </div>
             }
@@ -833,7 +834,7 @@ impl Inspector {
 
             html! {
                 <span
-                    class="data-elsewhere"
+                    class={class::DATA_ELSEWHERE}
                     title={self.l10n.text("inspector-whole-hint")}
                     data-test="inspector-whole"
                     role="button"
@@ -863,15 +864,15 @@ impl Inspector {
         html! {
             <button
                 ref={node_ref}
-                class={classes!("data-open", revealed.then_some("revealed"))}
+                class={classes!(class::DATA_OPEN, revealed.then_some(class::REVEALED))}
                 aria-expanded={open.to_string()}
                 title={self.l10n.text("inspector-open-hint")}
                 data-test="inspector-open"
                 {onclick}
             >
                 <icon name={icon} />
-                <span class={classes!("data-open-name", revealed.then_some("revealed"))}>{name}</span>
-                <span class="data-open-aside">{aside}</span>
+                <span class={classes!(class::DATA_OPEN_NAME, revealed.then_some(class::REVEALED))}>{name}</span>
+                <span class={class::DATA_OPEN_ASIDE}>{aside}</span>
                 {whole}
             </button>
         }

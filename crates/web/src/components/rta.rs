@@ -14,6 +14,7 @@ use web_sys::{
 };
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
@@ -358,9 +359,9 @@ impl LabelAnchor {
 
     fn class(self) -> Option<&'static str> {
         match self {
-            Self::Start => Some("rta-frequency-label-start"),
+            Self::Start => Some(class::RTA_FREQUENCY_LABEL_START),
             Self::Middle => None,
-            Self::End => Some("rta-frequency-label-end"),
+            Self::End => Some(class::RTA_FREQUENCY_LABEL_END),
         }
     }
 
@@ -1057,8 +1058,8 @@ impl Component for Rta {
 
         let plot = if waiting {
             html! {
-                <div class={classes!("rta-plot-wrap", ctx.props().floating.then_some("rta-plot-fill"))}>
-                    <div class="rta-empty">{self.l10n.text("rta-waiting")}</div>
+                <div class={classes!(class::RTA_PLOT_WRAP, ctx.props().floating.then_some(class::RTA_PLOT_FILL))}>
+                    <div class={class::RTA_EMPTY}>{self.l10n.text("rta-waiting")}</div>
                 </div>
             }
         } else {
@@ -1156,7 +1157,7 @@ impl Component for Rta {
             let db_grid = bars_shown.then(|| {
                 db_lines.iter().map(|&db| {
         let y = y_of(db) * span;
-        html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W_TEXT} y2={y.to_string()} /> }
+        html! { <line class={class::RTA_GRID} x1="0" y1={y.to_string()} x2={VB_W_TEXT} y2={y.to_string()} /> }
     }).collect::<Html>()
             });
 
@@ -1166,16 +1167,16 @@ impl Component for Rta {
                     .map(|&db| {
                         let y = y_of(db) * span;
                         let edge = if db >= ctx.props().ceiling_db {
-                            "rta-axis-label-top"
+                            class::RTA_AXIS_LABEL_TOP
                         } else if db <= -labelled {
-                            "rta-axis-label-bottom"
+                            class::RTA_AXIS_LABEL_BOTTOM
                         } else {
-                            "rta-axis-label-middle"
+                            class::RTA_AXIS_LABEL_MIDDLE
                         };
 
                         html! {
                             <span
-                                class={classes!("rta-axis-label", "rta-db-label", edge)}
+                                class={classes!(class::RTA_AXIS_LABEL, class::RTA_DB_LABEL, edge)}
                                 style={format!("top: {}%", y / VB_H * 100.0)}
                             >
                                 {format!("{db:.0} dB")}
@@ -1191,16 +1192,16 @@ impl Component for Rta {
                     .map(|&seconds| {
                         let down = span + f64::from(seconds / SPECTROGRAM_SECONDS) * (1.0 - span);
                         let edge = if seconds <= 0.0 {
-                            "rta-axis-label-top"
+                            class::RTA_AXIS_LABEL_TOP
                         } else if seconds >= SPECTROGRAM_SECONDS {
-                            "rta-axis-label-bottom"
+                            class::RTA_AXIS_LABEL_BOTTOM
                         } else {
-                            "rta-axis-label-middle"
+                            class::RTA_AXIS_LABEL_MIDDLE
                         };
 
                         html! {
                             <span
-                                class={classes!("rta-axis-label", "rta-db-label", edge)}
+                                class={classes!(class::RTA_AXIS_LABEL, class::RTA_DB_LABEL, edge)}
                                 style={format!("top: {}%", down * 100.0)}
                             >
                                 {if seconds <= 0.0 {
@@ -1224,7 +1225,7 @@ impl Component for Rta {
             .iter()
             .map(|&f| {
                 let x = x_of(f);
-                html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
+                html! { <line class={class::RTA_GRID} x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
             })
             .collect::<Html>();
 
@@ -1255,7 +1256,7 @@ impl Component for Rta {
                 .map(|(_, (fraction, anchor, text))| {
                     html! {
                         <span
-                            class={classes!("rta-axis-label", "rta-frequency-label", anchor.class())}
+                            class={classes!(class::RTA_AXIS_LABEL, class::RTA_FREQUENCY_LABEL, anchor.class())}
                             style={format!("left: {}%", fraction * 100.0)}
                         >
                             {text}
@@ -1281,7 +1282,7 @@ impl Component for Rta {
 
                         html! {
                             <rect
-                                class="rta-bar"
+                                class={class::RTA_BAR}
                                 x={x.to_string()}
                                 y={y.to_string()}
                                 width={bar_width.to_string()}
@@ -1298,7 +1299,7 @@ impl Component for Rta {
             let divide = split.then(|| {
                 html! {
                     <line
-                        class="rta-grid rta-plot-divide"
+                        class={classes!(class::RTA_GRID, class::RTA_PLOT_DIVIDE)}
                         x1="0"
                         y1={floor_y.to_string()}
                         x2={VB_W_TEXT}
@@ -1323,7 +1324,7 @@ impl Component for Rta {
                 html! {
                     <canvas
                         ref={self.canvas_ref.clone()}
-                        class="rta-spectrogram"
+                        class={class::RTA_SPECTROGRAM}
                         style={format!("top: {}%; height: {}%", span * 100.0, (1.0 - span) * 100.0)}
                     />
                 }
@@ -1331,13 +1332,13 @@ impl Component for Rta {
 
             let key = waterfall.then(|| {
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "rta-key")}>
-                        <span class="rta-key-label">{fmt_level(-floor as f32)}</span>
+                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RTA_KEY)}>
+                        <span class={class::RTA_KEY_LABEL}>{fmt_level(-floor as f32)}</span>
                         <span
-                            class="rta-key-ramp"
+                            class={class::RTA_KEY_RAMP}
                             style={ramp_gradient(&self.analyzer.scheme.field(headroom, floor), floor)}
                         />
-                        <span class="rta-key-label">{"0 dB"}</span>
+                        <span class={class::RTA_KEY_LABEL}>{"0 dB"}</span>
                     </div>
                 }
             });
@@ -1355,7 +1356,7 @@ impl Component for Rta {
 
             let cursor = hover.map(|t| {
         let x = t * VB_W;
-        html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
+        html! { <line class={class::RTA_CURSOR} x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
     });
 
             let hovered = hover.and_then(|t| {
@@ -1370,22 +1371,22 @@ impl Component for Rta {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
                         <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
-                            <span class="rta-swatch" style={format!("background: {}", s.color)} />
-                            <span class="rta-readout-name">{s.name.clone()}</span>
-                            <span class="rta-readout-db">{fmt_level(db)}</span>
+                            <span class={class::RTA_SWATCH} style={format!("background: {}", s.color)} />
+                            <span class={class::RTA_READOUT_NAME}>{s.name.clone()}</span>
+                            <span class={class::RTA_READOUT_DB}>{fmt_level(db)}</span>
                         </div>
                     }
                 });
 
                     html! {
-                        <div class={classes!(stack(Gap::Tight), "rta-readout")}>
-                            <div class="rta-readout-freq">{format!("{} - {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
+                        <div class={classes!(stack(Gap::Tight), class::RTA_READOUT)}>
+                            <div class={class::RTA_READOUT_FREQ}>{format!("{} - {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
                             { for rows }
                         </div>
                     }
                 }
                 None => html! {
-                    <span class="rta-hint" data-test="rta-hint">{self.l10n.text("rta-hover")}</span>
+                    <span class={class::RTA_HINT} data-test="rta-hint">{self.l10n.text("rta-hover")}</span>
                 },
             };
 
@@ -1437,13 +1438,13 @@ impl Component for Rta {
             html! {
                 <>
                     <div
-                        class={classes!("rta-plot-wrap", ctx.props().floating.then_some("rta-plot-fill"))}
+                        class={classes!(class::RTA_PLOT_WRAP, ctx.props().floating.then_some(class::RTA_PLOT_FILL))}
                         ondblclick={onplotdoubleclick}
                     >
                         { canvas }
                         <svg
                             ref={self.svg_ref.clone()}
-                            class="rta-plot"
+                            class={class::RTA_PLOT}
                             tabindex="0"
                             viewBox={format!("0 0 {VB_W} {VB_H}")}
                             preserveAspectRatio="none"
@@ -1524,19 +1525,19 @@ impl Component for Rta {
                             data-test="rta-source"
                         >
                             <Toggle
-                                class="rta-source-filter"
+                                class={class::RTA_SOURCE_FILTER}
                                 test="rta-source-filter"
                                 pressed={!hidden}
                                 title={self.l10n.msg(title, &args([("name", name.as_str())]))}
                                 onclick={onfilter}
                             >
-                                <span class="rta-swatch" style={color} />
-                                <span class={classes!("rta-source-name", hidden.then_some("rta-source-hidden"))}>
+                                <span class={class::RTA_SWATCH} style={color} />
+                                <span class={classes!(class::RTA_SOURCE_NAME, hidden.then_some(class::RTA_SOURCE_HIDDEN))}>
                                     {name.clone()}
                                 </span>
                             </Toggle>
                             <button
-                                class="rta-source-remove"
+                                class={class::RTA_SOURCE_REMOVE}
                                 data-test="rta-source-remove"
                                 title={self.l10n.msg("rta-stop", &args([("name", name.as_str())]))}
                                 onclick={onremove}
@@ -1550,21 +1551,21 @@ impl Component for Rta {
 
             if rows.is_empty() {
                 return html! {
-                    <div class={classes!(stack(Gap::Tight), "rta-sources", "empty-note")}>
+                    <div class={classes!(stack(Gap::Tight), class::RTA_SOURCES, class::EMPTY_NOTE)}>
                         {self.l10n.text("rta-empty")}
                     </div>
                 };
             }
 
-            html! { <div class={classes!(stack(Gap::Tight), "rta-sources")}>{for rows}</div> }
+            html! { <div class={classes!(stack(Gap::Tight), class::RTA_SOURCES)}>{for rows}</div> }
         });
 
         html! {
             <div class={classes!(
                 stack(Gap::Tight),
-                "rta",
-                ctx.props().target.is_some().then_some("rta-embedded"),
-                ctx.props().floating.then_some("floating"))}>
+                class::RTA,
+                ctx.props().target.is_some().then_some(class::RTA_EMBEDDED),
+                ctx.props().floating.then_some(class::FLOATING))}>
                 {tools}
                 {plot}
                 {sources}
@@ -1621,7 +1622,7 @@ impl Rta {
                 >
                     <icon
                         name={if showing { "eye" } else { "eye-slash" }}
-                        class="menu-glyph"
+                        class={class::MENU_GLYPH}
                         aria-hidden="true"
                     />
                     <span>{self.l10n.text(reading.label())}</span>

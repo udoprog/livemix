@@ -1,11 +1,12 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.entity-table.raw-list {
+@layer components {
+.livemix-entity-table.livemix-raw-list {
     gap: $padding-xs;
 }
 
-.raw-row {
+.livemix-raw-row {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -14,7 +15,7 @@
     min-width: 0;
 }
 
-.joined-cell.raw-key {
+.livemix-joined-cell.livemix-raw-key {
     padding-block: $padding-sm;
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
@@ -24,11 +25,11 @@
     overflow-wrap: anywhere;
 }
 
-.raw-value {
+.livemix-raw-value {
     min-width: 0;
 }
 
-.raw-field {
+.livemix-raw-field {
     @include soft-field;
 
     display: block;
@@ -44,7 +45,7 @@
     font-size: $font-size-detail;
 }
 
-.raw-field.raw-area {
+.livemix-raw-field.livemix-raw-area {
     height: auto;
     padding-block: $padding-sm;
     resize: vertical;
@@ -53,30 +54,30 @@
     overflow-x: auto;
 }
 
-.plinth-button.joined-press.raw-press {
+.plinth-button.livemix-joined-press.livemix-raw-press {
     width: $soft-control-height - 2 * $padding-xs;
     height: $soft-control-height;
 }
 
-.plinth-button.joined-press.joined-press-danger.raw-press {
+.plinth-button.livemix-joined-press.livemix-joined-press-danger.livemix-raw-press {
     margin-inline-start: auto;
 
-    &.active {
+    &.livemix-active {
         @include danger-lit;
     }
 }
 
-.raw-form {
+.livemix-raw-form {
     grid-column: 1 / -1;
     min-width: 0;
     padding-inline-start: $padding;
 }
 
-.raw-form-line {
+.livemix-raw-form-line {
     min-width: 0;
 }
 
-.raw-form-label {
+.livemix-raw-form-label {
     flex: 0 0 auto;
     min-width: 6em;
     color: $text-color;
@@ -85,31 +86,31 @@
     overflow-wrap: anywhere;
 }
 
-.raw-form-control {
+.livemix-raw-form-control {
     flex: 1 1 10em;
     min-width: 0;
 }
 
-.raw-value > .fill,
-.raw-form-control > .fill {
+.livemix-raw-value > .livemix-fill,
+.livemix-raw-form-control > .livemix-fill {
     min-width: 0;
 }
 
-.raw-form-end {
+.livemix-raw-form-end {
     justify-content: flex-end;
 }
 
-.raw-form-group {
+.livemix-raw-form-group {
     min-width: 0;
 }
 
-.raw-form-body {
+.livemix-raw-form-body {
     min-width: 0;
     padding-inline-start: $padding;
     border-inline-start: 1px solid $border-color;
 }
 
-.raw-form-add {
+.livemix-raw-form-add {
     @include ghost-add;
 
     gap: $text-gap-sm;
@@ -119,6 +120,7 @@
     font-size: $font-size-menu;
 }
 
-.raw-form-add.raw-form-fill {
+.livemix-raw-form-add.livemix-raw-form-fill {
     flex: 1 1 auto;
+}
 }

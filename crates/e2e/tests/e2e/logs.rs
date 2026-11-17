@@ -12,10 +12,10 @@ const LOGS_WINDOW: &str = "[data-window='logs']";
 
 /// One line, and the levels these tests write at. `data-level` rather than the
 /// word beside it: the word is the reader's language and the attribute is not.
-const LOG_MESSAGE: &str = ".log-message";
-const INFO_LINE: &str = ".log-line[data-level='info']";
-const WARN_LINE: &str = ".log-line[data-level='warn']";
-const DEBUG_LINE: &str = ".log-line[data-level='debug']";
+const LOG_MESSAGE: &str = ".livemix-log-message";
+const INFO_LINE: &str = ".livemix-log-line[data-level='info']";
+const WARN_LINE: &str = ".livemix-log-line[data-level='warn']";
+const DEBUG_LINE: &str = ".livemix-log-line[data-level='debug']";
 
 /// The bar over the list: what is searched for, the way back from it, and which
 /// levels are shown.

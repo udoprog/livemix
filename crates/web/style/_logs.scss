@@ -1,12 +1,13 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.logs-page {
+@layer components {
+.livemix-logs-page {
     height: 100%;
     min-height: 0;
 }
 
-.log-line {
+.livemix-log-line {
     padding: $padding-xs $window-inset;
     line-height: 1.5;
     border-radius: $border-radius-sm;
@@ -20,18 +21,18 @@
     }
 }
 
-.log-at,
-.log-level,
-.log-target {
+.livemix-log-at,
+.livemix-log-level,
+.livemix-log-target {
     margin-right: $padding;
 }
 
-.log-at {
+.livemix-log-at {
     color: $hint-color;
     white-space: nowrap;
 }
 
-.log-level {
+.livemix-log-level {
     text-transform: uppercase;
     font-size: $font-size-detail;
     font-weight: bold;
@@ -39,28 +40,29 @@
     white-space: nowrap;
     color: $hint-color;
 
-    &.error {
+    &.livemix-error {
         color: $danger-color;
     }
 
-    &.warn {
+    &.livemix-warn {
         color: $warning-color;
     }
 
-    &.info {
+    &.livemix-info {
         color: $text-color;
     }
 }
 
-.log-line-target {
+.livemix-log-line-target {
     @include ring($primary-color);
 }
 
-.log-target,
-.log-message {
+.livemix-log-target,
+.livemix-log-message {
     overflow-wrap: anywhere;
 }
 
-.log-target {
+.livemix-log-target {
     color: $hint-color;
+}
 }

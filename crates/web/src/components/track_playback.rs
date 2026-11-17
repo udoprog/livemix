@@ -2,6 +2,7 @@ use api::{ConfigField, Insertion, TrackFeed, TrackId, TrackTarget};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::config::menu_tap_glyph;
 use crate::components::strip_select::strip_name;
 use crate::components::{Face, Point, RoutePicker, feed_choices, point_has_audio};
@@ -98,7 +99,7 @@ pub(crate) fn point_button(
 ) -> Callback<Face, Html> {
     Callback::from(move |face: Face| {
         html! {
-            <button type="button" class={classes!(plinth::class::BUTTON, "route-point")} ref={face.anchor}
+            <button type="button" class={classes!(plinth::class::BUTTON, class::ROUTE_POINT)} ref={face.anchor}
                 title={title.clone()} aria-label={title.clone()} aria-haspopup="menu"
                 aria-expanded={face.open.to_string()} disabled={face.disabled}
                 data-test={test.clone()} data-point={current.short()} onclick={face.onclick}>

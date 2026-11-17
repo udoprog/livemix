@@ -5,6 +5,7 @@
 //! Loaded on open or refresh. File history is requested when needed;
 //! playback and operation failures share the desk's live feedback.
 
+use crate::class;
 use crate::components::SelectionBar;
 use crate::components::library_removal::Going;
 use std::cell::Cell;
@@ -759,9 +760,9 @@ impl Library {
 
     fn history_status(outcome: &api::RecordingHistoryOutcome) -> &'static str {
         match outcome {
-            api::RecordingHistoryOutcome::Succeeded => "success",
+            api::RecordingHistoryOutcome::Succeeded => class::SUCCESS,
             api::RecordingHistoryOutcome::Failed | api::RecordingHistoryOutcome::Refused(_) => {
-                "danger"
+                class::DANGER
             }
         }
     }
@@ -796,20 +797,20 @@ impl Library {
         entry: &HistoryRow,
     ) -> Html {
         html! {
-            <div key={entry.key.clone()} class="library-history-entry" data-test="library-history-entry" data-history-key={entry.key.clone()} aria-busy={entry.outcome.is_none().to_string()}>
-                <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
-                <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
+            <div key={entry.key.clone()} class={class::LIBRARY_HISTORY_ENTRY} data-test="library-history-entry" data-history-key={entry.key.clone()} aria-busy={entry.outcome.is_none().to_string()}>
+                <time class={class::LIBRARY_HISTORY_TIME}>{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
+                <strong class={class::LIBRARY_HISTORY_ACTION} data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
                 if let Some(outcome) = &entry.outcome {
-                    <span class={classes!("status-label", "pill", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
+                    <span class={classes!(class::STATUS_LABEL, class::PILL, Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
                 } else {
-                    <span class="status-label pill" data-test="library-history-pending">
-                        <icon name="arrow-path" class="inline library-spinner" aria-hidden="true" />
+                    <span class={classes!(class::STATUS_LABEL, class::PILL)} data-test="library-history-pending">
+                        <icon name="arrow-path" class={classes!(class::INLINE, class::LIBRARY_SPINNER)} aria-hidden="true" />
                         {self.l10n.text("library-history-running")}
                     </span>
-                    <div class="library-history-detail"><RecordingProgress recording_id={id} compact=true /></div>
+                    <div class={class::LIBRARY_HISTORY_DETAIL}><RecordingProgress recording_id={id} compact=true /></div>
                 }
                 if let Some(detail) = &entry.detail {
-                    <span class="library-history-detail" data-test="library-history-detail">{match detail {
+                    <span class={class::LIBRARY_HISTORY_DETAIL} data-test="library-history-detail">{match detail {
                         api::RecordingHistoryDetail::Check { issues } if issues.is_empty() => self.l10n.text("library-check-ok").to_string(),
                         api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
                         api::RecordingHistoryDetail::Repair { file, waveform, accepted_loss_bytes } => {
@@ -1127,7 +1128,7 @@ impl Library {
             let span = |frames: u64| crate::components::timecode(frames as f64 / rate);
 
             html! {
-                <section class="library-relink-warning" data-test="library-relink-warning" role="status">
+                <section class={class::LIBRARY_RELINK_WARNING} data-test="library-relink-warning" role="status">
                     <span data-test="library-relink-length">
                         {self.l10n.msg("library-relink-length", &args([
                             ("found", span(length.found_frames)),
@@ -1147,7 +1148,7 @@ impl Library {
                             {self.l10n.msg("library-relink-stranded", &args([("count", Value::from(length.stranded))]))}
                         </span>
                     }
-                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, relink.busy.then_some("disabled"))} disabled={relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-accept" onclick={link.callback(move |_: MouseEvent| Msg::AcceptRelink(id))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, relink.busy.then_some(class::DISABLED))} disabled={relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-accept" onclick={link.callback(move |_: MouseEvent| Msg::AcceptRelink(id))}>
                         {operation_icon("link", relink.busy)}
                         <span>{self.l10n.text("library-relink-accept")}</span>
                     </button>
@@ -1156,22 +1157,22 @@ impl Library {
         });
 
         html! {
-            <form class="library-relink" data-test="library-relink" onsubmit={link.callback(move |event: SubmitEvent| { event.prevent_default(); Msg::Relink(id) })}>
-                <label class="library-relink-field">
-                    <span class="library-card-meta">{self.l10n.text("library-relink-path")}</span>
-                    <input class="input-text" type="text" data-test="library-relink-path" placeholder={self.l10n.text("library-relink-placeholder")} value={relink.path.clone()} oninput={link.callback(|event: InputEvent| Msg::SetRelinkPath(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={link.batch_callback(|event: KeyboardEvent| {
+            <form class={class::LIBRARY_RELINK} data-test="library-relink" onsubmit={link.callback(move |event: SubmitEvent| { event.prevent_default(); Msg::Relink(id) })}>
+                <label class={class::LIBRARY_RELINK_FIELD}>
+                    <span class={class::LIBRARY_CARD_META}>{self.l10n.text("library-relink-path")}</span>
+                    <input class={class::INPUT_TEXT} type="text" data-test="library-relink-path" placeholder={self.l10n.text("library-relink-placeholder")} value={relink.path.clone()} oninput={link.callback(|event: InputEvent| Msg::SetRelinkPath(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={link.batch_callback(|event: KeyboardEvent| {
                         if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRelink(None)) } else { None }
                     })} />
                 </label>
                 <div class={plinth::action_row(false, false)}>
-                    <button type="submit" class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, (blank || relink.busy).then_some("disabled"))} disabled={blank || relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-save">
+                    <button type="submit" class={classes!(plinth::class::BUTTON, plinth::class::PRIMARY, (blank || relink.busy).then_some(class::DISABLED))} disabled={blank || relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-save">
                         {operation_icon("link", relink.busy && relink.length.is_none())}
                         <span>{self.l10n.text("library-relink-save")}</span>
                     </button>
                     <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="library-relink-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRelink(None))}><icon name="x-mark" /></button>
                 </div>
                 if let Some(problem) = relink.problem.clone() {
-                    <p class="library-relink-problem" data-test="library-relink-problem" role="alert">{problem}</p>
+                    <p class={class::LIBRARY_RELINK_PROBLEM} data-test="library-relink-problem" role="alert">{problem}</p>
                 }
                 {warning}
             </form>
@@ -1327,7 +1328,13 @@ impl Library {
             if event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some())
+                .is_some_and(|target| {
+                    target
+                        .closest(".livemix-name-editor")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                })
             {
                 return None;
             }
@@ -1373,7 +1380,13 @@ impl Library {
                 if event
                     .target()
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                    .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some())
+                    .is_some_and(|target| {
+                        target
+                            .closest(".livemix-name-editor")
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    })
                 {
                     return None;
                 }
@@ -1390,7 +1403,7 @@ impl Library {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| {
                     target
-                        .closest(".name-editor, .btn")
+                        .closest(".livemix-name-editor, .btn")
                         .ok()
                         .flatten()
                         .is_some()
@@ -1403,7 +1416,13 @@ impl Library {
             let on_mark = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.closest(".selection-mark").ok().flatten().is_some());
+                .is_some_and(|target| {
+                    target
+                        .closest(".livemix-selection-mark")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
 
             hold_item(event.target());
             Some(Msg::Pick(
@@ -1418,7 +1437,7 @@ impl Library {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| {
                     target
-                        .closest(".name-editor, .btn")
+                        .closest(".livemix-name-editor, .btn")
                         .ok()
                         .flatten()
                         .is_some()
@@ -1459,27 +1478,27 @@ impl Library {
             crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
 
         html! {
-            <article ref={more_anchor.clone()} class={classes!("library-card", selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
-                <div class="browse-head" data-test="library-row-heading">
+            <article ref={more_anchor.clone()} class={classes!(class::LIBRARY_CARD, selected.then_some(class::SELECTED))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+                <div class={class::BROWSE_HEAD} data-test="library-row-heading">
                     {self.selection.mark_among(id, self.folder_picks.len())}
-                    <button type="button" class={classes!(plinth::class::BUTTON, "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, class::LIBRARY_PLAY, (!playable || busy || playing).then_some(class::DISABLED))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
                     if self.renaming == Some(id) && self.details_subject() != Some(id) {
                         {self.rename_editor(ctx, recording)}
                     } else {
-                        <div class="library-recording-playback" data-test="library-recording-playback" title={format!("{name}\n{}", self.detail(recording))} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
-                            <span class="library-recording-name" data-test="library-recording-title">{name}</span>
+                        <div class={class::LIBRARY_RECORDING_PLAYBACK} data-test="library-recording-playback" title={format!("{name}\n{}", self.detail(recording))} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
+                            <span class={class::LIBRARY_RECORDING_NAME} data-test="library-recording-title">{name}</span>
                             if self.settling.contains(&id) {
-                                <icon name="arrow-path" class="library-spinner" data-test="library-settling" title={self.l10n.text("library-settling")} />
+                                <icon name="arrow-path" class={class::LIBRARY_SPINNER} data-test="library-settling" title={self.l10n.text("library-settling")} />
                             }
                         </div>
                     }
                     if let Some(problem) = problem.clone() {
-                        <ProblemMark class={classes!("quiet", "row-press")} message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
+                        <ProblemMark class={classes!(class::QUIET, class::ROW_PRESS)} message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
-                    <span class="sort-cell sort-cell-modified" data-test="library-modified" title={when(recording.modified, self.l10n.text("library-when-unknown"))}>{when_short(recording.modified, &self.l10n)}</span>
-                    <span class="sort-cell sort-cell-size" data-test="library-length" title={duration}>{short_length(length_ms(recording))}</span>
+                    <span class={classes!(class::SORT_CELL, class::SORT_CELL_MODIFIED)} data-test="library-modified" title={when(recording.modified, self.l10n.text("library-when-unknown"))}>{when_short(recording.modified, &self.l10n)}</span>
+                    <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="library-length" title={duration}>{short_length(length_ms(recording))}</span>
                 </div>
                 <RecordingProgress recording_id={id} />
                 {confirm}
@@ -1692,12 +1711,12 @@ impl Library {
                 }}
                 on_close={link.callback(|()| Msg::Details(false))}
             >
-                <div class={classes!(stack(Gap::Tight), "library-details")} data-recording-id={id.to_string()}>
+                <div class={classes!(stack(Gap::Tight), class::LIBRARY_DETAILS)} data-recording-id={id.to_string()}>
                     if self.renaming == Some(id) {
                         {self.rename_editor(ctx, recording)}
                     }
-                    <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
-                    <span class="library-card-usage" data-test="library-uses">
+                    <span class={class::LIBRARY_CARD_META} data-test="library-detail">{self.detail(recording)}</span>
+                    <span class={class::LIBRARY_CARD_USAGE} data-test="library-uses">
                         {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
                     </span>
                     if let Some(relink) = self.relink.as_ref().filter(|r| r.id == id) {
@@ -1705,39 +1724,39 @@ impl Library {
                     }
                     if recording.too_loud {
                         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-too-loud" role="status">
-                            <span class="status-label warning">{self.l10n.text("library-too-loud-label")}</span>
-                            <span class="library-check-summary">{self.l10n.text("library-too-loud")}</span>
+                            <span class={classes!(class::STATUS_LABEL, class::WARNING)}>{self.l10n.text("library-too-loud-label")}</span>
+                            <span class={class::LIBRARY_CHECK_SUMMARY}>{self.l10n.text("library-too-loud")}</span>
                         </div>
                     }
                     if recording.clipped {
                         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-clipped" role="status">
-                            <span class="status-label warning">{self.l10n.text("library-clipped-label")}</span>
-                            <span class="library-check-summary">{self.l10n.text("library-clipped")}</span>
+                            <span class={classes!(class::STATUS_LABEL, class::WARNING)}>{self.l10n.text("library-clipped-label")}</span>
+                            <span class={class::LIBRARY_CHECK_SUMMARY}>{self.l10n.text("library-clipped")}</span>
                         </div>
                     }
                     if let Some(check) = check {
                         <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-check-result" role="status">
-                            <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
+                            <span class={classes!(class::STATUS_LABEL, if check.issues.is_empty() { class::SUCCESS } else { class::WARNING })}>
                                 {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
                             </span>
                             if !check.issues.is_empty() {
-                                <span class="library-check-summary">{self.check_summary(recording, check)}</span>
+                                <span class={class::LIBRARY_CHECK_SUMMARY}>{self.check_summary(recording, check)}</span>
                             }
                             if check.needs_rewrite {
-                                <button ref={repair_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, busy.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} aria-label={self.l10n.text("library-repair")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
+                                <button ref={repair_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, busy.then_some(class::DISABLED))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} aria-label={self.l10n.text("library-repair")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
                                     {operation_icon("exclamation-triangle", repairing)}
                                 </button>
                             } else if check.repairable {
-                                <button type="button" class={classes!(plinth::class::BUTTON, busy.then_some("disabled"))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} aria-label={self.l10n.text("library-fix-action")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
+                                <button type="button" class={classes!(plinth::class::BUTTON, busy.then_some(class::DISABLED))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} aria-label={self.l10n.text("library-fix-action")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
                                     {operation_icon("wrench", repairing)}
                                 </button>
                             }
                             if let Some((items, discarded_bytes, _)) = loss_preview(check) {
-                                <div class="library-repair-loss" data-test="library-repair-loss-preview">
-                                    <span class="library-repair-loss-summary" data-test="library-repair-loss-summary">
+                                <div class={class::LIBRARY_REPAIR_LOSS} data-test="library-repair-loss-preview">
+                                    <span class={class::LIBRARY_REPAIR_LOSS_SUMMARY} data-test="library-repair-loss-summary">
                                         {self.l10n.msg("library-repair-loss-summary", &args([("bytes", crate::components::settings::size(discarded_bytes))]))}
                                     </span>
-                                    <details class="library-repair-loss-details" data-test="library-repair-loss-details">
+                                    <details class={class::LIBRARY_REPAIR_LOSS_DETAILS} data-test="library-repair-loss-details">
                                         <summary tabindex="0" onkeydown={press()}>{self.l10n.text("library-repair-loss-details-toggle")}</summary>
                                         <ul>
                                             {for items.iter().map(|item| html! {
@@ -1745,40 +1764,40 @@ impl Library {
                                             })}
                                         </ul>
                                     </details>
-                                    <button ref={repair_loss_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} aria-label={self.l10n.text("library-repair-loss-action")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
+                                    <button ref={repair_loss_anchor.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, busy.then_some(class::DISABLED))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} aria-label={self.l10n.text("library-repair-loss-action")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
                                         {operation_icon("scissors", repairing)}
                                     </button>
                                 </div>
                             }
                         </div>
                     }
-                    <section class="library-history" data-test="library-history">
-                        <strong class="section-label">{self.l10n.text("library-history")}</strong>
+                    <section class={class::LIBRARY_HISTORY} data-test="library-history">
+                        <strong class={class::SECTION_LABEL}>{self.l10n.text("library-history")}</strong>
                             if self.history.contains_key(&id) || history_pending.is_some() || !history_completed.is_empty() {
                                 if history_pending.is_none() && history_completed.is_empty() {
-                                    <p class="library-empty" data-test="library-history-empty">{self.l10n.text("library-history-empty")}</p>
+                                    <p class={class::LIBRARY_EMPTY} data-test="library-history-empty">{self.l10n.text("library-history-empty")}</p>
                                 }
                                 if let Some(entry) = &history_pending {
                                     {self.history_entry_html(id, recording, entry)}
                                 }
                                 {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
                                 if history_pages > 1 {
-                                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-history-pagination")} data-test="library-history-pagination">
-                                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, "library-history-prev")} data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
+                                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_HISTORY_PAGINATION)} data-test="library-history-pagination">
+                                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::LIBRARY_HISTORY_PREV)} data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
                                             <icon name="chevron-left" aria-hidden="true" />
                                         </button>
-                                        <span class="library-history-range" data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
-                                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, "library-history-next")} data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
+                                        <span class={class::LIBRARY_HISTORY_RANGE} data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
+                                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::LIBRARY_HISTORY_NEXT)} data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
                                             <icon name="chevron-right" aria-hidden="true" />
                                         </button>
                                     </div>
                                 }
                             } else if !history_loading {
-                                <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
+                                <p class={class::LIBRARY_EMPTY}>{self.l10n.text("library-history-load-failed")}</p>
                             }
                     </section>
                     if removing {
-                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, "disabled")} disabled=true aria-busy="true" data-test="library-removing" title={self.l10n.text("library-remove-running")} aria-label={self.l10n.text("library-remove-running")}>
+                        <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, class::DISABLED)} disabled=true aria-busy="true" data-test="library-removing" title={self.l10n.text("library-remove-running")} aria-label={self.l10n.text("library-remove-running")}>
                             {operation_icon("trash", true)}
                         </button>
                     }
@@ -1903,11 +1922,11 @@ impl Library {
                     >
                         <icon
                             name={if importing { "arrow-path" } else { "arrow-up-tray" }}
-                            class={classes!("menu-glyph", importing.then_some("library-spinner"))}
+                            class={classes!(class::MENU_GLYPH, importing.then_some(class::LIBRARY_SPINNER))}
                             aria-hidden="true"
                         />
                         <span>{self.l10n.text("library-import-label")}</span>
-                        <span class="library-import-target" data-test="library-import-target">
+                        <span class={class::LIBRARY_IMPORT_TARGET} data-test="library-import-target">
                             {self.import_destination()}
                         </span>
                     </MenuItem>
@@ -1966,9 +1985,9 @@ impl Library {
         };
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "inset")} data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
+            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::INSET)} data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
                 <icon name={if self.project.is_some() { "folder-open" } else { "archive-box" }} aria-hidden="true" />
-                <strong class="fill" data-test="library-scope-title">{text}</strong>
+                <strong class={class::FILL} data-test="library-scope-title">{text}</strong>
             </div>
         }
     }
@@ -2436,12 +2455,12 @@ impl Library {
         };
 
         html! {
-            <article class="library-card library-import-pending" data-test="library-pending-import" data-import-token={token.to_string()} aria-busy={failed.is_none().to_string()}>
-                <span class="library-pending-identity">
+            <article class={classes!(class::LIBRARY_CARD, class::LIBRARY_IMPORT_PENDING)} data-test="library-pending-import" data-import-token={token.to_string()} aria-busy={failed.is_none().to_string()}>
+                <span class={class::LIBRARY_PENDING_IDENTITY}>
                     <strong data-test="library-pending-name">{&pending.name}</strong>
-                    <span class="library-card-meta" data-test="library-pending-status" role="status">{status}</span>
+                    <span class={class::LIBRARY_CARD_META} data-test="library-pending-status" role="status">{status}</span>
                 </span>
-                <button type="button" class={classes!(plinth::class::BUTTON, failed.is_none().then_some("disabled"))} disabled={failed.is_none()} aria-busy={failed.is_none().to_string()} data-test="library-import-retry" title={self.l10n.text("library-import-retry")} aria-label={self.l10n.text("library-import-retry")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::RetryImport(token))}>
+                <button type="button" class={classes!(plinth::class::BUTTON, failed.is_none().then_some(class::DISABLED))} disabled={failed.is_none()} aria-busy={failed.is_none().to_string()} data-test="library-import-retry" title={self.l10n.text("library-import-retry")} aria-label={self.l10n.text("library-import-retry")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::RetryImport(token))}>
                     {operation_icon("arrow-path", failed.is_none())}
                 </button>
                 if let Some(problem) = failed {
@@ -2466,11 +2485,11 @@ fn reconcile_imports(pending: &mut Vec<PendingImport>, recordings: &[api::Librar
 /// A glyph standing in a menu row, turning into the spinner while what it
 /// stands for runs.
 fn menu_icon(name: &'static str, busy: bool, danger: bool) -> Html {
-    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!("menu-glyph", danger.then_some("danger"), busy.then_some("library-spinner"))} aria-hidden="true" /> }
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(class::MENU_GLYPH, danger.then_some(class::DANGER), busy.then_some(class::LIBRARY_SPINNER))} aria-hidden="true" /> }
 }
 
 fn operation_icon(name: &'static str, busy: bool) -> Html {
-    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("library-spinner"))} aria-hidden="true" /> }
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some(class::LIBRARY_SPINNER))} aria-hidden="true" /> }
 }
 
 fn import_is_reconciled(stage: &ImportStage, arrived: &HashSet<RecordingId>) -> bool {
@@ -3950,7 +3969,7 @@ impl Component for Library {
         {
             land(
                 &root,
-                ".library-browser",
+                ".livemix-library-browser",
                 "[data-test='library-parent']",
                 &landing,
             );
@@ -4011,19 +4030,19 @@ impl Component for Library {
         // it up, and above the list it would move the row out from under a
         // double-click's second press.
         html! {
-            <div class={classes!(stack(Gap::Tight), "library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
+            <div class={classes!(stack(Gap::Tight), class::LIBRARY_PAGE, self.narrow.then_some(class::NARROW))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
-                <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
+                <input ref={self.import_input.clone()} type="file" class={class::OFFSCREEN} accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 if !self.showing_import_from { {self.scope_head()} }
                 if !self.showing_import_from { <ExplorerNav test="library" narrow={self.narrow} flush=true onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {}", recording_name(&self.l10n, recording), recording.name), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} /> }
-                <div class="library-list" onclick={link.batch_callback(|event: MouseEvent| {
+                <div class={class::LIBRARY_LIST} onclick={link.batch_callback(|event: MouseEvent| {
                         let on_item = event
                             .target()
                             .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                             .is_some_and(|target| {
                                 target
-                                    .closest("[data-row], button, input, menu, .name-editor")
+                                    .closest("[data-row], button, input, menu, .livemix-name-editor")
                                     .ok()
                                     .flatten()
                                     .is_some()
@@ -4031,13 +4050,13 @@ impl Component for Library {
                         (!on_item).then_some(Msg::ClearPicks)
                     })}>
                     if let Some(problem) = &self.import_problem {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-import-alert")}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_IMPORT_ALERT)}>
                             <ProblemMark message={problem.clone()} test="library-import-problem" />
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
                         </div>
                     }
                     if let Some(problem) = &self.move_problem {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-import-alert")} role="alert" data-test="library-move-problem">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_IMPORT_ALERT)} role="alert" data-test="library-move-problem">
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </div>
                     }
@@ -4051,7 +4070,7 @@ impl Component for Library {
                             onsort={link.callback(Msg::Sort)}
                         />
                     }
-                    <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey.clone()}>
+                    <div class={class::LIBRARY_BROWSER} data-test="library-table" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.showing_import_from {
                             <LibraryImport
                                 onback={link.callback(|()| Msg::ShowImportFrom(false))}
@@ -4063,14 +4082,14 @@ impl Component for Library {
                                 onchanged={link.callback(|()| Msg::Reread)}
                             />
                         } else if self.load_failed {
-                            <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
+                            <p class={class::LIBRARY_EMPTY} role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "library-empty")} role="status" data-test="library-loading">
-                                <icon name="arrow-path" class="hint library-spinner" aria-hidden="true" />
+                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_EMPTY)} role="status" data-test="library-loading">
+                                <icon name="arrow-path" class={classes!(class::HINT, class::LIBRARY_SPINNER)} aria-hidden="true" />
                                 {self.l10n.text("library-loading")}
                             </div>
                         } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() && !self.creating_folder {
-                            <div class="library-empty-state" data-test="library-none">
+                            <div class={class::LIBRARY_EMPTY_STATE} data-test="library-none">
                                 <icon name="musical-note" />
                                 <strong>{self.l10n.text("library-none")}</strong>
                                 <span>{self.l10n.text("library-empty-hint")}</span>
@@ -4089,10 +4108,10 @@ impl Component for Library {
                         inset: false,
                         actions: html! {
                             <>
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, "bar-action", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
                                     <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
                                 </button>
-                                <button ref={self.selection_delete.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, "bar-action", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                                <button ref={self.selection_delete.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
                                     <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
                                 </button>
                             </>

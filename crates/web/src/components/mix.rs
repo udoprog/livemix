@@ -7,6 +7,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
+use crate::class;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     BarHost, Choice, ChoiceBar, ConfigStrip, ExportDesk, Feeding, FilterBar, Flow, Group,
@@ -381,17 +382,17 @@ impl Component for Mix {
                         let (page, on_page) = self.page_of(ctx, group, &strips);
 
                         Some(html! {
-                            <div class={classes!(stack(Gap::Tight), "group")} key="connects">
-                                <h4 class="group-title">
+                            <div class={classes!(stack(Gap::Tight), class::GROUP)} key="connects">
+                                <h4 class={class::GROUP_TITLE}>
                                     <icon
                                         name={Group::Dcas.icon()}
-                                        class="group-title-glyph"
+                                        class={class::GROUP_TITLE_GLYPH}
                                         aria-hidden="true"
                                     />
-                                    <span class="group-name">{title}</span>
+                                    <span class={class::GROUP_NAME}>{title}</span>
                                 </h4>
 
-                                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strips")}>
+                                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
                                     {self.page_column(ctx, group, page, strips.len())}
                                     {for on_page.iter().cloned()}
                                 </div>
@@ -407,21 +408,21 @@ impl Component for Mix {
 
                                 html! {
                                     <div
-                                        class={classes!(stack(Gap::Tight), "group")}
+                                        class={classes!(stack(Gap::Tight), class::GROUP)}
                                         key={format!("{flow}-{key}-{}", group.to_token())}
                                     >
-                                        <h4 class="group-title">
+                                        <h4 class={class::GROUP_TITLE}>
                                             <icon
                                                 name={group.icon()}
-                                                class="group-title-glyph"
+                                                class={class::GROUP_TITLE_GLYPH}
                                                 aria-hidden="true"
                                             />
-                                            <span class="group-name">
+                                            <span class={class::GROUP_NAME}>
                                                 {self.group_name(group)}
                                             </span>
                                         </h4>
 
-                                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strips")}>
+                                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
                                             {self.page_column(ctx, group, page, strips.len())}
                                             {for on_page.iter().cloned()}
                                         </div>
@@ -455,13 +456,13 @@ impl Component for Mix {
             let (page, on_page) = self.page_of(ctx, group, &of_direction);
 
             Some(html! {
-                <div class={classes!(stack(Gap::Tight), "group")} key={format!("ports-{direction}")}>
-                    <h4 class="group-title">
+                <div class={classes!(stack(Gap::Tight), class::GROUP)} key={format!("ports-{direction}")}>
+                    <h4 class={class::GROUP_TITLE}>
                         <icon name={group.icon()} aria-hidden="true" />
-                        <span class="group-name">{self.l10n.text(direction.long())}</span>
+                        <span class={class::GROUP_NAME}>{self.l10n.text(direction.long())}</span>
                     </h4>
 
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strips")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
                         {self.page_column(ctx, group, page, of_direction.len())}
 
                         {for on_page.iter().map(|p| self.strip(ctx, StripTarget::Port(direction, p.id)))}
@@ -493,7 +494,7 @@ impl Component for Mix {
 
         if feeding.is_some() {
             return html! {
-                <div class={classes!(stack(Gap::Tight), "workspace")}>
+                <div class={classes!(stack(Gap::Tight), class::WORKSPACE)}>
                     <RelatedToolbar
                         label={self.l10n.text("window-tools-label")}
                         host={ctx.props().menus.clone()}
@@ -503,7 +504,7 @@ impl Component for Mix {
                     if config.show_config {
                         <ConfigStrip />
                     }
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "groups")}>{inner}</div>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::GROUPS)}>{inner}</div>
                     {self.view_menu(ctx, &config)}
                     {self.file_menu(ctx)}
                     {self.file_dialogs(ctx)}
@@ -517,12 +518,12 @@ impl Component for Mix {
 
         if config.show_buses || !bus_group.is_empty() {
             inner.push(html! {
-                <div class={classes!(stack(Gap::Tight), "group")} key="buses">
-                    <h4 class="group-title">
+                <div class={classes!(stack(Gap::Tight), class::GROUP)} key="buses">
+                    <h4 class={class::GROUP_TITLE}>
                         <icon name={Group::Buses.icon()} aria-hidden="true" />
-                        <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
+                        <span class={class::GROUP_NAME}>{self.l10n.text("mix-group-buses")}</span>
                     </h4>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strips")}>
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
                         {self.page_column(ctx, Group::Buses, bus_page, all_buses.len())}
                         {for bus_group}
                         if config.show_buses && editing {
@@ -546,12 +547,12 @@ impl Component for Mix {
 
             if !shown_dcas.is_empty() || editing {
                 inner.push(html! {
-                    <div class={classes!(stack(Gap::Tight), "group")} key="dcas">
-                        <h4 class="group-title">
+                    <div class={classes!(stack(Gap::Tight), class::GROUP)} key="dcas">
+                        <h4 class={class::GROUP_TITLE}>
                             <icon name={Group::Dcas.icon()} aria-hidden="true" />
-                            <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
+                            <span class={class::GROUP_NAME}>{self.l10n.text("mix-group-dcas")}</span>
                         </h4>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "strips")}>
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
                             {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
                             {for shown_dcas.iter().map(|d| self.strip(ctx, StripTarget::Dca(d.id)))}
                             if editing {
@@ -564,7 +565,7 @@ impl Component for Mix {
         }
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "workspace")}>
+            <div class={classes!(stack(Gap::Tight), class::WORKSPACE)}>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
                     host={ctx.props().menus.clone()}
@@ -575,7 +576,7 @@ impl Component for Mix {
                     <ConfigStrip />
                 }
 
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), "groups")}>
+                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::GROUPS)}>
                     {inner}
                 </div>
 
@@ -660,7 +661,7 @@ impl Mix {
                 <input
                     ref={self.import_input.clone()}
                     type="file"
-                    class="offscreen"
+                    class={class::OFFSCREEN}
                     accept=".json,application/json"
                     data-test="mix-import-file"
                     onchange={link.callback(|_: Event| Msg::ImportPicked)}
@@ -686,7 +687,7 @@ impl Mix {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <menu-group class="segmented">
+                <menu-group class={class::SEGMENTED}>
                     <button
                         class={plinth::class::BUTTON}
                         data-test="add-signal-audio"
@@ -817,14 +818,14 @@ impl Mix {
 
             html! {
                 <Toggle
-                    class="packed"
+                    class={class::PACKED}
                     active={show_all}
                     pressed={show_all}
                     test="mix-showing-all"
                     title={self.l10n.text("mix-showing-all-hint")}
                     {onclick}
                 >
-                    <icon name="eye" class="toggle-glyph" aria-hidden="true" />
+                    <icon name="eye" class={class::TOGGLE_GLYPH} aria-hidden="true" />
                     <span>{self.l10n.text("mix-showing-all-name")}</span>
                 </Toggle>
             }
@@ -1124,7 +1125,7 @@ impl Mix {
                 <MenuItem {test} active={shown} pressed={shown} {onclick}>
                     <icon
                         name={if shown { "eye" } else { "eye-slash" }}
-                        class="menu-glyph"
+                        class={class::MENU_GLYPH}
                         aria-hidden="true"
                     />
                     <span>{self.l10n.text(label)}</span>
@@ -1186,13 +1187,13 @@ impl Mix {
                 })}
 
                 <menu-label>{self.l10n.text("mix-page-size")}</menu-label>
-                <menu-item class="menu-form">
+                <menu-item class={class::MENU_FORM}>
                     <ChoiceBar<usize>
                         current={config.page_size}
                         options={sizes}
                         prompt={self.l10n.text("mix-page-size")}
                         stretch=true
-                        class="choice-track mix-page-sizes"
+                        class={classes!(class::CHOICE_TRACK, class::MIX_PAGE_SIZES)}
                         onchange={on_size}
                         test="mix-page-size"
                     />
@@ -1315,8 +1316,8 @@ impl Mix {
                     key={to}
                     data-test="mix-page"
                     class={classes!(
-                        active.then_some("active"),
-                        (self.view.landing() == Some(Landing::Page(group, to))).then_some("target"),
+                        active.then_some(class::ACTIVE),
+                        (self.view.landing() == Some(Landing::Page(group, to))).then_some(class::TARGET),
                     )}
                     aria-current={active.then_some("true")}
                     role="button"
@@ -1333,6 +1334,6 @@ impl Mix {
             })
         };
 
-        html! { <div class={classes!(stack(Gap::Tight), "pages")}>{for (0..pages).filter_map(button)}</div> }
+        html! { <div class={classes!(stack(Gap::Tight), class::PAGES)}>{for (0..pages).filter_map(button)}</div> }
     }
 }

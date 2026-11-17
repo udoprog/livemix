@@ -14,6 +14,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{
     BarHost, Confirm, ControlAddress, ControlAddressExt, EntityTable, Note, RelatedItem,
     RelatedToolbar,
@@ -295,14 +296,14 @@ impl Component for Raw {
 
         if self.asked && !self.present {
             return html! {
-                <p class="empty-page">{self.l10n.text("raw-gone")}</p>
+                <p class={class::EMPTY_PAGE}>{self.l10n.text("raw-gone")}</p>
             };
         }
 
         let rows = self.entries.iter().map(|entry| self.row(ctx, entry));
 
         html! {
-            <div class="form">
+            <div class={class::FORM}>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
                     host={ctx.props().menus.clone()}
@@ -321,7 +322,7 @@ impl Component for Raw {
                 }}
 
                 <EntityTable
-                    class="raw-list"
+                    class={class::RAW_LIST}
                     columns="fit-content(32%) minmax(0, 1fr) auto"
                     test="raw-table"
                     empty={(self.asked && self.entries.is_empty())
@@ -646,7 +647,7 @@ impl Raw {
             Some(shape) if !json => self.control(ctx, key, shape.typed, current().as_ref()),
             _ if expanded => html! {
                 <textarea
-                    class={classes!("raw-field", "raw-area", (!valid).then_some("invalid"))}
+                    class={classes!(class::RAW_FIELD, class::RAW_AREA, (!valid).then_some(class::INVALID))}
                     data-test="raw-value"
                     rows={rows}
                     value={value}
@@ -658,7 +659,7 @@ impl Raw {
             _ => html! {
                 <input
                     type="text"
-                    class={classes!("raw-field", (!valid).then_some("invalid"))}
+                    class={classes!(class::RAW_FIELD, (!valid).then_some(class::INVALID))}
                     data-test="raw-value"
                     value={value}
                     readonly={!settable}
@@ -674,7 +675,7 @@ impl Raw {
             html! {
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press", json.then_some("active"), disabled.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS, json.then_some(class::ACTIVE), disabled.then_some(class::DISABLED))}
                     aria-pressed={json.to_string()}
                     data-test="raw-mode"
                     {disabled}
@@ -687,16 +688,16 @@ impl Raw {
         });
 
         html! {
-            <div class="raw-row" data-test="raw-row" key={key.to_string()}>
+            <div class={class::RAW_ROW} data-test="raw-row" key={key.to_string()}>
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "raw-key")}
+                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::RAW_KEY)}
                     data-test="raw-key"
                     data-control={address.clone()}
                     title={address}
                 >
                     {key.to_string()}
                 </div>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "raw-value")} onkeydown={(!json).then_some(typed_keys)}>
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_VALUE)} onkeydown={(!json).then_some(typed_keys)}>
                     {field}
 
                     if misfit {
@@ -712,13 +713,13 @@ impl Raw {
                     }
                 </div>
 
-                <div class="raw-presses">
+                <div class={class::RAW_PRESSES}>
                     {mode}
 
                     if shape.is_none() || (json && structured.is_some()) {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, "joined-press", "raw-press", expanded.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, class::JOINED_PRESS, class::RAW_PRESS, expanded.then_some(class::ACTIVE))}
                             aria-pressed={expanded.to_string()}
                             data-test="raw-expand"
                             title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
@@ -733,7 +734,7 @@ impl Raw {
                     if conflict {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
@@ -743,7 +744,7 @@ impl Raw {
 
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
@@ -755,13 +756,13 @@ impl Raw {
                     if settable {
                         <button
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "raw-press")}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
                             data-test="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Save(key))}
                         >
-                            <icon name="check" class={classes!(savable.then_some("primary"))} />
+                            <icon name="check" class={classes!(savable.then_some(class::PRIMARY))} />
                         </button>
                     }
 
@@ -769,13 +770,13 @@ impl Raw {
                         <button
                             ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
                             type="button"
-                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, "joined-press", "joined-press-danger", "raw-press", armed.then_some("active"))}
+                            class={classes!(plinth::class::BUTTON, plinth::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS, armed.then_some(class::ACTIVE))}
                             aria-pressed={armed.to_string()}
                             data-test="raw-remove"
                             title={self.l10n.msg(removal_hint(removal), &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(key)))}
                         >
-                            <icon name="trash" class="danger" />
+                            <icon name="trash" class={class::DANGER} />
                         </button>
                     }
                 </div>

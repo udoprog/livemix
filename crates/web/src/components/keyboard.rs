@@ -26,6 +26,7 @@ use web_sys::{KeyboardEvent, PointerEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::{Note, NumberSelect, Toggle, pitch_name};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -317,9 +318,9 @@ impl Keyboard {
             <span
                 key={pitch}
                 class={classes!(
-                    "keyboard-key",
-                    if black { "keyboard-black" } else { "keyboard-white" },
-                    held.then_some("held"),
+                    class::KEYBOARD_KEY,
+                    if black { class::KEYBOARD_BLACK } else { class::KEYBOARD_WHITE },
+                    held.then_some(class::HELD),
                 )}
                 {style}
                 role="button"
@@ -348,13 +349,13 @@ impl Keyboard {
 
             html! {
                 <Toggle
-                    class="packed"
+                    class={class::PACKED}
                     disabled={!reachable}
                     test={test}
                     title={self.l10n.text(hint)}
                     onclick={link.callback(move |_: MouseEvent| Msg::Octave(to))}
                 >
-                    <icon name={icon} class="toggle-glyph" aria-hidden="true" />
+                    <icon name={icon} class={class::TOGGLE_GLYPH} aria-hidden="true" />
                 </Toggle>
             }
         };
@@ -365,10 +366,10 @@ impl Keyboard {
         html! {
             <div class={plinth::tool_band(false, false)}>
                 {step(octave - 1, "chevron-left", "keyboard-lower", "keyboard-lower")}
-                <span class="keyboard-octave" data-test="keyboard-octave">{named}</span>
+                <span class={class::KEYBOARD_OCTAVE} data-test="keyboard-octave">{named}</span>
                 {step(octave + 1, "chevron-right", "keyboard-raise", "keyboard-raise")}
 
-                <span class="keyboard-spacer" />
+                <span class={class::KEYBOARD_SPACER} />
 
                 <NumberSelect
                     soft=false
@@ -524,9 +525,9 @@ impl Component for Keyboard {
 
         if !self.global.virtual_instrument_device() {
             return html! {
-                <div class={classes!(stack(Gap::Tight), "keyboard-page")}>
+                <div class={classes!(stack(Gap::Tight), class::KEYBOARD_PAGE)}>
                     <Note
-                        class="inset"
+                        class={class::INSET}
                         test="keyboard-off"
                         text={self.l10n.text("keyboard-off")}
                         detail={self.l10n.text("keyboard-off-detail")}
@@ -558,12 +559,12 @@ impl Component for Keyboard {
         let octave = self.octave;
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "keyboard-page")}>
+            <div class={classes!(stack(Gap::Tight), class::KEYBOARD_PAGE)}>
                 {self.bar(ctx)}
 
                 <div
                     ref={&self.keys}
-                    class="keyboard-keys"
+                    class={class::KEYBOARD_KEYS}
                     role="application"
                     tabindex="0"
                     aria-label={self.l10n.msg("keyboard-keys", &args([

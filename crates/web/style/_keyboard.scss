@@ -1,12 +1,13 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.keyboard-page {
+@layer components {
+.livemix-keyboard-page {
     height: 100%;
     min-height: 0;
 }
 
-.keyboard-octave {
+.livemix-keyboard-octave {
     min-width: 3em;
     text-align: center;
     font-family: $monospace-font;
@@ -14,11 +15,11 @@
     color: $hint-color;
 }
 
-.keyboard-spacer {
+.livemix-keyboard-spacer {
     flex: 1 1 auto;
 }
 
-.keyboard-keys {
+.livemix-keyboard-keys {
     position: relative;
     display: flex;
     flex: 1 1 $keyboard-height;
@@ -39,11 +40,11 @@
     }
 }
 
-.keyboard-key {
+.livemix-keyboard-key {
     cursor: pointer;
 }
 
-.keyboard-white {
+.livemix-keyboard-white {
     flex: 1 1 0;
     min-width: 0;
     background: $piano-white-color;
@@ -53,12 +54,12 @@
         background: $piano-white-hover-color;
     }
 
-    &.held {
+    &.livemix-held {
         background: $piano-white-held-color;
     }
 }
 
-.keyboard-black {
+.livemix-keyboard-black {
     position: absolute;
     top: 0;
     height: 62%;
@@ -71,7 +72,8 @@
         background: $piano-black-hover-color;
     }
 
-    &.held {
+    &.livemix-held {
         background: $piano-black-held-color;
     }
+}
 }

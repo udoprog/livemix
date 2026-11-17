@@ -3,6 +3,7 @@
 use api::Style;
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{LineMeter, Meter, SampleSource, controllers};
 use crate::ui::press;
 
@@ -79,8 +80,8 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
 
     let class = classes!(
         props.class.clone(),
-        props.vertical.then_some("vertical"),
-        pressable.then_some("clickable"),
+        props.vertical.then_some(class::VERTICAL),
+        pressable.then_some(class::CLICKABLE),
     );
 
     let onclick = props

@@ -2,7 +2,8 @@
 @use 'mixins' as *;
 @use 'theme';
 
-.settings-window {
+@layer components {
+.livemix-settings-window {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -14,20 +15,20 @@
     height: 100%;
     min-height: 0;
 
-    &.standing {
+    &.livemix-standing {
         grid-template-columns: 14rem minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
         grid-template-areas:
             "pages page";
 
-        > .settings-tabs {
+        > .livemix-settings-tabs {
             flex-direction: column;
             flex-wrap: nowrap;
         }
     }
 }
 
-.settings-tabs {
+.livemix-settings-tabs {
     grid-area: pages;
     flex-direction: row;
     flex-wrap: wrap;
@@ -36,7 +37,7 @@
     list-style: none;
 }
 
-.settings-page-select {
+.livemix-settings-page-select {
     @include page-selector;
     width: auto;
     height: auto;
@@ -49,12 +50,12 @@
     }
 }
 
-.settings-page-label {
+.livemix-settings-page-label {
     min-width: 0;
     @include truncate;
 }
 
-.settings-page {
+.livemix-settings-page {
     grid-area: page;
     min-width: 0;
     min-height: 0;
@@ -62,24 +63,24 @@
 
     --form-label-min: 10.5rem;
 
-    > .form:not(.narrow) {
+    > .livemix-form:not(.livemix-narrow) {
         row-gap: $padding-lg + $padding-xs;
     }
 }
 
-.form.narrow {
+.livemix-form.livemix-narrow {
     grid-template-columns: minmax(0, 1fr);
     row-gap: $padding-sm;
 
-    .form-field > * {
+    .livemix-form-field > * {
         grid-column: 1;
     }
 
-    .form-field > .form-label {
+    .livemix-form-field > .livemix-form-label {
         margin-top: $padding + $padding-xs;
     }
 
-    .form-field.switch {
+    .livemix-form-field.livemix-switch {
         display: flex;
         grid-column: 1 / -1;
         align-items: center;
@@ -87,17 +88,17 @@
         gap: $padding-lg + $padding-xs;
         margin-top: $padding-sm;
 
-        > .form-label {
+        > .livemix-form-label {
             margin: 0;
         }
 
-        > toggle.form-switch {
+        > toggle.livemix-form-switch {
             flex-direction: row-reverse;
             margin-right: $padding-xs;
         }
     }
 
-    .form-field.reading {
+    .livemix-form-field.livemix-reading {
         display: flex;
         grid-column: 1 / -1;
         align-items: baseline;
@@ -110,17 +111,17 @@
             margin: 0;
         }
 
-        > .form-value {
+        > .livemix-form-value {
             text-align: right;
         }
 
-        &.closing {
+        &.livemix-closing {
             box-shadow: none;
         }
     }
 }
 
-.form-reading {
+.livemix-form-reading {
     display: block;
     padding: $padding $padding + $padding-xs;
     border-radius: $border-radius-lg;
@@ -132,7 +133,7 @@
     word-break: break-all;
 }
 
-.form-reading.btn-reading {
+.livemix-form-reading.livemix-btn-reading {
     display: inline;
     padding: 0;
     background: none;
@@ -142,42 +143,42 @@
     color: inherit;
 }
 
-.form-reading-row {
-    .form-reading {
+.livemix-form-reading-row {
+    .livemix-form-reading {
         flex: 1 1 12rem;
     }
 }
 
-.peer-cell {
+.livemix-peer-cell {
     gap: $padding-lg;
 }
 
-.peer-draft {
+.livemix-peer-draft {
     display: flex;
     flex-direction: column;
     gap: $padding-xs;
 }
 
-.joined.strip-template-field {
+.livemix-joined.livemix-strip-template-field {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.peer-state {
-    &.connected {
+.livemix-peer-state {
+    &.livemix-connected {
         color: $success-color;
     }
 
-    &.refused {
+    &.livemix-refused {
         color: $warning-color;
     }
 
-    &.faulted {
+    &.livemix-faulted {
         color: $warning-color;
     }
 }
 
-.server-port {
+.livemix-server-port {
     display: flex;
 
     @include choice-track(toggle);
@@ -187,12 +188,12 @@
         padding: 0 $padding-lg;
     }
 
-    > toggle.active > icon {
+    > toggle.livemix-active > icon {
         display: none;
     }
 }
 
-.server-port > .number-stepper {
+.livemix-server-port > .livemix-number-stepper {
     flex: 0 0 auto;
 
     > * {
@@ -201,9 +202,10 @@
     }
 }
 
-.input-text.server-port-field {
+.livemix-input-text.livemix-server-port-field {
     flex: 0 0 3.75rem;
     width: 3.75rem;
     box-sizing: border-box;
     font-size: $font-size-menu;
+}
 }

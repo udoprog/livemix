@@ -7,6 +7,7 @@ use plinth::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::components::LineMeter;
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
@@ -94,14 +95,14 @@ impl Levels {
 
     fn row(&self, row: &Row) -> Html {
         html! {
-            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "levels-row", "inset")} key={format!("{:?}", row.host)} data-test="levels-row">
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), "levels-label")}>
-                    <span class={classes!("levels-name", row.muted.then_some("muted"))}>{row.name.clone()}</span>
+            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::LEVELS_ROW, class::INSET)} key={format!("{:?}", row.host)} data-test="levels-row">
+                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::LEVELS_LABEL)}>
+                    <span class={classes!(class::LEVELS_NAME, row.muted.then_some(class::MUTED))}>{row.name.clone()}</span>
                     if row.muted {
-                        <span class="levels-muted" data-test="levels-muted">{self.l10n.text("levels-muted")}</span>
+                        <span class={class::LEVELS_MUTED} data-test="levels-muted">{self.l10n.text("levels-muted")}</span>
                     }
                 </div>
-                <LineMeter class="levels-meter" target={Some(SampleTarget::Arriving { host: row.host })} />
+                <LineMeter class={class::LEVELS_METER} target={Some(SampleTarget::Arriving { host: row.host })} />
             </div>
         }
     }
@@ -157,17 +158,17 @@ impl Component for Levels {
     fn view(&self, _: &Context<Self>) -> Html {
         if self.sections.iter().all(Vec::is_empty) {
             return html! {
-                <p class="empty-page">{self.l10n.text("levels-empty")}</p>
+                <p class={class::EMPTY_PAGE}>{self.l10n.text("levels-empty")}</p>
             };
         }
 
         let headings = ["levels-inputs", "levels-buses", "levels-outputs"];
 
         html! {
-            <div class={classes!(stack(Gap::Tight), "levels")} data-test="levels">
+            <div class={classes!(stack(Gap::Tight), class::LEVELS)} data-test="levels">
                 {for self.sections.iter().zip(headings).filter(|(rows, _)| !rows.is_empty()).map(|(rows, heading)| html! {
-                    <div class={classes!(stack(Gap::Tight), "levels-section")}>
-                        <span class="levels-heading inset">{self.l10n.text(heading)}</span>
+                    <div class={classes!(stack(Gap::Tight), class::LEVELS_SECTION)}>
+                        <span class={classes!(class::LEVELS_HEADING, class::INSET)}>{self.l10n.text(heading)}</span>
                         {for rows.iter().map(|row| self.row(row))}
                     </div>
                 })}

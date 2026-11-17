@@ -5,6 +5,7 @@ use api::{BusId, DcaId, PortId};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::class;
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
@@ -92,7 +93,7 @@ impl Component for ClearSolo {
         html! {
             <button
                 type="button"
-                class="toolbar-solo"
+                class={class::TOOLBAR_SOLO}
                 data-test="clear-solo"
                 disabled={!ctx.props().ready}
                 title={self.l10n.text("toolbar-clear-solo-hint")}

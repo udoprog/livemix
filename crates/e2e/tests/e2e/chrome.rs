@@ -38,7 +38,7 @@ const SETTINGS: &str = "[data-window='settings']";
 
 /// The bubble a help mark raises, which is portaled out of the window and so
 /// is never found inside it.
-const BUBBLE: &str = ".form-help-bubble";
+const BUBBLE: &str = ".livemix-form-help-bubble";
 
 /// A control surface, the one window whose page scrolls its own content rather
 /// than leaving that to the window body.
@@ -93,26 +93,26 @@ const CONTROLLERS_FILTER: &str = "[data-test='controllers-filter']";
 /// band under the window's own. A page handed the window's band portals its
 /// menus into it and stands none of these at all, so this counts what has not
 /// been moved across yet rather than naming a thing every page has.
-const PAGE_BAR: &str = ".window-body .related-toolbar";
+const PAGE_BAR: &str = ".livemix-window-body .livemix-related-toolbar";
 
 /// Every band of menus a window wears, on whichever side of the body it
 /// stands. A window whose page has been moved across wears exactly one.
-const ANY_BAR: &str = ".related-toolbar";
+const ANY_BAR: &str = ".livemix-related-toolbar";
 
 /// The window's own band -- the one the chrome draws -- told from a band a page
 /// still stands inside its body by where it hangs rather than by what it
 /// carries.
-const WINDOW_BAND: &str = ".window-panel > .related-toolbar";
+const WINDOW_BAND: &str = ".livemix-window-panel > .livemix-related-toolbar";
 
 /// The window's frame and the host its page is drawn into. Both insets read off
 /// a frame here are read from the frame's own left edge, so the two are
 /// comparable whichever side of the screen the window is docked on.
-const WINDOW_PANEL: &str = ".window-panel";
-const WINDOW_BODY: &str = ".window-body";
+const WINDOW_PANEL: &str = ".livemix-window-panel";
+const WINDOW_BODY: &str = ".livemix-window-body";
 
 const MENU: &str = "menu";
 /// A window's titlebar, which a right-click on puts up the window's menu.
-const TITLE: &str = ".window-title";
+const TITLE: &str = ".livemix-window-title";
 
 /// The Window button a window's bar used to carry, asked for only to say it
 /// is gone.
@@ -122,7 +122,7 @@ const FLOAT: &str = "[data-test='window-menu-float']";
 const RESTORE: &str = "[data-test='window-menu-restore']";
 const OTHERS: &str = "[data-test='window-menu-close-others']";
 const CLOSE: &str = "[data-test='window-menu-close']";
-const TABS: &str = ".window-tabs .tab";
+const TABS: &str = ".livemix-window-tabs .livemix-tab";
 
 /// A tab title no window here carries, for the raise that has to fail rather
 /// than raise nothing.
@@ -134,7 +134,7 @@ const MISSING_KEY: &str = "rules";
 
 const EDIT: &str = "[data-test='mix-edit']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".livemix-chain.livemix-adding [data-test='plugin-drop-zone']";
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
@@ -168,7 +168,7 @@ const INSPECTOR_SWITCH: &str = "[data-test='inspector-bookkeeping']";
 
 /// A device's line in the inspector, and one property under an opened one.
 const INSPECTOR_OPEN: &str = "[data-test='inspector-open']";
-const PROPERTY: &str = ".data-row";
+const PROPERTY: &str = ".livemix-data-row";
 
 /// One effect on the source axis of the matrix, the menu on its band and the
 /// row of that menu which narrows the whole matrix to it.
@@ -213,7 +213,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
         let maximize = format!("{SETTINGS} [data-test='window-maximize']");
         driver.press_nth(&maximize, 0).await?;
-        driver.wait_count(".window-maximized", 1).await?;
+        driver.wait_count(".livemix-window-maximized", 1).await?;
         driver
             .wait_count(&format!("{SETTINGS} {SELECTION}"), 1)
             .await?;
@@ -222,7 +222,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
             .snapshot(&format!("chrome-settings-standing-{theme}"))
             .await?;
         driver.press_nth(&maximize, 0).await?;
-        driver.wait_count(".window-maximized", 0).await?;
+        driver.wait_count(".livemix-window-maximized", 0).await?;
         close(driver, SETTINGS).await?;
 
         look(driver, MIX, "mix", theme, true).await?;
@@ -266,7 +266,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
     driver.wait_count(CONFIG, 1).await?;
-    let dock = driver.find_one_by(".window-dock-right").await?;
+    let dock = driver.find_one_by(".livemix-window-dock-right").await?;
     driver.set_style(&dock, "width", "190px").await?;
     let narrow = driver.find_one_by(CONFIG).await?;
     driver.set_style(&narrow, "width", "190px").await?;
@@ -290,7 +290,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     driver
         .press_nth(&format!("{SURFACE} [data-test='window-float']"), 0)
         .await?;
-    driver.wait_count(".window-floating", 1).await?;
+    driver.wait_count(".livemix-window-floating", 1).await?;
     driver.snapshot("chrome-surface-floating").await?;
 
     Ok(())
@@ -321,13 +321,13 @@ pub async fn the_window_menu_is_reached_from_the_titlebar(
     driver.wait_count(OTHERS, 0).await?;
 
     driver.press_nth(MAXIMIZE, 0).await?;
-    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(".livemix-window-maximized", 1).await?;
     driver.wait_count(MENU, 0).await?;
 
     let maximize = format!("{MIX} [data-test='window-maximize']");
 
     driver.press_nth(&maximize, 0).await?;
-    driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(".livemix-window-maximized", 0).await?;
 
     driver.press_key_on(&maximize, "ContextMenu").await?;
     driver.wait_count(MENU, 1).await?;
@@ -337,7 +337,7 @@ pub async fn the_window_menu_is_reached_from_the_titlebar(
     driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
 
-    let tab = format!("{TABS}:not(.active)");
+    let tab = format!("{TABS}:not(.livemix-active)");
 
     driver.press_key_on(&tab, "ContextMenu").await?;
     driver.wait_count(MENU, 1).await?;
@@ -413,7 +413,9 @@ pub async fn a_window_with_no_menus_wears_no_bar(
         let bare = band_is_empty(driver, &window).await?;
 
         let tab = driver
-            .find_one_by(&format!("{window} .window-tabs > .tab.active"))
+            .find_one_by(&format!(
+                "{window} .livemix-window-tabs > .livemix-tab.livemix-active"
+            ))
             .await?;
         let ground = tab.css("background-color").await?;
         let foot = tab.css("box-shadow").await?;
@@ -466,7 +468,7 @@ pub async fn a_window_with_no_menus_wears_no_bar(
 async fn band_is_empty(driver: &TestDriver, window: &str) -> Result<bool> {
     let band = format!("{window} {WINDOW_BAND}");
     let menus = driver
-        .count(format!("{band} > .window-bar-menus > *").as_str())
+        .count(format!("{band} > .livemix-window-bar-menus > *").as_str())
         .await?;
     let shown = driver.find_one_by(&band).await?.css("display").await?;
 
@@ -597,7 +599,7 @@ pub async fn a_tab_is_raised_by_its_key_and_says_which_one_it_raised(
         driver.raise_tab_key(key).await?;
 
         driver
-            .wait_count(&format!("{TABS}.active[data-tab='{key}']"), 1)
+            .wait_count(&format!("{TABS}.livemix-active[data-tab='{key}']"), 1)
             .await?;
     }
 
@@ -727,7 +729,7 @@ const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
 /// fill is always drawn, and stands out past the page's edge by the row's own
 /// padding so that its icon is what lines up with the band. The fill is the
 /// only ink [`edges`] looks past; what the row holds is still measured.
-const SELECTION: &str = "menu.page-menu menu-item.active";
+const SELECTION: &str = "menu.livemix-page-menu menu-item.livemix-active";
 
 /// How many rows are put back to the browser before a column is given up on.
 /// One is not enough: a window's rounded corner and its page's own content can
@@ -903,7 +905,9 @@ async fn edges(
     let apart = (band_at as i64 - page_at as i64).abs();
 
     let box_at = match driver
-        .find_all(e2e::prelude::By::Css(format!("{band_of} .related-button")))
+        .find_all(e2e::prelude::By::Css(format!(
+            "{band_of} .livemix-related-button"
+        )))
         .await?
         .first()
     {
@@ -1290,7 +1294,7 @@ pub async fn a_help_bubble_is_held_inside_the_window_that_raised_it(
     driver.wait_count(SETTINGS, 1).await?;
 
     let window = driver.find_one_by(SETTINGS).await?.rect().await?;
-    let marks = format!("{SETTINGS} .form-help");
+    let marks = format!("{SETTINGS} .livemix-form-help");
     let standing = driver.count(&marks).await?;
 
     ensure!(
@@ -1401,15 +1405,21 @@ pub async fn a_band_menu_wears_a_caret_and_nothing_else_does(
     driver.set_style(&narrow, "width", "320px").await?;
     driver.set_style(&narrow, "flex", "0 0 320px").await?;
 
-    let buttons = format!("{MONITOR} .related-button");
+    let buttons = format!("{MONITOR} .livemix-related-button");
     let menus = driver
         .find_all_attrs(&format!("{buttons}[aria-haspopup='menu']"), "data-test")
         .await?;
     let careted = driver
-        .find_all_attrs(&format!("{buttons}:has(> .related-caret)"), "data-test")
+        .find_all_attrs(
+            &format!("{buttons}:has(> .livemix-related-caret)"),
+            "data-test",
+        )
         .await?;
     let worded = driver
-        .find_all_attrs(&format!("{buttons}:has(> .related-label)"), "data-test")
+        .find_all_attrs(
+            &format!("{buttons}:has(> .livemix-related-label)"),
+            "data-test",
+        )
         .await?;
 
     ensure!(
@@ -1432,7 +1442,7 @@ pub async fn a_band_menu_wears_a_caret_and_nothing_else_does(
         let button = format!("{MONITOR} [data-test='{test}']");
         let at = driver.find_one_by(&button).await?.rect().await?;
         let caret = driver
-            .find_one_by(&format!("{button} > .related-caret"))
+            .find_one_by(&format!("{button} > .livemix-related-caret"))
             .await?
             .rect()
             .await?;
@@ -1464,7 +1474,7 @@ pub async fn a_help_bubble_follows_the_window_it_belongs_to(
     driver.open_window("toolbar-settings").await?;
     driver.wait_count(SETTINGS, 1).await?;
 
-    let marks = format!("{SETTINGS} .form-help");
+    let marks = format!("{SETTINGS} .livemix-form-help");
 
     ensure!(
         driver.count(&marks).await? > 0,
@@ -1533,7 +1543,7 @@ pub async fn a_help_bubble_follows_the_window_it_belongs_to(
 
 /// The title bar's own squares, the float, maximize and close buttons that
 /// every window wears whatever its page is.
-const TITLE_BUTTON: &str = ".window-title .window-btn";
+const TITLE_BUTTON: &str = ".livemix-window-title .livemix-window-btn";
 
 /// Band buttons share titlebar height and gap, with text smaller than page
 /// controls. Check the dense strip-settings band remains on one docked-width
@@ -1565,7 +1575,7 @@ pub async fn a_windows_title_and_band_stand_on_one_scale(
 
         let buttons = driver
             .find_all(e2e::prelude::By::Css(&format!(
-                "{window} {WINDOW_BAND} .related-button"
+                "{window} {WINDOW_BAND} .livemix-related-button"
             )))
             .await?;
 
@@ -1587,7 +1597,7 @@ pub async fn a_windows_title_and_band_stand_on_one_scale(
         }
 
         let title_row = driver
-            .find_one_by(&format!("{window} .window-title"))
+            .find_one_by(&format!("{window} .livemix-window-title"))
             .await?;
         let band = driver
             .find_one_by(&format!("{window} {WINDOW_BAND}"))
@@ -1616,7 +1626,7 @@ pub async fn a_windows_title_and_band_stand_on_one_scale(
 
     let tops = driver
         .find_all(e2e::prelude::By::Css(&format!(
-            "{CONFIG} {WINDOW_BAND} .related-button"
+            "{CONFIG} {WINDOW_BAND} .livemix-related-button"
         )))
         .await?;
 
@@ -1650,7 +1660,7 @@ fn px(value: &str) -> Result<f64> {
 
 /// The box of windows the test crowds, eight of them taking turns behind one
 /// row of tabs.
-const STACKED: &str = ".window:has(.window-tabs > [data-tab='tracks'])";
+const STACKED: &str = ".livemix-window:has(.livemix-window-tabs > [data-tab='tracks'])";
 
 /// Tab glyphs stay intact and labels are whole or hidden. Check all labels,
 /// active label only, glyphs only, then scrolling with the active tab visible,
@@ -1684,7 +1694,7 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
     tabs_hold(driver, "a docked box 242px wide").await?;
 
     let strip = driver
-        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .find_one_by(&format!("{STACKED} .livemix-window-tabs"))
         .await?;
     let travel: f64 = strip.prop("scrollWidth").await?.parse()?;
     let room: f64 = strip.prop("clientWidth").await?.parse()?;
@@ -1704,7 +1714,7 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
         .await?;
 
     driver
-        .wait_count(&format!("{STACKED}.window-maximized"), 1)
+        .wait_count(&format!("{STACKED}.livemix-window-maximized"), 1)
         .await?;
 
     tabs_hold(driver, "a box filling a browser 640px wide").await?;
@@ -1736,7 +1746,7 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
 async fn names_shown(driver: &TestDriver) -> Result<Vec<String>> {
     let tabs = driver
         .find_all(e2e::prelude::By::Css(&format!(
-            "{STACKED} .window-tabs > .tab"
+            "{STACKED} .livemix-window-tabs > .livemix-tab"
         )))
         .await?;
 
@@ -1747,7 +1757,7 @@ async fn names_shown(driver: &TestDriver) -> Result<Vec<String>> {
 
         let shown = driver
             .find_one_by(&format!(
-                "{STACKED} .window-tabs > .tab[data-tab='{key}'] > .tab-text"
+                "{STACKED} .livemix-window-tabs > .livemix-tab[data-tab='{key}'] > .livemix-tab-text"
             ))
             .await?
             .rect()
@@ -1789,14 +1799,14 @@ async fn tabs_hold(driver: &TestDriver, what: &str) -> Result<()> {
 /// What is wrong with the crowded box's row of tabs, if anything.
 async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
     let strip = driver
-        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .find_one_by(&format!("{STACKED} .livemix-window-tabs"))
         .await?
         .rect()
         .await?;
 
     let tabs = driver
         .find_all(e2e::prelude::By::Css(&format!(
-            "{STACKED} .window-tabs > .tab"
+            "{STACKED} .livemix-window-tabs > .livemix-tab"
         )))
         .await?;
 
@@ -1805,7 +1815,7 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
     for tab in &tabs {
         let key = tab.attr("data-tab").await?;
         let at = tab.rect().await?;
-        let tab_of = format!("{STACKED} .window-tabs > .tab[data-tab='{key}']");
+        let tab_of = format!("{STACKED} .livemix-window-tabs > .livemix-tab[data-tab='{key}']");
 
         let glyph = driver
             .find_one_by(&format!("{tab_of} > icon"))
@@ -1838,7 +1848,9 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
 
         before = Some((key.clone(), at.x + at.width));
 
-        let text = driver.find_one_by(&format!("{tab_of} > .tab-text")).await?;
+        let text = driver
+            .find_one_by(&format!("{tab_of} > .livemix-tab-text"))
+            .await?;
         let shown = text.rect().await?.width;
 
         if shown > 0.5 {
@@ -1858,7 +1870,9 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
     }
 
     let up = driver
-        .find_one_by(&format!("{STACKED} .window-tabs > .tab.active"))
+        .find_one_by(&format!(
+            "{STACKED} .livemix-window-tabs > .livemix-tab.livemix-active"
+        ))
         .await?
         .rect()
         .await?;
@@ -1907,7 +1921,7 @@ pub async fn a_row_of_tabs_fades_where_tabs_are_hidden(
     tabs_hold(driver, "a docked box 162px wide").await?;
 
     let strip = driver
-        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .find_one_by(&format!("{STACKED} .livemix-window-tabs"))
         .await?;
 
     fades_where_hidden(driver, "a docked box 162px wide, as it settled").await?;
@@ -1942,7 +1956,7 @@ pub async fn a_row_of_tabs_fades_where_tabs_are_hidden(
         .await?;
 
     driver
-        .wait_count(&format!("{STACKED}.window-maximized"), 1)
+        .wait_count(&format!("{STACKED}.livemix-window-maximized"), 1)
         .await?;
 
     tabs_hold(driver, "a box filling the whole browser").await?;
@@ -1959,13 +1973,16 @@ pub async fn a_row_of_tabs_fades_where_tabs_are_hidden(
 /// Whether the crowded box's row of tabs fades at its start and at its end.
 async fn hidden_sides(driver: &TestDriver) -> Result<(bool, bool)> {
     let class = driver
-        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .find_one_by(&format!("{STACKED} .livemix-window-tabs"))
         .await?
         .attr("class")
         .await?;
 
     let has = |name: &str| class.split_whitespace().any(|c| c == name);
-    Ok((has("tabs-hidden-start"), has("tabs-hidden-end")))
+    Ok((
+        has("livemix-tabs-hidden-start"),
+        has("livemix-tabs-hidden-end"),
+    ))
 }
 
 /// Wait for the crowded box's row of tabs to fade at exactly the ends it has
@@ -1978,7 +1995,7 @@ async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
             format!("the tabs of {what} to fade where tabs are hidden"),
             async || {
                 let strip = driver
-                    .find_one_by(&format!("{STACKED} .window-tabs"))
+                    .find_one_by(&format!("{STACKED} .livemix-window-tabs"))
                     .await?;
 
                 let at: f64 = strip.prop("scrollLeft").await?.parse()?;
@@ -2010,7 +2027,7 @@ async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
 /// Every row a menu stands, whatever the menu: a plain action, a picker's
 /// answer, the lead of an entity row. Rows holding a typed field are left out,
 /// since the field keeps the page's own height to stay easy to aim at.
-const MENU_ROW: &str = "menu:not(.page-menu) menu-item:not(.menu-form)";
+const MENU_ROW: &str = "menu:not(.livemix-page-menu) menu-item:not(.livemix-menu-form)";
 
 /// Titlebar menus, strip context menus and pickers share band text and row
 /// height. Embedded controls retain page sizes for usable targets; section
@@ -2136,7 +2153,7 @@ const DETAIL_TEXT: f64 = 12.0;
 
 /// What a window reads at a glance rather than as words, and may set smaller
 /// than [`DETAIL_TEXT`]: a fader's scale, a knob's reading and a badge's count.
-const GLANCE_MARKS: &str = "fader-label, .rotary, .related-badge";
+const GLANCE_MARKS: &str = "fader-label, .livemix-rotary, .livemix-related-badge";
 
 /// **No window sets its words below the detail size**, in every window kind
 /// [`each_window_fits_its_default_size`] visits, left where each one opens.
@@ -2322,7 +2339,7 @@ async fn fits(
     (width, height): (u32, u32),
     found: &mut Vec<String>,
 ) -> Result<()> {
-    let floating = format!("{window}.window-floating");
+    let floating = format!("{window}.livemix-window-floating");
 
     if driver.count(&floating).await? == 0 {
         driver

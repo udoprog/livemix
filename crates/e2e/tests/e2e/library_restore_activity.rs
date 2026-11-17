@@ -49,7 +49,9 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
             .extend_click()
             .await?;
     }
-    driver.wait_count(&format!("{ROW}.selected"), 4).await?;
+    driver
+        .wait_count(&format!("{ROW}.livemix-selected"), 4)
+        .await?;
     driver
         .press_removed_action("library-removed-restore", 0)
         .await?;

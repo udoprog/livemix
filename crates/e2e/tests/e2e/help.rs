@@ -19,7 +19,7 @@ const EDIT: &str = "[data-test='mix-edit']";
 /// The windows menu, and the row in it that asks for the introduction back.
 const WINDOWS: &str = "[data-test='toolbar-windows']";
 const SHOW_HELP: &str = "[data-test='toolbar-help']";
-const FIGURE: &str = ".flow-figure[role='img']";
+const FIGURE: &str = ".livemix-flow-figure[role='img']";
 
 /// **A livemix nobody has answered introduces itself**, and the introduction is
 /// prose with a picture in it rather than a paragraph of chrome.
@@ -89,7 +89,10 @@ pub async fn the_introduction_is_shown_over_the_workspace(
     );
 
     driver
-        .wait_count(&format!("{BODY} {FIGURE} .flow-inputs > .flow-strip"), 4)
+        .wait_count(
+            &format!("{BODY} {FIGURE} .livemix-flow-inputs > .livemix-flow-strip"),
+            4,
+        )
         .await?;
     driver.wait_count(&format!("{BODY} img"), 0).await?;
 
@@ -226,7 +229,7 @@ async fn turn_to(driver: &TestDriver, page: &str) -> Result<()> {
 }
 
 /// A link written from one page of the manual to another.
-const LINK: &str = "[data-test='help-body'] a.help-link";
+const LINK: &str = "[data-test='help-body'] a.livemix-help-link";
 
 /// **Asked for, help is the manual: a rail of pages, and links between them.**
 #[tracing::instrument(skip_all)]
@@ -384,12 +387,12 @@ const FORWARD: &str = "[data-test='help-forward']";
 
 /// A heading cell of a table in the manual. `Port matching` has them: what each
 /// comparison means, and what each way of writing one is written back as.
-const TABLE_HEAD: &str = "[data-test='help-body'] .help-table th";
-const TABLE: &str = "[data-test='help-body'] .help-table table";
+const TABLE_HEAD: &str = "[data-test='help-body'] .livemix-help-table th";
+const TABLE: &str = "[data-test='help-body'] .livemix-help-table table";
 
 /// Every occurrence on the page being read, and the one the reader was sent to.
-const MARKS: &str = "[data-test='help-body'] mark.help-hit";
-const CURRENT: &str = "[data-test='help-body'] mark.help-hit-current";
+const MARKS: &str = "[data-test='help-body'] mark.livemix-help-hit";
+const CURRENT: &str = "[data-test='help-body'] mark.livemix-help-hit-current";
 
 /// **A search runs over the whole manual and sends the reader to what it
 /// found.**
@@ -502,8 +505,9 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 }
 
 /// A demo set into a page of the manual, and the routing matrix inside it.
-const DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing']";
-const DEMO_CELL: &str = "[data-test='help-body'] .help-demo [data-test='routing-direct-cell']";
+const DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing']";
+const DEMO_CELL: &str =
+    "[data-test='help-body'] .livemix-help-demo [data-test='routing-direct-cell']";
 
 /// **A demo in the manual is the real control, on a desk that is not.**
 #[tracing::instrument(skip_all)]
@@ -545,8 +549,8 @@ pub async fn a_demo_in_the_manual_is_the_real_control(
 }
 
 /// The rules demo, and the graph it is written against.
-const RULES_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='rules']";
-const GRAPH_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='inspector']";
+const RULES_DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='rules']";
+const GRAPH_DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='inspector']";
 
 /// **A rule can be written in the manual, and it matches a real graph.**
 #[tracing::instrument(skip_all)]
@@ -694,7 +698,7 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
 ) -> Result<()> {
     let field = format!("{GRAPH_DEMO} [data-test='inspector-filter']");
     let rows = format!("{GRAPH_DEMO} [data-test='inspector-open']");
-    let invalid = format!("{GRAPH_DEMO} [data-test='inspector-filter'].invalid");
+    let invalid = format!("{GRAPH_DEMO} [data-test='inspector-filter'].livemix-invalid");
 
     driver.wait_page("page-mix").await?;
 
@@ -869,36 +873,36 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
 
 /// The matrix demo on this page, and the two states of a cell this test is
 /// about.
-const MATRIX_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing']";
+const MATRIX_DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing']";
 
 /// Its two axes, and what each of them is read by: livemix's own inputs across
 /// the top, one column apiece until a column is opened into its channels; the
 /// machine's devices down the side, one row apiece until a row is opened into
 /// the ports that device publishes. A head appears exactly where a run does.
-const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const DEMO_COLUMN: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                            [data-test='routing-line'][data-axis='to'][data-side='input']";
-const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                                 [data-test='routing-head'][data-axis='to'][data-kind='port']\
                                 [data-side='input']";
-const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const DEMO_ROW: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                         [data-test='routing-line'][data-axis='from'][data-kind='device']";
-const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                              [data-test='routing-head'][data-axis='from'][data-kind='device']";
 
 /// The press that opens one of them out. It is the same control on both axes, so
 /// what tells two of them apart is the band it stands in — the run's own axis
 /// and what kind of thing that run is.
-const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const OPEN_PORT: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                          [data-test='routing-actions'][data-axis='to'][data-side='input'] \
                          [data-test='routing-open']";
-const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const OPEN_NODE: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                          [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
                          [data-test='routing-open']";
 
 /// And the one that has something to open, which is not every one of them: both
 /// axes draw the press on every run and grey the ones with nothing behind them,
 /// so an index taken over all of them would as often as not press an inert one.
-const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                               [data-test='routing-actions'][data-axis='to'][data-side='input'] \
                               [data-test='routing-open']:not([aria-disabled])";
 
@@ -906,10 +910,10 @@ const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='rout
 /// crossings with the machine**, which is what this page is about: the merged
 /// matrix draws this desk's own routes in the same grid, and an unscoped
 /// `.link-toggle` would count those too and index into one of them.
-const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                         [data-test='routing-link-cell'] .link-toggle";
-const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                       [data-test='routing-link-cell'] .link-toggle.on";
+const DEMO_TICK: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
+                         [data-test='routing-link-cell'] .livemix-link-toggle";
+const DEMO_ON: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
+                       [data-test='routing-link-cell'] .livemix-link-toggle.livemix-on";
 
 /// **A link somebody else made is a third state, and pressing it adopts it.**
 #[tracing::instrument(skip_all)]
@@ -917,10 +921,10 @@ pub async fn the_matrix_offers_to_adopt_a_link_somebody_else_made(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                             [data-test='routing-link-cell'] .link-toggle.unadopted";
-    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                          [data-test='routing-link-cell'] .link-toggle.on";
+    const UNADOPTED: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
+                             [data-test='routing-link-cell'] .livemix-link-toggle.livemix-unadopted";
+    const LINKED: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
+                          [data-test='routing-link-cell'] .livemix-link-toggle.livemix-on";
 
     driver.wait_page("page-mix").await?;
 
@@ -1053,7 +1057,7 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
 
     for (at, on) in [(2, true), (3, false), (6, false), (7, true)] {
         let class = cells[at].attr("class").await?;
-        let linked = class.split_whitespace().any(|class| class == "on");
+        let linked = class.split_whitespace().any(|class| class == "livemix-on");
 
         ensure!(
             linked == on,
@@ -1076,7 +1080,7 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
 }
 
 /// The bar of the first meter on a demo, which is drawn as what it *covers*.
-const DEMO_METER: &str = "[data-test='help-body'] .help-demo line-meter .cover";
+const DEMO_METER: &str = "[data-test='help-body'] .livemix-help-demo line-meter .livemix-cover";
 
 /// **A demo has something going through it.**
 #[tracing::instrument(skip_all)]
@@ -1122,7 +1126,7 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+    const ACTS: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='routing'] \
                         [data-test='routing-actions'][data-axis='from'][data-kind='device']";
 
     driver.wait_page("page-mix").await?;
@@ -1230,11 +1234,11 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
 }
 
 /// The MIDI page's demo, and the two kinds of meter standing in it.
-const MIDI_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='midi']";
-const MIDI_BAR: &str = "[data-test='help-body'] .help-demo[data-demo='midi'] \
-                        .meter[data-midi='true']";
-const AUDIO_BAR: &str = "[data-test='help-body'] .help-demo[data-demo='midi'] \
-                         .meter[data-midi='false']";
+const MIDI_DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='midi']";
+const MIDI_BAR: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='midi'] \
+                        .livemix-meter[data-midi='true']";
+const AUDIO_BAR: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='midi'] \
+                         .livemix-meter[data-midi='false']";
 
 /// **A MIDI channel in the manual is metered as MIDI**, standing beside an audio
 /// one that is not.
@@ -1288,10 +1292,10 @@ pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
 }
 
 /// The solo demo, the press inside it, and the lamp that answers.
-const SOLO_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='solo']";
-const SOLO_PRESS: &str = "[data-test='help-body'] .help-demo[data-demo='solo'] \
+const SOLO_DEMO: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='solo']";
+const SOLO_PRESS: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='solo'] \
                           [data-test='solo']";
-const SOLO_LAMP: &str = "[data-test='help-body'] .help-demo[data-demo='solo'] \
+const SOLO_LAMP: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='solo'] \
                          [data-test='clear-solo']";
 
 /// **The clear-solo lamp is drawn only while something is soloed.**
@@ -1361,12 +1365,12 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
 }
 
 /// The related-things toolbar demo, and the line under it that answers.
-const RELATED_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar']";
-const RELATED_BUTTON: &str =
-    "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] .related-button";
-const RELATED_SQUARE: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
-     .related-button:not(.related-labelled)";
-const RELATED_PRESSED: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
+const RELATED_DEMO: &str =
+    "[data-test='help-body'] .livemix-help-demo[data-demo='related-toolbar']";
+const RELATED_BUTTON: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='related-toolbar'] .livemix-related-button";
+const RELATED_SQUARE: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='related-toolbar'] \
+     .livemix-related-button:not(.livemix-related-labelled)";
+const RELATED_PRESSED: &str = "[data-test='help-body'] .livemix-help-demo[data-demo='related-toolbar'] \
      [data-test='demo-related-pressed']";
 
 /// **The related-things toolbar is the real component, standing as a real
@@ -1406,7 +1410,7 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
         .await?;
     let careted = driver
         .find_all_attrs(
-            &format!("{RELATED_BUTTON}:has(> .related-caret)"),
+            &format!("{RELATED_BUTTON}:has(> .livemix-related-caret)"),
             "data-test",
         )
         .await?;
@@ -1475,7 +1479,7 @@ const CONFIG_WINDOW: &str = "[data-window='config']";
 
 /// What the window says it is editing, which is how a test tells a retarget
 /// that happened from one that quietly did not.
-const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+const CONFIG_TITLE: &str = "[data-window='config'] .livemix-window-title-text";
 
 /// The menu button of a port strip, and of the send strip that stands in a
 /// mixer given over to a port's sends. The send is only reachable once the

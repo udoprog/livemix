@@ -8,6 +8,7 @@
 use plinth::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
+use crate::class;
 use crate::components::{EntityTable, Note, form};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
@@ -201,20 +202,20 @@ impl Chord {
     fn view(&self, l10n: &Phrases) -> Html {
         let act = match self.act.button() {
             Some(button) => html! {
-                <span class="mouse-act">
+                <span class={class::MOUSE_ACT}>
                     {mouse_glyph(button)}
                     <span>{self.act.spell(l10n)}</span>
                 </span>
             },
-            None => html! { <kbd class="key">{self.act.spell(l10n)}</kbd> },
+            None => html! { <kbd class={class::KEY}>{self.act.spell(l10n)}</kbd> },
         };
 
         html! {
-            <span class="chord">
-                {for self.held.iter().map(|held| html! { <kbd class="key">{l10n.text(held.label())}</kbd> })}
+            <span class={class::CHORD}>
+                {for self.held.iter().map(|held| html! { <kbd class={class::KEY}>{l10n.text(held.label())}</kbd> })}
                 {act}
                 if let Some(on) = self.on.spell(l10n) {
-                    <span class="chord-on">{on}</span>
+                    <span class={class::CHORD_ON}>{on}</span>
                 }
             </span>
         }
@@ -224,17 +225,21 @@ impl Chord {
 /// A mouse outline with the button the act is made with lit.
 fn mouse_glyph(button: Button) -> Html {
     let lit = match button {
-        Button::Left => html! { <path class="mouse-lit" d="M6 1.6A4.4 4.4 0 0 0 1.6 6H6z" /> },
-        Button::Right => html! { <path class="mouse-lit" d="M6 1.6A4.4 4.4 0 0 1 10.4 6H6z" /> },
+        Button::Left => {
+            html! { <path class={class::MOUSE_LIT} d="M6 1.6A4.4 4.4 0 0 0 1.6 6H6z" /> }
+        }
+        Button::Right => {
+            html! { <path class={class::MOUSE_LIT} d="M6 1.6A4.4 4.4 0 0 1 10.4 6H6z" /> }
+        }
         Button::Wheel => {
-            html! { <rect class="mouse-lit" x="5.1" y="2.6" width="1.8" height="3" rx="0.9" /> }
+            html! { <rect class={class::MOUSE_LIT} x="5.1" y="2.6" width="1.8" height="3" rx="0.9" /> }
         }
     };
 
     html! {
-        <svg class="mouse-glyph" viewBox="0 0 12 16" aria-hidden="true">
-            <rect class="mouse-body" x="1" y="1" width="10" height="14" rx="5" />
-            <path class="mouse-body" d="M6 1v5M1 6h10" />
+        <svg class={class::MOUSE_GLYPH} viewBox="0 0 12 16" aria-hidden="true">
+            <rect class={class::MOUSE_BODY} x="1" y="1" width="10" height="14" rx="5" />
+            <path class={class::MOUSE_BODY} d="M6 1v5M1 6h10" />
             {lit}
         </svg>
     }
@@ -722,7 +727,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
                         html! {
                             <>
                                 if n > 0 {
-                                    <span class="chord-or">{l10n.text("shortcuts-or")}</span>
+                                    <span class={class::CHORD_OR}>{l10n.text("shortcuts-or")}</span>
                                 }
                                 {chord.view(&l10n)}
                             </>
@@ -739,10 +744,10 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .filter(|row| empty || row.hay.contains(&needle))
             .map(|row| {
                 html! {
-                    <div class="entity-row joined-row" data-test="shortcuts-row">
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "joined-cell", "shortcuts-cell")}>
-                            <span class="shortcuts-does">{row.description}</span>
-                            <span class="shortcuts-chord">{row.chords}</span>
+                    <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="shortcuts-row">
+                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::SHORTCUTS_CELL)}>
+                            <span class={class::SHORTCUTS_DOES}>{row.description}</span>
+                            <span class={class::SHORTCUTS_CHORD}>{row.chords}</span>
                         </div>
                     </div>
                 }
@@ -755,7 +760,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
         Some(html! {
             <>
-            <div class="section-label shortcuts-group" data-test="shortcuts-group">{heading}</div>
+            <div class={classes!(class::SECTION_LABEL, class::SHORTCUTS_GROUP)} data-test="shortcuts-group">{heading}</div>
             {for rows}
             </>
         })
@@ -771,10 +776,10 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
                 detail={l10n.text("shortcuts-hint-detail")}
             />
 
-            <span class="joined form-wide">
+            <span class={classes!(class::JOINED, class::FORM_WIDE)}>
                 <input
                     type="search"
-                    class="input-text fill soft-field"
+                    class={classes!(class::INPUT_TEXT, class::FILL, class::SOFT_FIELD)}
                     data-test="shortcuts-search"
                     placeholder={l10n.text("shortcuts-search")}
                     title={l10n.text("shortcuts-search-hint")}
@@ -784,7 +789,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some("disabled"))}
+                    class={classes!(plinth::class::BUTTON, plinth::class::ICON, empty.then_some(class::DISABLED))}
                     data-test="shortcuts-search-clear"
                     disabled={empty}
                     title={l10n.text("shortcuts-search-clear")}
@@ -795,7 +800,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             </span>
 
             <EntityTable
-                class="joined-list"
+                class={class::JOINED_LIST}
                 test="shortcuts-table"
                 empty={nothing.then(|| l10n.text("shortcuts-none"))}
                 empty_test="shortcuts-none"

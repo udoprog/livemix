@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::class;
 use crate::ui::Help;
 
 #[derive(Properties, PartialEq)]
@@ -19,7 +20,7 @@ pub(crate) struct Props {
 #[function_component]
 pub(crate) fn Note(props: &Props) -> Html {
     html! {
-        <span class={classes!("form-hint", props.class.clone())} data-test={props.test.clone()}>
+        <span class={classes!(class::FORM_HINT, props.class.clone())} data-test={props.test.clone()}>
             {props.text.clone()}
             if let Some(detail) = &props.detail {
                 <Help text={detail.clone()} />

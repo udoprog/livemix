@@ -20,7 +20,7 @@ phrasebook = { version = "0.2.0", features = ["browser", "yew023", "koine03"] }
 derive_more = { version = "2", features = ["display"] }
 rust-embed = { version = "8.7.2", default-features = false, features = ["debug-embed", "mime-guess"] }
 pulldown-cmark = { version = "0.13.4", default-features = false }
-plinth = "0.1"
+plinth = { version = "0.1", default-features = false, features = ["button", "head", "icons", "layout", "menu", "overlay", "panel", "rows", "toggles"] }
 
 [dependencies.web-sys]
 version = "0.3.77"
@@ -67,5 +67,9 @@ features = [
     "Window",
 ]
 
+[build-dependencies]
+plinth-build = "0.1"
+
 [dev-dependencies]
 sweep = { path = "../sweep" }
+plinth-build = "0.1"
