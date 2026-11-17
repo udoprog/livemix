@@ -4601,8 +4601,6 @@ dependencies = [
 [[package]]
 name = "yew-e2e"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc26dbca5229c9d14c3398c201524ae8bbca9d2b4f52c188329e10570a0be8da"
 dependencies = [
  "anyhow",
  "clap",

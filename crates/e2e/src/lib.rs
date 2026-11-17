@@ -83,7 +83,7 @@ impl Fixture for Session {
     fn config() -> Config {
         Config::default()
             .about("The livemix browser suite.")
-            .frontend(Frontend::Trunk(PathBuf::new()))
+            .frontend(Frontend::Trug(PathBuf::new()))
             .lock_name("livemix-e2e.lock")
     }
 

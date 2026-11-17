@@ -14,3 +14,4 @@ codegen-units = 1
 [patch.crates-io]
 sockel = { path = "../sockel" }
 sockel-build = { path = "../sockel/sockel-build" }
+yew-e2e = { path = "../yew-e2e" }
