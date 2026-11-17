@@ -110,9 +110,9 @@ enum Changed {
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
-            api::StateEvent::RecordingOperations(_) | api::StateEvent::LibraryFolders => {
-                Changed::Operations
-            }
+            api::StateEvent::RecordingOperations(_)
+            | api::StateEvent::LibraryFolders
+            | api::StateEvent::Library(_) => Changed::Operations,
             api::StateEvent::Connected
             | api::StateEvent::Started
             | api::StateEvent::SessionStated => Changed::Everything,
@@ -1603,6 +1603,7 @@ impl Component for App {
                         folder,
                         problem,
                         removed,
+                        project: _,
                     }) => {
                         let recording = crate::state::Recording {
                             id: recording_id,
@@ -1701,7 +1702,7 @@ impl Component for App {
                         }
                         self.global.set_recording_operations(snapshot);
                     }
-                    api::StateEvent::LibraryFolders => {
+                    api::StateEvent::LibraryFolders | api::StateEvent::Library(_) => {
                         self.global.library_folders_changed();
                     }
                     api::StateEvent::TransportUpdated(api::TransportEvent {

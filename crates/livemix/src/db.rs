@@ -6396,11 +6396,23 @@ mod tests {
         let reexported = state.export_project();
 
         assert_eq!(reexported.name, "Second set (2)");
-        assert_eq!(reexported.lanes, exported.lanes);
-        assert_eq!(
-            reexported.lanes[0].takes[0].parts[0].recording,
-            recording_id
+
+        let copy = reexported.lanes[0].takes[0].parts[0].recording;
+        assert_ne!(
+            copy, recording_id,
+            "the imported project plays its own copy"
         );
+        let copied = state.recording(copy).expect("the copy survives a restart");
+        assert_eq!(copied.project, Some(imported));
+        assert_eq!(copied.file, "take.wav");
+        assert_eq!(
+            state.recording(recording_id).unwrap().project,
+            Some(original)
+        );
+
+        let mut lanes = exported.lanes.clone();
+        lanes[0].takes[0].parts[0].recording = copy;
+        assert_eq!(reexported.lanes, lanes);
 
         Ok(())
     }

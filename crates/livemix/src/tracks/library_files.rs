@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use api::{LibraryRefusal, ProjectId, RecordingId};
+use api::{ImportFromProjectRefusal, LibraryRefusal, ProjectId, RecordingId};
 use blocking::spawn;
 use tokio::task::JoinError;
 
@@ -216,6 +216,35 @@ pub(crate) fn file_import(
     state.keep_library_folder(recording.project, folder);
 }
 
+/// **Give the open project its own copy of a recording of `project`**, filed
+/// at the top of its Library under the first free name there. The copy plays
+/// the same audio file.
+pub(crate) fn import_from_project(
+    state: &SharedState<'_>,
+    project: Option<ProjectId>,
+    recording_id: RecordingId,
+) -> Result<RecordingId, ImportFromProjectRefusal> {
+    let open = state
+        .open_project_id()
+        .ok_or(ImportFromProjectRefusal::NoProject)?;
+
+    state
+        .recording(recording_id)
+        .filter(|r| r.project == project && !r.removed && !r.unfinished && !r.file.is_empty())
+        .ok_or(ImportFromProjectRefusal::Missing)?;
+
+    if project == Some(open) {
+        return Err(ImportFromProjectRefusal::Same);
+    }
+
+    let copy = state
+        .copy_recording(recording_id, Some(open))
+        .ok_or(ImportFromProjectRefusal::Missing)?;
+
+    file_import(state, copy, "", None);
+    Ok(copy)
+}
+
 /// **Make a folder in `owner`'s Library**, and every folder above it that is
 /// not there yet.
 pub(crate) fn create_folder(
@@ -313,10 +342,8 @@ pub(crate) fn remove_folder(
     Ok(())
 }
 
-/// Every folder of `owner`'s Library, as `/`-separated paths.
-pub(crate) fn folders(state: &SharedState<'_>, owner: Option<ProjectId>) -> Vec<String> {
-    state.listed_library_folders(owner)
-}
-
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod import_tests;

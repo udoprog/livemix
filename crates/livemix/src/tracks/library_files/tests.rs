@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use api::{LibraryRefusal, RecordingId};
 
-use super::{
-    create_folder, file_import, folders, place, remove_folder, rename_folder, upload_name,
-};
+use super::{create_folder, file_import, place, remove_folder, rename_folder, upload_name};
 use crate::shared::Shared;
 use crate::storage::{Memory, Storage};
 use crate::tracks::import::Imported;
@@ -89,14 +87,14 @@ fn naming_and_filing_change_only_the_row() {
     );
     assert_eq!(row.library_name(), "Kick");
     assert_eq!(row.library_folder(), "Drums/Kit");
-    assert_eq!(folders(&state, None), ["Drums", "Drums/Kit"]);
+    assert_eq!(state.listed_library_folders(None), ["Drums", "Drums/Kit"]);
 
     assert_eq!(place(&state, id, Some(""), None), Ok(true));
     let row = state.recording(id).expect("the row");
     assert_eq!(row.library_name(), "Kick");
     assert_eq!(row.library_folder(), "");
     assert_eq!(
-        folders(&state, None),
+        state.listed_library_folders(None),
         ["Drums", "Drums/Kit"],
         "a folder filed into is kept once emptied"
     );
@@ -186,7 +184,10 @@ fn a_folder_is_made_renamed_and_removed_in_the_rows() {
         Err(LibraryRefusal::Exists)
     );
     assert_eq!(create_folder(&state, None, "Empty"), Ok(()));
-    assert_eq!(folders(&state, None), ["Drums", "Drums/Kit", "Empty"]);
+    assert_eq!(
+        state.listed_library_folders(None),
+        ["Drums", "Drums/Kit", "Empty"]
+    );
 
     assert_eq!(place(&state, id, Some("Drums/Kit"), None), Ok(true));
 
@@ -199,7 +200,10 @@ fn a_folder_is_made_renamed_and_removed_in_the_rows() {
         Err(LibraryRefusal::Missing)
     );
     assert_eq!(rename_folder(&state, None, "Drums", "Perc"), Ok(()));
-    assert_eq!(folders(&state, None), ["Empty", "Perc", "Perc/Kit"]);
+    assert_eq!(
+        state.listed_library_folders(None),
+        ["Empty", "Perc", "Perc/Kit"]
+    );
     assert_eq!(state.recording(id).unwrap().library_folder(), "Perc/Kit");
 
     assert_eq!(
@@ -219,7 +223,7 @@ fn a_folder_is_made_renamed_and_removed_in_the_rows() {
         remove_folder(&state, None, "Perc"),
         Err(LibraryRefusal::Missing)
     );
-    assert_eq!(folders(&state, None), ["Empty"]);
+    assert_eq!(state.listed_library_folders(None), ["Empty"]);
 
     assert_eq!(on_disk(&memory), before, "the disk changed");
 }
@@ -303,5 +307,9 @@ fn an_import_is_named_after_its_file() {
     assert_eq!(placed(second), ("Drums".to_owned(), "Kick 2".to_owned()));
     assert_eq!(placed(third), (String::new(), "Kick".to_owned()));
     assert_eq!(placed(unnamed), (String::new(), stamped));
-    assert!(folders(&state, None).contains(&"Drums".to_owned()));
+    assert!(
+        state
+            .listed_library_folders(None)
+            .contains(&"Drums".to_owned())
+    );
 }

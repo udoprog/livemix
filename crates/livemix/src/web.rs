@@ -1353,6 +1353,7 @@ fn recording_event(shared: &shared::SharedState<'_>, r: &shared::Recording) -> a
         folder: r.library_folder().to_owned(),
         problem: recording_problem(shared, r),
         removed: r.removed,
+        project: r.project,
     })
 }
 
@@ -1796,6 +1797,7 @@ async fn handler(
                             project: shared.current_project(),
                         },
                     ))?;
+                    server.broadcast(api::StateEvent::Library(shared.open_library()))?;
                 }
                 ClientEvent::TransportChanged => {
                     server.broadcast(transport_event(&shared))?;
@@ -4254,20 +4256,51 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let server = self.client.server();
-                let folders = blocking::spawn("library-folders", move || {
-                    crate::tracks::library_files::folders(
-                        &server.shared(),
-                        server.shared().open_project_id(),
-                    )
-                })
-                .await
-                .unwrap_or_default();
+                outgoing.write(shared.open_library());
+            }
+            api::Request::ProjectRecordings => {
+                let Some(request) = incoming.read::<api::ProjectRecordingsRequest>() else {
+                    return Ok(());
+                };
 
-                outgoing.write(api::LibraryRecordingsResponse {
-                    recordings: shared.library_recordings(),
-                    folders,
-                });
+                outgoing.write(shared.library_of(request.project));
+            }
+            api::Request::ImportFromProject => {
+                let Some(request) = incoming.read::<api::ImportFromProjectRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let origin = incoming.channel();
+                let response = server
+                    .shared()
+                    .library_work()
+                    .run("import-from-project", move || {
+                        crate::tracks::library_files::import_from_project(
+                            &server.shared_from(origin),
+                            request.project,
+                            request.recording_id,
+                        )
+                    })
+                    .await
+                    .map_or(
+                        api::ImportFromProjectResponse {
+                            recording_id: None,
+                            refusal: Some(api::ImportFromProjectRefusal::Missing),
+                        },
+                        |result| match result {
+                            Ok(recording_id) => api::ImportFromProjectResponse {
+                                recording_id: Some(recording_id),
+                                refusal: None,
+                            },
+                            Err(refusal) => api::ImportFromProjectResponse {
+                                recording_id: None,
+                                refusal: Some(refusal),
+                            },
+                        },
+                    );
+
+                outgoing.write(response);
             }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {

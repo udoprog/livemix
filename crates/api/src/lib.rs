@@ -1013,6 +1013,18 @@ api::define! {
         type Response<'de> = LibraryRecordingsResponse;
     }
 
+    pub type ProjectRecordings;
+    impl Endpoint for ProjectRecordings {
+        impl Request for ProjectRecordingsRequest;
+        type Response<'de> = LibraryRecordingsResponse;
+    }
+
+    pub type ImportFromProject;
+    impl Endpoint for ImportFromProject {
+        impl Request for ImportFromProjectRequest;
+        type Response<'de> = ImportFromProjectResponse;
+    }
+
     pub type RecordingHistory;
     impl Endpoint for RecordingHistory {
         impl Request for RecordingHistoryRequest;

@@ -2778,6 +2778,9 @@ pub enum StateEvent {
     RecordingRemoved(RecordingRemovedEvent),
     RecordingOperations(RecordingOperationsEvent),
     LibraryFolders,
+    /// The open project changed, and with it what the Library lists.
+    #[musli(Text, name = "library")]
+    Library(LibraryRecordingsResponse),
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
     #[musli(Text, name = "persist-updated")]
@@ -2798,6 +2801,7 @@ impl StateEvent {
             StateEvent::Connected => "connected",
             StateEvent::RecordingOperations(_) => "recording-operations",
             StateEvent::LibraryFolders => "library-folders",
+            StateEvent::Library(_) => "library",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
             StateEvent::PortConfigUpdated(_) => "port-config-updated",
@@ -2980,6 +2984,9 @@ pub struct RecordingUpdatedEvent {
     /// it keeps everything else it says here until restored or deleted.
     #[musli(default)]
     pub removed: bool,
+    /// The project whose Library lists it, `None` for an unowned recording.
+    #[musli(default)]
+    pub project: Option<ProjectId>,
 }
 
 /// A recording is gone, and so is its file.
@@ -3584,10 +3591,45 @@ impl Default for SetRecordingConfigResponse {
     }
 }
 
-/// Ask for every recording the desk holds, whether or not a live take still
-/// plays it.
+/// Ask for the open project's Library, or the unowned recordings' with no
+/// project open, whether or not a live take still plays them.
 #[derive(Debug, Encode, Decode)]
 pub struct LibraryRecordingsRequest;
+
+/// Ask for one project's Library, or the unowned recordings' with `None`, to
+/// pick a recording to import from.
+#[derive(Debug, Encode, Decode)]
+pub struct ProjectRecordingsRequest {
+    pub project: Option<ProjectId>,
+}
+
+/// **Give the open project its own copy of `recording_id`**, a recording of
+/// `project` (or unowned with `None`). The copy has its own name, folder and
+/// edits and plays the same audio file.
+#[derive(Debug, Encode, Decode)]
+pub struct ImportFromProjectRequest {
+    pub project: Option<ProjectId>,
+    pub recording_id: RecordingId,
+}
+
+/// Why a recording was not imported from another project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ImportFromProjectRefusal {
+    /// No project is open to import into.
+    NoProject,
+    /// The recording is not in that project's Library any more.
+    Missing,
+    /// The recording is already the open project's.
+    Same,
+}
+
+/// The open project's new copy, or the reason there is none.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ImportFromProjectResponse {
+    pub recording_id: Option<RecordingId>,
+    pub refusal: Option<ImportFromProjectRefusal>,
+}
 
 /// One take that plays a library recording, named for display without a
 /// second round trip: the client already has every track synced, but a
@@ -3626,9 +3668,12 @@ pub struct LibraryRecording {
     pub clipped: bool,
 }
 
-/// Every recording the desk holds.
+/// Every recording in one Library.
 #[derive(Debug, Encode, Decode)]
 pub struct LibraryRecordingsResponse {
+    /// Whose Library this is, `None` for the unowned recordings'.
+    #[musli(default)]
+    pub project: Option<ProjectId>,
     pub recordings: Vec<LibraryRecording>,
     /// Every Library folder, as a path spelled with `/`, empty ones
     /// included.

@@ -4638,7 +4638,8 @@ impl<'a> SharedState<'a> {
     /// name at all as unnamed), with a number after it when a project of
     /// that name is already here: saving by name writes over the project it
     /// finds, so a second of the same name would be one careless save from
-    /// being lost.
+    /// being lost. The new project owns what its takes play, as
+    /// `own_project_recordings` says.
     pub(crate) fn import_project(
         &self,
         file: &ProjectFile,
@@ -4673,6 +4674,7 @@ impl<'a> SharedState<'a> {
             project_id
         };
 
+        self.own_project_recordings(project_id);
         self.notify_created(ClientEvent::ProjectUpdated(project_id));
         project_id
     }
@@ -5111,6 +5113,93 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// **A copy of `recording_id` owned by `to`**, naming the same file, with
+    /// its name and folder but none of its history. Answers the copy's id.
+    pub(crate) fn copy_recording(
+        &self,
+        recording_id: RecordingId,
+        to: Option<ProjectId>,
+    ) -> Option<RecordingId> {
+        let copy = RecordingId::random();
+
+        {
+            let mut recordings = self.inner.recordings.lock();
+            let source = recordings.get(&recording_id)?;
+
+            let copied = Recording {
+                id: copy,
+                project: to,
+                revision: 0,
+                removed: false,
+                unfinished: false,
+                history: Vec::new(),
+                ..source.clone()
+            };
+
+            recordings.insert(copy, copied);
+        }
+
+        self.notify_created(ClientEvent::RecordingUpdated(copy));
+        Some(copy)
+    }
+
+    /// **Make `project_id` the owner of every recording its saved takes
+    /// play**: an unowned one is given to it, and one another project owns is
+    /// copied for it, with its takes pointed at the copy.
+    fn own_project_recordings(&self, project_id: ProjectId) {
+        let named = {
+            let projects = self.inner.projects.lock();
+            let mut named = HashSet::new();
+
+            if let Some(project) = projects.get(&project_id) {
+                for track in &project.tracks {
+                    track.recordings(&mut named);
+                }
+            }
+
+            named
+        };
+
+        let foreign = self
+            .inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| named.contains(&r.id) && r.project.is_some_and(|p| p != project_id))
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
+
+        let mut copies = HashMap::new();
+
+        for recording_id in foreign {
+            if let Some(copy) = self.copy_recording(recording_id, Some(project_id)) {
+                copies.insert(recording_id, copy);
+            }
+        }
+
+        if !copies.is_empty() {
+            let mut projects = self.inner.projects.lock();
+
+            if let Some(project) = projects.get_mut(&project_id) {
+                for track in &mut project.tracks {
+                    for snippet in &mut track.snippets {
+                        for part in &mut snippet.parts {
+                            if let Some(&copy) = copies.get(&part.recording_id) {
+                                part.recording_id = copy;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let adopted = self.set_recording_owners(None, Some(project_id), |r| named.contains(&r.id));
+
+        if adopted || !copies.is_empty() {
+            self.notify(ClientEvent::LibraryFoldersChanged);
+        }
+    }
+
     /// **Give every unowned recording a project**, once, for a desk from
     /// before recordings had owners.
     ///
@@ -5543,7 +5632,30 @@ impl<'a> SharedState<'a> {
 
     /// Every recording the desk holds, whether or not a live take still plays
     /// it, each with the takes that do.
+    #[cfg(test)]
     pub(crate) fn library_recordings(&self) -> Vec<api::LibraryRecording> {
+        self.listed_recordings(|_| true)
+    }
+
+    /// **`owner`'s Library**: its recordings, and its folders.
+    pub(crate) fn library_of(&self, owner: Option<ProjectId>) -> api::LibraryRecordingsResponse {
+        api::LibraryRecordingsResponse {
+            project: owner,
+            recordings: self.listed_recordings(|project| project == owner),
+            folders: self.listed_library_folders(owner),
+        }
+    }
+
+    /// The Library the desk shows: the open project's, or the unowned
+    /// recordings' with none open.
+    pub(crate) fn open_library(&self) -> api::LibraryRecordingsResponse {
+        self.library_of(self.open_project_id())
+    }
+
+    fn listed_recordings(
+        &self,
+        owner: impl Fn(Option<ProjectId>) -> bool,
+    ) -> Vec<api::LibraryRecording> {
         let mut uses: HashMap<RecordingId, Vec<api::LibraryUse>> = HashMap::new();
 
         for track in self.inner.tracks.lock().values() {
@@ -5561,7 +5673,7 @@ impl<'a> SharedState<'a> {
             .recordings
             .lock()
             .values()
-            .filter(|r| !r.file.is_empty() && !r.removed)
+            .filter(|r| !r.file.is_empty() && !r.removed && owner(r.project))
             .map(|r| api::LibraryRecording {
                 recording_id: r.id,
                 file: r.file.clone(),

@@ -158,16 +158,9 @@ async fn restoring_an_orphan_with_a_live_identifier_preserves_the_live_summary()
 /// A second recording naming `id`'s file, as a project's own copy does.
 fn copy_of(shared: &crate::Shared, memory: &Memory, id: api::RecordingId) -> api::RecordingId {
     let state = shared.shared();
-    let copy = api::RecordingId::random();
-    let row = state.recording(id).unwrap();
-    state.recordings().lock().insert(
-        copy,
-        crate::shared::Recording {
-            id: copy,
-            project: Some(api::ProjectId::random()),
-            ..row
-        },
-    );
+    let copy = state
+        .copy_recording(id, Some(api::ProjectId::random()))
+        .unwrap();
     memory
         .write(&state.track_files().peaks_path(copy).unwrap(), b"summary")
         .unwrap();
@@ -309,4 +302,24 @@ async fn deleting_a_recording_keeps_a_file_a_trashed_one_names() {
     assert!(state.recording(id).is_none());
     assert!(state.recording(copy).is_some_and(|r| r.removed));
     assert_eq!(trash(&shared).len(), 1);
+}
+
+/// **Deleting a recording imported from another project keeps the file** the
+/// source still plays, and the source keeps playing it.
+#[tokio::test]
+async fn deleting_an_imported_copy_keeps_the_sources_file() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, path) = recording(&shared, &memory);
+    let project = state.save_project("Song", 1).unwrap();
+
+    let copy = crate::tracks::library_files::import_from_project(&state, None, id).unwrap();
+    assert_eq!(state.recording(copy).unwrap().project, Some(project));
+
+    assert_eq!(super::delete_recording(&state, copy).await, None);
+    assert!(memory.exists(&path));
+    assert!(state.recording(copy).is_none());
+    assert!(state.recording(id).is_some_and(|r| !r.removed));
+    assert!(memory.exists(&state.track_files().peaks_path(id).unwrap()));
 }
