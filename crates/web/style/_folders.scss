@@ -53,7 +53,7 @@
 .folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-add { color: $hint-color; }
 .folder.bare > .folder-heading { display: none; }
-.folder.selected > .folder-heading { background: $row-selected-color; }
+.folder.selected > .folder-heading, .folder.picked > .folder-heading { background: $row-selected-color; }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: 0 0 $padding-sm; }
 .folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }

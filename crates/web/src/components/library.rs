@@ -147,6 +147,11 @@ pub(crate) enum Msg {
     /// Ask before deleting a recording, and what it acts on, from the disk.
     ArmDelete(Option<RecordingId>),
     ArmDeleteSelected,
+    /// Pick a folder along with the rest of the selection, or take it away.
+    PickFolder(String),
+    /// Remove or delete the selected folders and recordings together.
+    RemoveSelection(api::FolderContents),
+    CancelSelection,
     DeleteMany,
     Deleted(RecordingId, api::RetiredTakeResponse),
     /// The desk would not rename a recording to the name it was sent.
@@ -421,6 +426,10 @@ pub(crate) struct Library {
     /// every selected one when that recording is among them.
     remove_set: Vec<RecordingId>,
     selection: Selection<RecordingId>,
+    /// The folders picked beside the recordings, in the folder being browsed.
+    folder_picks: Vec<String>,
+    /// The removal of the selection, while it holds a folder and is asked about.
+    confirm_selection: Option<api::FolderContents>,
     selection_remove: NodeRef,
     selection_delete: NodeRef,
     confirming_selection: bool,
@@ -491,10 +500,12 @@ impl Library {
         else {
             let changed = !self.filter.is_empty()
                 || !self.folder_search.is_empty()
-                || !self.selection.is_empty();
+                || !self.selection.is_empty()
+                || !self.folder_picks.is_empty();
             self.filter.clear();
             self.folder_search.clear();
             self.selection.clear();
+            self.folder_picks.clear();
             return changed;
         };
         let folders = self.folders();
@@ -522,6 +533,7 @@ impl Library {
         let folder = nearest_folder(&folder, &self.folders());
         if self.filter != folder {
             self.selection.clear();
+            self.folder_picks.clear();
         }
         self.filter = folder;
         self.row_limit = ROWS_FIRST;
@@ -1429,7 +1441,7 @@ impl Library {
         html! {
             <article ref={more_anchor.clone()} class={classes!("library-card", selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="browse-head" data-test="library-row-heading">
-                    {self.selection.mark(id)}
+                    {self.selection.mark_among(id, self.folder_picks.len())}
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
@@ -1455,6 +1467,79 @@ impl Library {
                 {remove_confirm}
                 {delete_confirm}
             </article>
+        }
+    }
+
+    /// How many items are picked, folders and recordings together.
+    fn picked_total(&self) -> usize {
+        self.selection.picked().len() + self.folder_picks.len()
+    }
+
+    /// What removing the selection reaches: the picked folders that are not
+    /// inside another picked one, and the picked recordings they do not hold.
+    fn selection_reach(&self) -> (Vec<String>, Vec<RecordingId>) {
+        let inside = |folder: &str, of: &str| {
+            folder
+                .strip_prefix(of)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+
+        let roots = self
+            .folder_picks
+            .iter()
+            .filter(|folder| !self.folder_picks.iter().any(|of| inside(folder, of)))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        let recordings = self
+            .selection
+            .picked()
+            .iter()
+            .copied()
+            .filter(|id| {
+                !self.recordings.iter().any(|r| {
+                    r.recording_id == *id
+                        && roots
+                            .iter()
+                            .any(|root| r.folder == *root || inside(&r.folder, root))
+                })
+            })
+            .collect();
+
+        (roots, recordings)
+    }
+
+    /// The warning for removing a selection that holds a folder.
+    fn selection_confirm(&self, ctx: &Context<Self>) -> Html {
+        let Some(contents) = self.confirm_selection else {
+            return html! {};
+        };
+
+        let delete = contents == api::FolderContents::Delete;
+        let (roots, recordings) = self.selection_reach();
+        let picks = roots.iter().map(String::as_str).collect::<Vec<_>>();
+        let going = Going::of_folders(
+            &self.l10n,
+            &picks,
+            &recordings,
+            &self.folders(),
+            &self.recordings,
+        );
+        let count = self.picked_total();
+        let link = ctx.link();
+
+        html! {
+            <Confirm
+                prompt={self.l10n.msg(if delete { "library-selection-delete-prompt" } else { "library-selection-remove-prompt" }, &args([("count", count)]))}
+                cost={AttrValue::from(going.cost(&self.l10n, contents))}
+                action={self.l10n.text(if delete { "library-delete" } else { "library-remove" })}
+                anchor={if delete { self.selection_delete.clone() } else { self.selection_remove.clone() }}
+                onconfirm={link.callback(move |()| Msg::RemoveSelection(contents))}
+                oncancel={link.callback(|()| Msg::CancelSelection)}
+                test={if delete { "library-delete-confirm" } else { "library-remove-confirm" }}
+                icon={if delete { "x-circle" } else { "trash" }}
+                restore_focus=true
+            />
         }
     }
 
@@ -2061,6 +2146,9 @@ impl Library {
                             count={self.recordings.iter().filter(|item| item.folder == child).count() + self.pending_imports.iter().filter(|item| item.folder == child).count()}
                             expanded={adding}
                             selected={false}
+                            picked={self.folder_picks.contains(&child)}
+                            marked={self.picked_total() > 1}
+                            onpick={Some(link.callback({ let pick = child.clone(); move |()| Msg::PickFolder(pick.clone()) }))}
                             busy={false}
                             ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
                             onparent={link.callback({ let parent = parent_folder(&folder).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
@@ -2088,6 +2176,7 @@ impl Library {
         let going = Going::of_folders(
             &self.l10n,
             &[folder.as_str()],
+            &[],
             &self.folders(),
             &self.recordings,
         );
@@ -2657,6 +2746,8 @@ impl Component for Library {
             confirm_remove: None,
             remove_set: Vec::new(),
             selection: Selection::default(),
+            folder_picks: Vec::new(),
+            confirm_selection: None,
             selection_remove: NodeRef::default(),
             selection_delete: NodeRef::default(),
             confirming_selection: false,
@@ -2743,6 +2834,11 @@ impl Component for Library {
                 reconcile_imports(&mut self.pending_imports, &recordings);
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
+                let folders = folder_names(
+                    recordings.iter().map(|r| r.folder.as_str()),
+                    &self.created_folders,
+                );
+                self.folder_picks.retain(|pick| folders.contains(pick));
                 if self.picked_one().is_none() {
                     self.details = false;
                 }
@@ -2881,6 +2977,9 @@ impl Component for Library {
                 true
             }
             Msg::Pick(id, toggle, extend) => {
+                if !toggle && !extend {
+                    self.folder_picks.clear();
+                }
                 let shown = self.shown();
                 self.selection.press(id, toggle, extend, &shown);
                 self.publish_explorer();
@@ -2895,6 +2994,7 @@ impl Component for Library {
             }
             Msg::ClearPicks => {
                 self.selection.clear();
+                self.folder_picks.clear();
                 self.publish_explorer();
                 true
             }
@@ -2937,6 +3037,7 @@ impl Component for Library {
                 true
             }
             Msg::ToggleFolder(folder) => {
+                self.folder_picks.clear();
                 let from = self.filter.clone();
                 self.open_folder(folder);
                 self.land = landing(&from, &self.filter).or(self.land.take());
@@ -2996,6 +3097,54 @@ impl Component for Library {
                 if !showing {
                     self.ask(ctx);
                 }
+                true
+            }
+            Msg::PickFolder(folder) => {
+                if let Some(at) = self.folder_picks.iter().position(|p| *p == folder) {
+                    self.folder_picks.remove(at);
+                } else {
+                    self.folder_picks.push(folder);
+                }
+                true
+            }
+            Msg::CancelSelection => {
+                self.confirm_selection = None;
+                self.confirming_selection = false;
+                true
+            }
+            Msg::RemoveSelection(contents) => {
+                let (roots, recordings) = self.selection_reach();
+                self.confirm_selection = None;
+                self.confirming_selection = false;
+                self.folder_picks.clear();
+                self.selection.clear();
+                self.publish_explorer();
+                let mut messages = roots
+                    .into_iter()
+                    .map(|folder| Msg::RemoveFolder(folder, contents))
+                    .collect::<Vec<_>>();
+
+                if contents == api::FolderContents::Delete {
+                    self.delete_set = recordings;
+                    messages.push(Msg::DeleteMany);
+                } else {
+                    self.remove_set = recordings;
+                    messages.push(Msg::RemoveMany);
+                }
+
+                ctx.link().send_message_batch(messages);
+                true
+            }
+            Msg::ArmDeleteSelected if !self.folder_picks.is_empty() => {
+                self.menu = None;
+                self.confirm_selection = Some(api::FolderContents::Delete);
+                self.confirming_selection = true;
+                true
+            }
+            Msg::ArmRemoveSelected if !self.folder_picks.is_empty() => {
+                self.menu = None;
+                self.confirm_selection = Some(api::FolderContents::Trash);
+                self.confirming_selection = true;
                 true
             }
             Msg::ArmDeleteSelected => {
@@ -3732,7 +3881,7 @@ impl Component for Library {
         let link = ctx.link();
         let shown = self.ordered();
         let selection_busy = self.selection.picked().iter().any(|id| self.busy(*id));
-        let escape_clears = !self.selection.is_empty()
+        let escape_clears = self.picked_total() > 0
             && self.menu.is_none()
             && self.confirm_remove.is_none()
             && self.confirm_delete.is_none()
@@ -3830,11 +3979,11 @@ impl Component for Library {
                     </div>
                 </div>
                 {self.details_dialog(ctx)}
-                if !self.showing_removed && !self.selection.is_empty() {
+                if !self.showing_removed && self.picked_total() > 0 {
                     {SelectionBar {
                         test: AttrValue::from("library-selection"),
                         count_test: AttrValue::from("library-selection-count"),
-                        count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))),
+                        count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.picked_total())]))),
                         inset: false,
                         actions: html! {
                             <>
@@ -3850,6 +3999,7 @@ impl Component for Library {
                 }
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}
+                {self.selection_confirm(ctx)}
             </column>
         }
     }

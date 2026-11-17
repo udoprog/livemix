@@ -224,7 +224,8 @@ const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 
 /// The export dialog's row for one mixer, its name and its switch.
 const EXPORT_MIXER: &str = "[data-test='desk-export-mixer']";
-const EXPORT_MIXER_NAME: &str = "[data-test='desk-export-mixer'] [data-test='desk-export-mixer-name']";
+const EXPORT_MIXER_NAME: &str =
+    "[data-test='desk-export-mixer'] [data-test='desk-export-mixer-name']";
 const EXPORT_MIXER_SWITCH: &str = "[data-test='desk-export-mixer-switch']";
 
 /// The windows menu's run of mixers.

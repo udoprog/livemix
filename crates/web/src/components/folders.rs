@@ -296,7 +296,12 @@ impl<T: Copy + PartialEq> Selection<T> {
     }
 
     pub(crate) fn mark(&self, item: T) -> Html {
-        if self.picked.len() < 2 {
+        self.mark_among(item, 0)
+    }
+
+    /// The mark, where `others` more items are picked elsewhere than here.
+    pub(crate) fn mark_among(&self, item: T, others: usize) -> Html {
+        if self.picked.len() + others < 2 {
             return Html::default();
         }
 
@@ -438,6 +443,15 @@ pub(crate) struct FolderProps {
     pub(crate) busy: bool,
     pub(crate) expanded: bool,
     pub(crate) selected: bool,
+    /// Whether the folder is picked along with other items, for removing
+    /// them together; only a host that selects folders gives `onpick`.
+    #[prop_or_default]
+    pub(crate) picked: bool,
+    /// Whether the pick is drawn: when more than one item is picked.
+    #[prop_or_default]
+    pub(crate) marked: bool,
+    #[prop_or_default]
+    pub(crate) onpick: Option<Callback<()>>,
     pub(crate) ontoggle: Callback<()>,
     pub(crate) onparent: Callback<()>,
     /// Where the folder's menu was asked for. The unfiled folder has none,
@@ -633,7 +647,18 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     let ontoggle = {
         let ontoggle = props.ontoggle.clone();
-        Callback::from(move |_: MouseEvent| ontoggle.emit(()))
+        let onpick = props.onpick.clone();
+        Callback::from(move |event: MouseEvent| {
+            let on_mark = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.closest(".selection-mark").ok().flatten().is_some());
+
+            match &onpick {
+                Some(onpick) if on_mark || event.ctrl_key() || event.meta_key() => onpick.emit(()),
+                _ => ontoggle.emit(()),
+            }
+        })
     };
 
     let onkeydown = {
@@ -676,13 +701,18 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     };
 
     html! {
-        <section ref={section} class={classes!("folder", props.bare.then_some("bare"), props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
+        <section ref={section} class={classes!("folder", props.bare.then_some("bare"), props.selected.then_some("selected"), props.picked.then_some("picked"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
             <row class="center gap-none folder-heading" {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
                     {editor}
                 } else {
                 <button type="button" class="folder-toggle" data-row="" data-test={select} {onkeydown} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
+                    if props.marked && !unfiled {
+                        <span class={classes!("selection-mark", props.picked.then_some("checked"))} data-test={format!("{test}-folder-mark")} aria-hidden="true">
+                            if props.picked { <icon name="check" /> }
+                        </span>
+                    }
                     <icon name={if props.expanded { "folder-open" } else { "folder" }} aria-hidden="true" />
                     <span class="folder-label">{props.label.clone()}</span>
                     if props.busy {

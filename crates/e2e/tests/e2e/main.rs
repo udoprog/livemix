@@ -810,6 +810,7 @@ e2e::harness! {
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
         a_folder_with_recordings_is_removed_or_deleted_from_its_menu,
+        selected_folders_are_removed_together_with_what_they_hold,
         a_recording_removed_without_its_audio_is_in_trash,
         trash_names_a_recording_as_the_library_does,
         trash_sorts_by_its_column_headings,

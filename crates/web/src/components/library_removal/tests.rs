@@ -45,7 +45,7 @@ fn a_folder_warning_names_every_folder_and_recording_inside_it() {
         recording(3, "Elsewhere", "Gigs", 4),
     ];
 
-    let going = Going::of_folders(&l10n, &["Gig"], &all, &recordings);
+    let going = Going::of_folders(&l10n, &["Gig"], &[], &all, &recordings);
     assert_eq!(going.folders, 2);
     assert_eq!(going.names, ["Kick", "Snare"]);
     assert_eq!(going.takes, 3);
@@ -76,13 +76,14 @@ fn a_long_list_is_cut_short_and_an_empty_folder_says_nothing_else_goes() {
         .collect::<Vec<_>>();
 
     assert_eq!(
-        Going::of_folders(&l10n, &["Gig"], &all, &recordings).cost(&l10n, FolderContents::Trash),
+        Going::of_folders(&l10n, &["Gig"], &[], &all, &recordings)
+            .cost(&l10n, FolderContents::Trash),
         "Also removed: 1 folder and 7 recordings: Take 1, Take 2, Take 3, Take 4, Take 5 and \
          2 more. The recordings go to Trash, where their audio files stay until you delete \
          them, and they can be restored from there."
     );
 
-    let only_folders = Going::of_folders(&l10n, &["Gig"], &all, &[]);
+    let only_folders = Going::of_folders(&l10n, &["Gig"], &[], &all, &[]);
     assert!(!only_folders.has_recordings());
     assert_eq!(
         only_folders.cost(&l10n, FolderContents::Trash),
@@ -90,18 +91,49 @@ fn a_long_list_is_cut_short_and_an_empty_folder_says_nothing_else_goes() {
     );
     let one = [recording(9, "Bass", "Old", 1)];
     assert_eq!(
-        Going::of_folders(&l10n, &["Old"], &all, &one).cost(&l10n, FolderContents::Trash),
+        Going::of_folders(&l10n, &["Old"], &[], &all, &one).cost(&l10n, FolderContents::Trash),
         "Also removed: 1 recording: Bass. The recording goes to Trash, where its audio file \
          stays until you delete it, and it can be restored from there. 1 take on the lanes \
          still plays this audio. It will show as broken until it is restored from Trash."
     );
     assert_eq!(
-        Going::of_folders(&l10n, &["Old"], &all, &one).cost(&l10n, FolderContents::Delete),
+        Going::of_folders(&l10n, &["Old"], &[], &all, &one).cost(&l10n, FolderContents::Delete),
         "Also deleted: 1 recording: Bass. Its audio is deleted for good and cannot be brought \
          back. 1 take on the lanes still plays this audio. It will show as broken for good."
     );
     assert_eq!(
-        Going::of_folders(&l10n, &["Empty"], &all, &recordings).cost(&l10n, FolderContents::Trash),
+        Going::of_folders(&l10n, &["Empty"], &[], &all, &recordings)
+            .cost(&l10n, FolderContents::Trash),
         "The folder is empty, so nothing else is removed."
+    );
+}
+
+/// **Several folders and recordings picked together are warned about as
+/// one**: a folder inside another picked one is counted once, and a picked
+/// recording is named beside what the folders hold.
+#[test]
+fn a_selection_of_folders_and_recordings_is_warned_about_as_one() {
+    let l10n = crate::l10n::phrases(Locale::EN_US);
+    let all = folders(&["Gig", "Gig/Set", "Old", "Empty"]);
+    let recordings = [
+        recording(1, "Kick", "Gig/Set", 0),
+        recording(2, "Loose", "", 0),
+        recording(3, "Old one", "Old", 0),
+    ];
+
+    let going = Going::of_folders(
+        &l10n,
+        &["Gig", "Old"],
+        &[recordings[1].recording_id],
+        &all,
+        &recordings,
+    );
+    assert_eq!(going.folders, 1);
+    assert_eq!(going.names, ["Kick", "Loose", "Old one"]);
+
+    let going = Going::of_folders(&l10n, &["Empty", "Old/None"], &[], &all, &[]);
+    assert_eq!(
+        going.cost(&l10n, FolderContents::Trash),
+        "The folders are empty, so nothing else is removed."
     );
 }

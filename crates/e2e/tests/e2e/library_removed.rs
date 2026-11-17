@@ -207,6 +207,83 @@ pub async fn a_folder_with_recordings_is_removed_or_deleted_from_its_menu(
     Ok(())
 }
 
+/// **Folders are selected beside recordings and removed together**: Ctrl
+/// with a click picks a folder, the selection counts it, and one warning
+/// names everything the folders hold before it all goes to Trash.
+#[tracing::instrument(skip_all)]
+pub async fn selected_folders_are_removed_together_with_what_they_hold(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const HEADING: &str = "[data-test='library-select-folder']";
+
+    let one = session.add_take("Gig/one.wav", 44_100, 441)?;
+    let two = session.add_take("Gig/Set/two.wav", 44_100, 441)?;
+    let old = session.add_take("Old/three.wav", 44_100, 441)?;
+    session.add_take("kept.wav", 44_100, 441)?;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count("[data-folder='Gig']", 1).await?;
+    driver.wait_count("[data-folder='Old']", 1).await?;
+
+    driver
+        .find_one_by(&format!("[data-folder='Gig'] {HEADING}"))
+        .await?
+        .extend_click()
+        .await?;
+    driver
+        .wait_texts("[data-test='library-selection-count']", ["1 selected"])
+        .await?;
+    driver
+        .find_one_by(&format!("[data-folder='Old'] {HEADING}"))
+        .await?
+        .extend_click()
+        .await?;
+    driver
+        .wait_texts("[data-test='library-selection-count']", ["2 selected"])
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-mark'].checked", 2)
+        .await?;
+
+    driver
+        .press_nth("[data-test='library-remove-selected']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-remove-confirm']", 1)
+        .await?;
+    let cost = driver
+        .find_one_by("[data-test='confirm-cost']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        cost.starts_with("Also removed: 1 folder and 3 recordings: one, three, two.")
+            && cost.contains("go to Trash"),
+        "the selection's warning said {cost:?}"
+    );
+    driver
+        .press_nth("[data-test='library-remove-confirm']", 0)
+        .await?;
+
+    driver.wait_count("[data-folder='Gig']", 0).await?;
+    driver.wait_count("[data-folder='Old']", 0).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    ensure!(
+        session.storage().exists(&session.take_path(one))
+            && session.storage().exists(&session.take_path(two))
+            && session.storage().exists(&session.take_path(old)),
+        "removing folders took their audio off the disk"
+    );
+
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 3).await?;
+
+    Ok(())
+}
+
 /// **Delete from disk works from a recording's own menu and from Removed**:
 /// a recording goes straight from the Library to deleted once confirmed, and
 /// removed ones picked together are deleted together, their files gone from

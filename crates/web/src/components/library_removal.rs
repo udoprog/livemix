@@ -20,14 +20,18 @@ pub(crate) struct Going {
     pub(crate) names: Vec<String>,
     /// The takes on the lanes still playing those recordings.
     pub(crate) takes: usize,
+    /// How many folders the removal was asked for.
+    pub(crate) asked: usize,
 }
 
 impl Going {
     /// What removing the folders `picked` takes: every folder inside them,
-    /// and every recording filed anywhere under them.
+    /// and every recording filed anywhere under them, with the recordings
+    /// `alongside` that are removed with them.
     pub(crate) fn of_folders(
         l10n: &Phrases,
         picked: &[&str],
+        alongside: &[RecordingId],
         folders: &[String],
         recordings: &[api::LibraryRecording],
     ) -> Self {
@@ -48,11 +52,13 @@ impl Going {
 
         let going = recordings
             .iter()
-            .filter(|r| filed(&r.folder))
+            .filter(|r| filed(&r.folder) || alongside.contains(&r.recording_id))
             .map(|r| r.recording_id)
             .collect::<Vec<RecordingId>>();
 
-        Self::of(l10n, inside.len(), &going, recordings)
+        let mut going = Self::of(l10n, inside.len(), &going, recordings);
+        going.asked = picked.len();
+        going
     }
 
     fn of(
@@ -76,6 +82,7 @@ impl Going {
             folders,
             names,
             takes: going.iter().map(|r| r.uses.len()).sum(),
+            asked: 1,
         }
     }
 
@@ -89,7 +96,13 @@ impl Going {
         let delete = contents == api::FolderContents::Delete;
 
         if self.folders == 0 && self.names.is_empty() {
-            return l10n.text("folder-remove-cost").to_string();
+            return l10n
+                .text(if self.asked > 1 {
+                    "folders-remove-cost"
+                } else {
+                    "folder-remove-cost"
+                })
+                .to_string();
         }
 
         let folders = l10n.msg("folder-going-folders", &args([("count", self.folders)]));

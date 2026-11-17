@@ -2922,8 +2922,8 @@ library-refusal-permission = The disk does not allow changes here.
 library-refusal-read-only = The disk can only be read, so nothing can be changed on it.
 library-refusal-failed = The change could not be made.
 library-remove-hint = Remove this recording from the library.
-library-selection-remove-hint = Remove the selected recordings from the library.
-library-selection-delete-hint = Delete the selected recordings from disk for good.
+library-selection-remove-hint = Remove the selected folders and recordings from the library.
+library-selection-delete-hint = Delete the selected folders' and recordings' audio from disk for good.
 library-selection-drag-hint = Drag a selected recording onto a folder to move the selection.
 library-delete = Delete from disk
 library-delete-hint = Delete this recording's audio file from the disk for good.
@@ -3023,6 +3023,15 @@ folder-remove-hint = Remove this empty folder.
 folder-remove-not-empty = Only an empty folder can be removed. Move out what is in it first.
 folder-remove-prompt = Remove the folder { $folder }?
 folder-remove-cost = The folder is empty, so nothing else is removed.
+folders-remove-cost = The folders are empty, so nothing else is removed.
+library-selection-remove-prompt = Remove { $count ->
+        [one] 1 selected item
+       *[other] { $count } selected items
+    } from the library?
+library-selection-delete-prompt = Delete { $count ->
+        [one] 1 selected item
+       *[other] { $count } selected items
+    } from the disk?
 folder-remove-all-hint = Remove this folder with everything in it. Its recordings go to Trash.
 folder-delete = Delete from disk
 folder-delete-hint = Delete this folder and the audio of every recording in it from the disk for good.

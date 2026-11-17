@@ -61,7 +61,9 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
         .wait_count(&format!("{ACTIVITY} progress[value]"), 0)
         .await?;
     let labels = driver
-        .find_all(By::Css(&format!("{ACTIVITY} [data-test='library-activity-text']")))
+        .find_all(By::Css(&format!(
+            "{ACTIVITY} [data-test='library-activity-text']"
+        )))
         .await?;
     let mut text = String::new();
     for label in labels {
