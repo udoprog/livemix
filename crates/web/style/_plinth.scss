@@ -24,8 +24,12 @@
     $success: var(--success-color),
     $on-accent: var(--dark-text-color),
     $surface-raised: var(--overlay-color),
-    $scrim: var(--scrim-color)
+    $scrim: var(--scrim-color),
+    $band-chrome-ground: color-mix(in srgb, var(--raised-color) 45%, var(--background-color)),
+    $band-chrome-gap: var(--space-3),
+    $band-search-text: var(--text-md)
 );
 @use '../../../../plinth/style/layout' as plinth-layout;
 @use '../../../../plinth/style/icons' as plinth-icons;
+@use '../../../../plinth/style/rows' as plinth-rows;
 @use '../../../../plinth/style/utilities' as plinth-utilities;

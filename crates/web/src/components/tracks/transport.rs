@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ToolBand, ToolBandPart};
+use crate::components::band_part;
 
 use crate::components::{Choice, ChoiceBar, block_row_of};
 
@@ -221,7 +221,7 @@ impl Tracks {
                     current={self.tool}
                     {options}
                     named={false}
-                    class={ToolBandPart::new().classes()}
+                    class={band_part(false)}
                     prompt={self.l10n.text("tracks-tool")}
                     test="tracks-tools"
                     onchange={link.callback(Msg::SetTool)}
@@ -262,16 +262,16 @@ impl Tracks {
         };
 
         html! {
-            <div class={ToolBand::new().chrome().classes()} data-test="tracks-timeline-bar">
+            <div class={plinth::tool_band(true, false)} data-test="tracks-timeline-bar">
                 {tools}
-                {block_row_of([snap, grid], ToolBandPart::new().ruled().classes())}
-                {block_row_of([follow], ToolBandPart::new().ruled().classes())}
+                {block_row_of([snap, grid], band_part(true))}
+                {block_row_of([follow], band_part(true))}
                 {self.snap_menu(ctx)}
                 if self.shortened {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
                         test="tracks-note-shortened"
-                        class={classes!("tracks-said", ToolBandPart::new().ruled().classes())}
+                        class={classes!("tracks-said", plinth::toolbar_part(true))}
                     />
                 }
                 <section class="tracks-zoom">{zoom}</section>

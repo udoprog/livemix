@@ -22,7 +22,7 @@
 //! the same thing about the same second.
 
 use super::*;
-use crate::components::{ToolBand, ToolBandPart};
+use crate::components::band_part;
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
@@ -295,15 +295,15 @@ impl Tracks {
                 .icon("arrows-pointing-out")
                 .onclick(link.callback(move |_: MouseEvent| Msg::FitPitch(track_id))),
             ],
-            ToolBandPart::new().ruled().classes(),
+            band_part(true),
         );
 
         html! {
-            <div class={ToolBand::new().chrome().classes()} data-test="note-editor-bar">
+            <div class={plinth::tool_band(true, false)} data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
-                <span class={classes!("tracks-editor-shut", ToolBandPart::new().ruled().classes())}>
+                <span class={classes!("tracks-editor-shut", plinth::toolbar_part(true))}>
                     {block_row_of(
                         [
                             Block::new(
@@ -314,7 +314,7 @@ impl Tracks {
                             .icon("x-mark")
                             .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
                         ],
-                        ToolBandPart::new().classes(),
+                        band_part(false),
                     )}
                 </span>
             </div>
@@ -346,7 +346,7 @@ impl Tracks {
                 current={self.roll_tool}
                 {options}
                 named={false}
-                class={ToolBandPart::new().classes()}
+                class={band_part(false)}
                 prompt={self.l10n.text("tracks-roll-tool")}
                 test="note-editor-tools"
                 onchange={ctx.link().callback(Msg::SetRollTool)}
@@ -529,7 +529,7 @@ impl Tracks {
 
         html! {
             <>
-                {block_row_of([self.quantize_grid_button(ctx)], ToolBandPart::new().ruled().classes())}
+                {block_row_of([self.quantize_grid_button(ctx)], band_part(true))}
                 {block_row_of([
                     what(
                         false,
@@ -544,7 +544,7 @@ impl Tracks {
                         self.quantize_lengths,
                     ),
                     self.quantize_button(ctx),
-                ], ToolBandPart::new().ruled().classes())}
+                ], band_part(true))}
                 {self.quantize_menu(ctx)}
             </>
         }

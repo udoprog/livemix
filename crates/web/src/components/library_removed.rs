@@ -15,7 +15,7 @@ use crate::Global;
 use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::{when, when_short};
 use crate::components::settings::size;
-use crate::components::{ActionRow, Confirm, Sort, SortHeader, SortLead, SortTrail};
+use crate::components::{Confirm, Sort, SortHeader, SortLead, SortTrail};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
@@ -435,7 +435,7 @@ impl Component for LibraryRemoved {
                     } else {
                         <span class="sort-cell sort-cell-size" data-test="library-removed-size">{size(take.bytes)}</span>
                     }
-                    <span class={ActionRow::new().overlay().classes()}>
+                    <span class={plinth::action_row(true, false)}>
                         <TakeLocation
                             path={AttrValue::from(take.path.clone())}
                             folder={TakeFolder::Retired}

@@ -1,67 +1,12 @@
-//! The shared structures above `<row>`/`<column>`: a band of controls, a
-//! section head, a row of actions and a well, each with its modifiers.
+//! The shared structures above `<row>`/`<column>`: a section head, a
+//! selection bar, a panel and a well, each with its modifiers.
 
 use yew::prelude::*;
 
-/// A run of controls across a window or section, wrapping when it runs out of
-/// room.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ToolBand {
-    chrome: bool,
-    search: bool,
-}
-
-impl ToolBand {
-    pub(crate) const fn new() -> Self {
-        Self {
-            chrome: false,
-            search: false,
-        }
-    }
-
-    /// Standing on the window chrome tint with a rule under it.
-    pub(crate) const fn chrome(self) -> Self {
-        Self {
-            chrome: true,
-            ..self
-        }
-    }
-
-    /// Standing over a list as its filter, in form type.
-    pub(crate) const fn search(self) -> Self {
-        Self {
-            search: true,
-            ..self
-        }
-    }
-
-    pub(crate) fn classes(self) -> Classes {
-        classes!(
-            "tool-band",
-            self.chrome.then_some("chrome"),
-            self.search.then_some("search")
-        )
-    }
-}
-
-/// One group of controls in a [`ToolBand`], ruled off from the group before it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ToolBandPart {
-    ruled: bool,
-}
-
-impl ToolBandPart {
-    pub(crate) const fn new() -> Self {
-        Self { ruled: false }
-    }
-
-    pub(crate) const fn ruled(self) -> Self {
-        Self { ruled: true }
-    }
-
-    pub(crate) fn classes(self) -> Classes {
-        classes!("tool-band-part", self.ruled.then_some("ruled"))
-    }
+/// A group of a band's controls that holds blocks: they stand bare in the
+/// band rather than as a segmented row.
+pub(crate) fn band_part(ruled: bool) -> Classes {
+    classes!(plinth::toolbar_part(ruled), "band-part")
 }
 
 /// The line over a section: its title, an optional detail standing at the end
@@ -102,28 +47,6 @@ impl SectionHead {
                 {self.actions}
             </div>
         }
-    }
-}
-
-/// The presses that act on what stands above them, wrapping when crowded.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ActionRow {
-    overlay: bool,
-}
-
-impl ActionRow {
-    pub(crate) const fn new() -> Self {
-        Self { overlay: false }
-    }
-
-    /// Lying over the end of its row, shown while the row is hovered or has
-    /// focus.
-    pub(crate) const fn overlay(self) -> Self {
-        Self { overlay: true }
-    }
-
-    pub(crate) fn classes(self) -> Classes {
-        classes!("action-row", self.overlay.then_some("overlay"))
     }
 }
 
@@ -244,28 +167,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_band_modifiers() {
-        assert_eq!(ToolBand::new().classes().to_string(), "tool-band");
-        assert_eq!(
-            ToolBand::new().chrome().classes().to_string(),
-            "tool-band chrome"
-        );
-        assert_eq!(
-            ToolBand::new().search().classes().to_string(),
-            "tool-band search"
-        );
-    }
-
-    #[test]
-    fn tool_band_part_modifiers() {
-        assert_eq!(ToolBandPart::new().classes().to_string(), "tool-band-part");
-        assert_eq!(
-            ToolBandPart::new().ruled().classes().to_string(),
-            "tool-band-part ruled"
-        );
-    }
-
-    #[test]
     fn section_head_title_fills_without_a_detail() {
         let head = SectionHead::default();
         assert_eq!(head.title_classes().to_string(), "section-head-title fill");
@@ -275,15 +176,6 @@ mod tests {
             ..SectionHead::default()
         };
         assert_eq!(head.title_classes().to_string(), "section-head-title");
-    }
-
-    #[test]
-    fn action_row_classes() {
-        assert_eq!(ActionRow::new().classes().to_string(), "action-row");
-        assert_eq!(
-            ActionRow::new().overlay().classes().to_string(),
-            "action-row overlay"
-        );
     }
 
     #[test]

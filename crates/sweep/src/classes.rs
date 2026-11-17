@@ -34,7 +34,7 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "panic",
         "`transport.rs`'s MIDI panic block, whose purpose `Block::new` writes as \
-         its class; it takes the plain look of its `tool-band-part` row, so no \
+         its class; it takes the plain look of its `band-part` row, so no \
          rule names it",
     ),
     (

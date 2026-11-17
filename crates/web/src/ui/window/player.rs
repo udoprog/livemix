@@ -29,7 +29,7 @@ use super::{
     player_target, timecode,
 };
 use crate::components::{
-    RoutePicker, SectionHead, Swatch, ToolBand, insertion_choices, synced_recording_name,
+    RoutePicker, SectionHead, Swatch, insertion_choices, synced_recording_name,
 };
 use crate::error::{Error, Message};
 use crate::l10n::Value;
@@ -1037,7 +1037,7 @@ impl WindowManager {
                     </data>
                 </row>
                 {self.player_waveform_view(ctx)}
-                <div class={ToolBand::new().classes()}>
+                <div class={plinth::tool_band(false, false)}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
                     <button type="button" class={classes!("btn", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}

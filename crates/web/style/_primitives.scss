@@ -2,38 +2,11 @@
 @use 'mixins' as *;
 @use 'theme';
 
-.tool-band {
-    display: flex;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: $padding;
-    min-width: 0;
-
-    &.chrome {
-        gap: $padding-lg;
-        padding: $padding-sm $padding-lg;
-        background: $window-chrome-color;
-        box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
-    }
-
-    &.search {
-        font-size: $font-size-form;
-    }
-}
-
-block-row.segmented.tool-band-part {
+block-row.segmented.band-part {
     @include bare-blocks;
 
     > block {
         @include control-min-width;
-    }
-}
-
-@media (min-width: 40rem) {
-    .tool-band-part.ruled {
-        padding-inline-start: $padding-lg;
-        box-shadow: inset $ring-width 0 0 0 $border-color;
     }
 }
 
@@ -109,29 +82,6 @@ block-row.segmented.tool-band-part {
     font-size: $font-size-detail;
 
     @include truncate;
-}
-
-.action-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: $padding;
-    min-width: 0;
-}
-
-.action-row.overlay {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    flex-wrap: nowrap;
-    gap: $padding-sm;
-    padding: 0 $padding-sm 0 $padding;
-    border-radius: 0 $border-radius-xl $border-radius-xl 0;
-    background:
-        linear-gradient(var(--overlay-tint, transparent), var(--overlay-tint, transparent)),
-        $input-background-color;
-    opacity: var(--overlay-opacity, 0);
-    pointer-events: var(--overlay-events, none);
 }
 
 .browse-head {

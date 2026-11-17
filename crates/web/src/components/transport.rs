@@ -7,9 +7,7 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{
-    Block, ControlAddress, GridMenu, PressReadout, ToolBandPart, block_row_of,
-};
+use crate::components::{Block, ControlAddress, GridMenu, PressReadout, band_part, block_row_of};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{GlobalSamples, Listener};
@@ -429,7 +427,7 @@ impl TransportBar {
                 &self.global,
             )
             .onclick(self.presses.panic.clone())],
-            ToolBandPart::new().classes(),
+            band_part(false),
         )
     }
 

@@ -8,7 +8,7 @@ use api::TutorialConfig;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
-use crate::components::{ActionRow, Choice, PageMenu, col_with, row_with};
+use crate::components::{Choice, PageMenu, col_with, row_with};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::Phrases;
@@ -407,7 +407,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </row>
 
-                <row class={ActionRow::new().classes()}>
+                <row class={plinth::action_row(false, false)}>
                     {pager}
 
                     <span class="fill" />
