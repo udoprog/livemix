@@ -1,11 +1,13 @@
-//! The two sweeps that look for something left dangling, each read both ways:
-//! a class the markup writes that no rule styles and a rule that styles a
-//! class the markup does not write, a localized string the code asks for that
-//! the catalog does not define and one the catalog defines that nothing asks
-//! for. A third reads one way only: a test id two different files write. All
-//! are pure reading - they are handed the directories to walk and
-//! report what they found, so that one body of code answers both
-//! `cargo test -p web` and `cargo run -p tools -- check-...`.
+//! The sweeps that look for something dangling or off. One reads both ways:
+//! a localized string the code asks for that the catalog does not define and
+//! one the catalog defines that nothing asks for. A third reads one way only: a
+//! test id two different files write. The stylesheet sweeps look for a legacy
+//! colour call handed a custom property, an `!important` outside the
+//! reduced-motion block and a selector ruled twice in one file. All are pure
+//! reading - they are handed the directories to walk and report what they
+//! found, so that one body of code answers both `cargo test -p web` and
+//! `cargo run -p tools -- check-...`. (Which classes are written and styled is
+//! `crates/web/tests/style_classes.rs`, on plinth.)
 //!
 //! Nothing here panics and nothing asserts. A sweep that cannot finish says so
 //! as an error, because the caller that has somewhere to print it is the binary
@@ -15,15 +17,14 @@
 //! than in the callers: a scanner that has quietly stopped scanning finds
 //! nothing wrong, which reads exactly like a pass.
 
-mod classes;
 mod colours;
 mod duplicates;
 mod important;
 mod l10n;
 mod sources;
+mod style;
 mod test_ids;
 
-pub use self::classes::{Classes, check_classes};
 pub use self::colours::{Colours, check_colours};
 pub use self::duplicates::{Duplicates, check_duplicates};
 pub use self::important::{Importance, check_importance};

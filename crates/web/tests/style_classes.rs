@@ -13,7 +13,6 @@ fn every_styled_class_is_written() {
             "livemix-refused",
             "livemix-window-resize-*",
             "livemix-window-resizing-*",
-            "livemix-text-primary",
         ])
         .assert_clean(
             &Config::new()

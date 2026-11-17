@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 
 use std::path::Path;
 
-use crate::classes::stylesheets;
+use crate::style::stylesheets;
 
 /// The media query whose block may use `!important`: it has to beat every
 /// animation and transition in the stylesheet, wherever it is declared.

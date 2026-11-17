@@ -56,9 +56,10 @@ enum Command {
     /// Refresh the vendored SVG sets from the revisions `vendor.rs` pins, and
     /// rewrite the attribution manifest beside their licences.
     DownloadIcons,
-    /// Report every class the markup writes that no rule, generated name or
-    /// allowance accounts for.
-    CheckClasses,
+    /// Report every legacy colour call handed a custom property, every
+    /// `!important` outside the reduced-motion block and every selector ruled
+    /// twice in one file.
+    CheckStyle,
     /// Report every localized key the code asks for and the catalog has not
     /// got, and every key the catalog has that nothing asks for.
     CheckL10n,
@@ -81,7 +82,7 @@ fn main() -> Result<()> {
         Some(Command::Flags) => generate_flags(&root)?,
         Some(Command::Icons) => generate_icons(&root)?,
         Some(Command::DownloadIcons) => download_icons(&root)?,
-        Some(Command::CheckClasses) => check_classes(&root)?,
+        Some(Command::CheckStyle) => check_style(&root)?,
         Some(Command::CheckL10n) => check_l10n(&root)?,
         Some(Command::CheckTestIds) => check_test_ids(&root)?,
     }
@@ -327,44 +328,18 @@ fn tray_icons_module() -> String {
     o
 }
 
-/// The class sweep with somewhere to print. The verdict is the one
-/// `web::classes` asserts; what this adds is the list, and a file per finding.
-fn check_classes(root: &Path) -> Result<()> {
+/// The stylesheet sweeps with somewhere to print. The verdict is the one
+/// `web::colours` asserts; what this adds is the list.
+fn check_style(root: &Path) -> Result<()> {
     let style = root.join(WEB_STYLE_DIR);
-    let report = sweep::check_classes(&style, &root.join(WEB_SRC_DIR))?;
     let colours = sweep::check_colours(&style)?;
     let importance = sweep::check_importance(&style)?;
     let duplicates = sweep::check_duplicates(&style)?;
 
     println!(
-        "{} classes written, {} names accounted for by a rule or a generated list.",
-        report.written, report.styled
-    );
-
-    println!(
         "{} colours stand for a custom property, and no legacy call may be handed one.",
         colours.var_backed
     );
-
-    for (class, at) in &report.unaccounted {
-        println!("{at}: {class} is written and nothing styles it");
-    }
-
-    for (selector, at) in &report.dead {
-        println!("{at}: {selector} is a rule and nothing writes it");
-    }
-
-    for class in &report.unneeded {
-        println!("{class} is on the allowance list and nothing writes it");
-    }
-
-    for class in &report.unstyled {
-        println!("{class} is on the STYLED_ONLY list and no rule names it any more");
-    }
-
-    for class in &report.now_written {
-        println!("{class} is on the STYLED_ONLY list and the sweep now sees it written directly");
-    }
 
     for (call, at) in &colours.legacy {
         println!("{at}: {call} hands a custom property to a legacy call; use theme.alpha()");
@@ -378,19 +353,10 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {selector} is ruled by {count} top-level rules");
     }
 
-    if !report.is_clean() || !colours.is_clean() || !importance.is_clean() || !duplicates.is_clean()
-    {
+    if !colours.is_clean() || !importance.is_clean() || !duplicates.is_clean() {
         bail!(
-            "{} classes nothing accounts for, {} rules nothing writes, {} allowances \
-             nothing needs, {} STYLED_ONLY entries no rule names, {} STYLED_ONLY entries \
-             now written directly, {} legacy colour calls, {} !important declarations and {} selectors \
-             ruled twice in one file. Give one a rule or a \
-             writer, an entry on the allowance list with a reason, or delete it.",
-            report.unaccounted.len(),
-            report.dead.len(),
-            report.unneeded.len(),
-            report.unstyled.len(),
-            report.now_written.len(),
+            "{} legacy colour calls, {} !important declarations and {} selectors \
+             ruled twice in one file. Give one a writer or delete it.",
             colours.legacy.len(),
             importance.forced.len(),
             duplicates.repeated.len()

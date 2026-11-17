@@ -4,7 +4,7 @@
 //! rules one selector in two top-level rules.
 //!
 //! The sweep itself is `crates/sweep`, so the same reading answers here and at
-//! `cargo run -p tools -- check-classes`. This stays a test because a test is
+//! `cargo run -p tools -- check-style`. This stays a test because a test is
 //! what runs: the tool reports, and reporting is not a gate.
 
 #[cfg(test)]

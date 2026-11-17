@@ -13,7 +13,7 @@ use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::classes::stylesheets;
+use crate::style::stylesheets;
 
 /// What the duplicate-rule sweep found.
 pub struct Duplicates {

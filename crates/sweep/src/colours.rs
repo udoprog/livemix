@@ -18,7 +18,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use crate::classes::stylesheets;
+use crate::style::stylesheets;
 
 /// What the colour sweep found.
 pub struct Colours {

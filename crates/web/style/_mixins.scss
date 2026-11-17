@@ -463,7 +463,6 @@ $variants: (
     'success': $success-color,
     'danger': $danger-color,
     'warning': $warning-color,
-    'primary': $primary-color,
 );
 
 @mixin lit($color: $primary-color, $hover: false) {
