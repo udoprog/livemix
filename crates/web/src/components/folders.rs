@@ -592,6 +592,9 @@ fn use_folder_drop(
                 return;
             };
 
+            event.prevent_default();
+            event.stop_propagation();
+
             if let Some(carried) = event
                 .data_transfer()
                 .and_then(|data| data.get_data(kind).ok())
