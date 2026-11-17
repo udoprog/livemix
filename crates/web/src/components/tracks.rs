@@ -1122,6 +1122,9 @@ pub(crate) enum Msg {
     ProjectMenu(bool),
     /// Whether starting a new project is being asked about.
     ArmNewProject(bool),
+    /// Whether closing the open project is being asked about.
+    ArmCloseProject(bool),
+    CloseProject,
     KeepLayout,
     NewProject,
     NewProjectStarted(api::ProjectResponse),
@@ -1363,6 +1366,7 @@ pub(crate) struct Tracks {
     project_menu: bool,
     project_anchor: NodeRef,
     confirm_new_project: bool,
+    confirm_close_project: bool,
     /// Whether a new project keeps the lanes, as last chosen anywhere.
     keep_layout: bool,
     starting_project: bool,
@@ -1575,6 +1579,7 @@ impl Component for Tracks {
             project_menu: false,
             project_anchor: NodeRef::default(),
             confirm_new_project: false,
+            confirm_close_project: false,
             keep_layout: false,
             starting_project: false,
             opening_projects: false,
@@ -2086,6 +2091,15 @@ impl Component for Tracks {
                 self.project_menu = false;
                 self.confirm_new_project = armed;
                 self.keep_layout = self.stored_keep_layout();
+                true
+            }
+            Msg::ArmCloseProject(armed) => {
+                self.project_menu = false;
+                self.confirm_close_project = armed;
+                true
+            }
+            Msg::CloseProject => {
+                self.close_project(ctx);
                 true
             }
             Msg::KeepLayout => {

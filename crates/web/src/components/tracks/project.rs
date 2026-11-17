@@ -18,6 +18,7 @@ use yew::prelude::*;
 use crate::components::{Confirm, Projects, RelatedItem};
 use crate::error::{Error, Message};
 use crate::file_io;
+use crate::l10n::args;
 use crate::ui::{ContextMenu, MenuItem, MenuRow};
 
 use super::{Msg, Tracks};
@@ -109,6 +110,17 @@ impl Tracks {
                     >
                         <icon name="folder-open" class="menu-glyph" />
                         <span>{self.l10n.text("tracks-project-open")}</span>
+                    </MenuItem>
+                    <MenuItem
+                        test="tracks-project-close"
+                        opens=true
+                        disabled={recording || self.current_project.is_none()}
+                        busy={self.starting_project}
+                        title={if recording { self.l10n.text("tracks-project-new-recording") } else if self.current_project.is_none() { self.l10n.text("tracks-project-close-none") } else { self.l10n.text("tracks-project-close-hint") }}
+                        onclick={link.callback(|_: MouseEvent| Msg::ArmCloseProject(true))}
+                    >
+                        <icon name="x-circle" class="menu-glyph" />
+                        <span>{self.l10n.text("tracks-project-close")}</span>
                     </MenuItem>
                     <MenuItem
                         test="tracks-project-import-file"
@@ -292,6 +304,45 @@ impl Tracks {
             .get(&api::ConfigKey::field(api::ConfigField::KeepLayout))
             .and_then(api::Value::as_bool)
             .unwrap_or(false)
+    }
+
+    /// The warning before closing the open project, which clears the
+    /// timeline and leaves the desk on no project.
+    pub(crate) fn close_project_confirm(&self, ctx: &Context<Self>) -> Html {
+        let Some(project) = self
+            .current_project
+            .as_ref()
+            .filter(|_| self.confirm_close_project)
+        else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        html! {
+            <Confirm
+                icon="x-circle"
+                prompt={self.l10n.msg("tracks-project-close-prompt", &args([("name", project.name.clone())]))}
+                cost={self.l10n.text("tracks-project-close-cost")}
+                action={self.l10n.text("tracks-project-close")}
+                anchor={self.project_anchor.clone()}
+                onconfirm={link.callback(|()| Msg::CloseProject)}
+                oncancel={link.callback(|()| Msg::ArmCloseProject(false))}
+                test="tracks-project-close-confirm"
+            />
+        }
+    }
+
+    pub(crate) fn close_project(&mut self, ctx: &Context<Self>) {
+        self.confirm_close_project = false;
+
+        if self.starting_project {
+            return;
+        }
+
+        self.starting_project = true;
+        self.global
+            .new_project(false, ctx.link().callback(Msg::NewProjectStarted));
     }
 
     /// Clear the timeline for a new project, once the warning was agreed to.

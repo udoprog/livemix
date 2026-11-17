@@ -2665,7 +2665,12 @@ impl Global {
         self.when_open(move |state| GlobalState::dispatch(state, message, body));
     }
 
-    fn restore_retired_result(&self, file: String, done: Callback<api::RetiredTakeResponse>) {
+    fn restore_retired_result(
+        &self,
+        file: String,
+        recording_id: Option<api::RecordingId>,
+        done: Callback<api::RetiredTakeResponse>,
+    ) {
         self.when_open(move |state| {
             let weak = Rc::downgrade(state);
             let request = state
@@ -2674,7 +2679,7 @@ impl Global {
                 .request()
                 .body(api::RestoreRetiredTakeRequest {
                     file: file.clone(),
-                    recording_id: None,
+                    recording_id,
                 })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
@@ -7172,13 +7177,11 @@ impl Global {
     pub(crate) fn remove_retired_take(
         &self,
         file: String,
+        recording_id: Option<api::RecordingId>,
         done: Callback<api::RetiredTakeResponse>,
     ) {
         self.retired_remove_result(
-            api::RemoveRetiredTakeRequest {
-                file,
-                recording_id: None,
-            },
+            api::RemoveRetiredTakeRequest { file, recording_id },
             Message::RemovingRetiredTake,
             done,
         );
@@ -7189,10 +7192,12 @@ impl Global {
     pub(crate) fn restore_retired_take(
         &self,
         file: String,
+        recording_id: Option<api::RecordingId>,
         done: Callback<api::RetiredTakeResponse>,
     ) {
         self.restore_retired_result(
             file,
+            recording_id,
             Callback::from(move |response: api::RetiredTakeResponse| {
                 done.emit(response);
             }),
@@ -8007,6 +8012,89 @@ impl Global {
             recording.folder = old;
         }
         true
+    }
+
+    /// Ask for one project's Library, or the unowned recordings' with `None`.
+    pub(crate) fn project_recordings(
+        &self,
+        project: Option<api::ProjectId>,
+        on_recordings: Callback<Option<api::LibraryRecordingsResponse>>,
+    ) {
+        self.when_open(move |state| {
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ProjectRecordingsRequest { project })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::LibraryRecordingsResponse>())
+                        {
+                            Ok(response) => on_recordings.emit(Some(response)),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ReadingLibrary, error));
+                                on_recordings.emit(None);
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            state.requests.borrow_mut().push(request);
+        });
+    }
+
+    /// Give the open project its own copy of a recording from another Library.
+    pub(crate) fn import_from_project(
+        &self,
+        project: Option<api::ProjectId>,
+        recording_id: RecordingId,
+        on_done: Callback<api::ImportFromProjectResponse>,
+    ) {
+        self.when_open(move |state| {
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ImportFromProjectRequest {
+                    project,
+                    recording_id,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::ImportFromProjectResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::Importing, error));
+                                on_done.emit(api::ImportFromProjectResponse {
+                                    recording_id: None,
+                                    refusal: None,
+                                });
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            state.requests.borrow_mut().push(request);
+        });
     }
 
     /// Ask for every recording the desk holds, whether or not a live take

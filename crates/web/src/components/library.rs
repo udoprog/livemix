@@ -24,6 +24,7 @@ use crate::components::folders::{
     valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
+use crate::components::library_import::LibraryImport;
 use crate::components::library_names::{
     folder_name_refusal, folder_refusal, library_refusal, name_refusal, recording_name,
     sibling_folder,
@@ -186,6 +187,11 @@ pub(crate) enum Msg {
     Relinked(RecordingId, api::RelinkRecordingResponse),
     Menu(Option<(RecordingId, (f64, f64))>),
     FileMenu(bool),
+    /// Show the import-from-project mode, or the recordings again.
+    ShowImportFrom(bool),
+    /// The project the desk has open, which this Library is of.
+    CurrentProject(Option<api::LibraryProject>),
+    AskProject,
     Reveal(RecordingId),
     Revealed(RecordingId),
 }
@@ -380,6 +386,9 @@ pub(crate) struct Library {
     import_problem: Option<AttrValue>,
     /// Whether the Removed view stands where the recordings do.
     showing_removed: bool,
+    showing_import_from: bool,
+    project: Option<api::LibraryProject>,
+    _projects: crate::state::Listener<()>,
     /// The recording a delete from the disk is being asked about.
     confirm_delete: Option<RecordingId>,
     /// What that delete reaches: the selection, or that one alone.
@@ -1705,7 +1714,8 @@ impl Library {
     /// can do neither.
     fn command_bar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let can_detail = !self.showing_removed && self.picked_one().is_some();
+        let can_detail =
+            !self.showing_removed && !self.showing_import_from && self.picked_one().is_some();
 
         let items = vec![
             RelatedItem {
@@ -1797,6 +1807,15 @@ impl Library {
                         </span>
                     </MenuItem>
                     {MenuRow::new(
+                        "library-import-from",
+                        "arrow-down-on-square",
+                        self.l10n.text(if self.project.is_some() { "library-import-from-menu-hint" } else { "library-import-from-no-project" }),
+                        self.l10n.text("library-import-from"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ShowImportFrom(true)]
+                        }),
+                    ).disabled(self.project.is_none()).opens().render()}
+                    {MenuRow::new(
                         "library-new-folder-action",
                         "folder-plus",
                         self.l10n.text("library-new-folder-hint"),
@@ -1821,6 +1840,31 @@ impl Library {
                     ).opens().render()}
                 </menu-group>
             </ContextMenu>
+        }
+    }
+
+    /// Whose recordings the list is: the open project's, or the ones that
+    /// belong to none.
+    fn scope_head(&self) -> Html {
+        let (text, hint) = match &self.project {
+            Some(project) => (
+                self.l10n.msg(
+                    "library-scope-project",
+                    &args([("name", project.name.clone())]),
+                ),
+                self.l10n.text("library-scope-project-hint"),
+            ),
+            None => (
+                self.l10n.text("library-scope-none").to_string(),
+                self.l10n.text("library-scope-none-hint"),
+            ),
+        };
+
+        html! {
+            <row class="center inset" data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
+                <icon name={if self.project.is_some() { "folder-open" } else { "archive-box" }} aria-hidden="true" />
+                <strong class="fill" data-test="library-scope-title">{text}</strong>
+            </row>
         }
     }
 
@@ -2578,6 +2622,9 @@ impl Component for Library {
             import_problem: None,
             adding_in: None,
             showing_removed: false,
+            showing_import_from: false,
+            project: None,
+            _projects: global.on_projects(ctx.link().callback(|()| Msg::AskProject)),
             confirm_delete: None,
             delete_set: Vec::new(),
             rename_problem: None,
@@ -2616,6 +2663,9 @@ impl Component for Library {
             library.ask_history(ctx, id);
         }
         library.ask(ctx);
+        library
+            .global
+            .current_project(ctx.link().callback(Msg::CurrentProject));
         library
     }
 
@@ -2926,6 +2976,7 @@ impl Component for Library {
             }
             Msg::ShowRemoved(showing) => {
                 self.showing_removed = showing;
+                self.showing_import_from = false;
                 if showing {
                     self.details = false;
                 }
@@ -3138,6 +3189,25 @@ impl Component for Library {
             }
             Msg::FileMenu(open) => {
                 self.file_menu = open;
+                true
+            }
+            Msg::ShowImportFrom(showing) => {
+                self.showing_import_from = showing;
+                self.selection.clear();
+                self.details = false;
+                true
+            }
+            Msg::AskProject => {
+                self.global
+                    .current_project(ctx.link().callback(Msg::CurrentProject));
+                false
+            }
+            Msg::CurrentProject(project) => {
+                if self.project == project {
+                    return false;
+                }
+
+                self.project = project;
                 true
             }
             Msg::Reveal(id) => {
@@ -3677,7 +3747,8 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,audio/flac,.flac,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
-                <ExplorerNav test="library" narrow={self.narrow} flush=true onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {}", recording_name(&self.l10n, recording), recording.name), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                if !self.showing_import_from { {self.scope_head()} }
+                if !self.showing_import_from { <ExplorerNav test="library" narrow={self.narrow} flush=true onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {}", recording_name(&self.l10n, recording), recording.name), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} /> }
                 <div class="library-list" onclick={link.batch_callback(|event: MouseEvent| {
                         let on_item = event
                             .target()
@@ -3702,7 +3773,7 @@ impl Component for Library {
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </row>
                     }
-                    if !self.showing_removed && !self.recordings.is_empty() {
+                    if !self.showing_removed && !self.showing_import_from && !self.recordings.is_empty() {
                         <SortHeader
                             test="library"
                             lead={SortLead::PressNested}
@@ -3713,7 +3784,12 @@ impl Component for Library {
                         />
                     }
                     <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey.clone()}>
-                        if self.showing_removed {
+                        if self.showing_import_from {
+                            <LibraryImport
+                                onback={link.callback(|()| Msg::ShowImportFrom(false))}
+                                onimported={link.callback(|()| Msg::Reread)}
+                            />
+                        } else if self.showing_removed {
                             <LibraryRemoved
                                 onback={link.callback(|()| Msg::ShowRemoved(false))}
                                 onchanged={link.callback(|()| Msg::Reread)}

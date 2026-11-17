@@ -19,6 +19,7 @@ mod library;
 mod library_disk;
 mod library_failure_report;
 mod library_names;
+mod library_projects;
 mod library_removed;
 mod library_restore_activity;
 mod logs;
@@ -796,6 +797,11 @@ e2e::harness! {
     },
     library_restore_activity::{
         every_restore_identity_has_activity_through_reconnect_and_batch_completion,
+    },
+    library_projects::{
+        recordings_made_in_one_project_are_not_shown_in_another,
+        no_project_open_shows_only_unowned_recordings,
+        a_recording_is_imported_from_another_project,
     },
     library_removed::{
         trash_tracks_remote_removal_after_local_restore,

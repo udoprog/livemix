@@ -62,6 +62,7 @@ impl Tracks {
                 {self.project_menu(ctx)}
                 {self.project_naming(ctx)}
                 {self.new_project_confirm(ctx)}
+                {self.close_project_confirm(ctx)}
                 {self.projects_window(ctx)}
                 {self.edit_menu(ctx)}
                 {self.view_menu(ctx)}

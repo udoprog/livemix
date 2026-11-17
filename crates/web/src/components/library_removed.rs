@@ -28,21 +28,24 @@ pub(crate) struct Props {
     pub(crate) onchanged: Callback<()>,
 }
 
+/// One Trash entry: a file, and the recording of it when one names it.
+type Entry = (String, Option<RecordingId>);
+
 /// What a delete is about to reach.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Deleting {
-    Picked { files: Vec<String>, trigger: String },
+    Picked { files: Vec<Entry>, trigger: Entry },
     All,
 }
 
 pub(crate) enum Msg {
     SetL10n(Phrases),
     Takes(api::RetiredTakesResponse),
-    Pick(String, bool),
-    Restore(String),
+    Pick(Entry, bool),
+    Restore(Entry),
     ArmDelete(Option<Deleting>),
     Delete,
-    Answered(String, api::RetiredTakeResponse),
+    Answered(Entry, api::RetiredTakeResponse),
     Emptied,
     /// The desk said a recording changed, which may be one removed or
     /// restored on another client.
@@ -59,11 +62,11 @@ pub(crate) struct LibraryRemoved {
     _l10n_handle: Option<ContextHandle<Phrases>>,
     takes: Option<Rc<Vec<api::RetiredTake>>>,
     order: Sort,
-    picked: HashSet<String>,
+    picked: HashSet<Entry>,
     deleting: Option<Deleting>,
-    problems: HashMap<String, &'static str>,
+    problems: HashMap<Entry, &'static str>,
     anchor: NodeRef,
-    row_anchors: HashMap<String, NodeRef>,
+    row_anchors: HashMap<Entry, NodeRef>,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     /// The recordings the desk last said were in Trash, so only a change to
     /// which ones are reads the list again.
@@ -99,12 +102,15 @@ impl LibraryRemoved {
 
     /// What the Library calls the recording at `file`, or the file's own
     /// name when no recording names it.
-    fn shown(&self, file: &str) -> String {
+    fn shown(&self, (file, id): &Entry) -> String {
         self.global
             .recordings()
             .borrow()
             .values()
-            .filter(|recording| recording.file == file)
+            .filter(|recording| match id {
+                Some(id) => recording.id == *id,
+                None => recording.file == *file,
+            })
             .max_by_key(|recording| recording.removed)
             .map_or_else(
                 || file_stem(file).to_owned(),
@@ -118,7 +124,7 @@ impl LibraryRemoved {
 
         self.order.sort(
             &mut ordered,
-            |take| self.shown(&take.file),
+            |take| self.shown(&entry(take)),
             |take| take.at,
             |take| if take.missing { 0 } else { take.bytes },
         );
@@ -128,12 +134,16 @@ impl LibraryRemoved {
 
     /// The files an action on `file` reaches: every picked one when it is
     /// among them, and that one alone when it is not.
-    fn acting_on(&self, file: &str) -> Vec<String> {
-        match self.picked.contains(file) {
+    fn acting_on(&self, entry: &Entry) -> Vec<Entry> {
+        match self.picked.contains(entry) {
             true => self.picked.iter().cloned().collect(),
-            false => vec![file.to_owned()],
+            false => vec![entry.clone()],
         }
     }
+}
+
+fn entry(take: &api::RetiredTake) -> Entry {
+    (take.file.clone(), take.recording_id)
 }
 
 fn refusal_key(refusal: api::ActionRefusal) -> &'static str {
@@ -214,17 +224,17 @@ impl Component for LibraryRemoved {
 
                 let takes = Rc::new(response.takes);
                 self.picked
-                    .retain(|file| takes.iter().any(|take| &take.file == file));
+                    .retain(|key| takes.iter().any(|take| &entry(take) == key));
                 self.row_anchors
-                    .retain(|file, _| takes.iter().any(|take| &take.file == file));
+                    .retain(|key, _| takes.iter().any(|take| &entry(take) == key));
                 for take in takes.iter() {
-                    self.row_anchors.entry(take.file.clone()).or_default();
+                    self.row_anchors.entry(entry(take)).or_default();
                 }
                 // A confirmation must never outlive the rows it describes.
                 let still_present = match &self.deleting {
                     Some(Deleting::Picked { files, trigger }) => {
                         self.row_anchors.contains_key(trigger)
-                            && files.iter().all(|file| self.row_anchors.contains_key(file))
+                            && files.iter().all(|key| self.row_anchors.contains_key(key))
                     }
                     Some(Deleting::All) => !takes.is_empty(),
                     None => true,
@@ -240,21 +250,21 @@ impl Component for LibraryRemoved {
                 order.store("library-removed");
                 true
             }
-            Msg::Pick(file, toggle) => {
+            Msg::Pick(key, toggle) => {
                 if toggle {
-                    if !self.picked.remove(&file) {
-                        self.picked.insert(file);
+                    if !self.picked.remove(&key) {
+                        self.picked.insert(key);
                     }
                 } else {
                     self.picked.clear();
-                    self.picked.insert(file);
+                    self.picked.insert(key);
                 }
                 true
             }
-            Msg::Restore(file) => {
-                for file in self.acting_on(&file) {
+            Msg::Restore(key) => {
+                for key in self.acting_on(&key) {
                     let global = self.global.clone();
-                    let restored = file.clone();
+                    let restored = key.clone();
 
                     let done = ctx
                         .link()
@@ -264,7 +274,10 @@ impl Component for LibraryRemoved {
                                     .recordings()
                                     .borrow()
                                     .values()
-                                    .find(|recording| recording.file == restored)
+                                    .find(|recording| match restored.1 {
+                                        Some(id) => recording.id == id,
+                                        None => recording.file == restored.0,
+                                    })
                                     .map(|recording| recording.id)
                             {
                                 global.clear_recording_problem(id);
@@ -273,7 +286,7 @@ impl Component for LibraryRemoved {
                             Msg::Answered(restored.clone(), response)
                         });
 
-                    self.global.restore_retired_take(file, done);
+                    self.global.restore_retired_take(key.0, key.1, done);
                 }
 
                 self.picked.clear();
@@ -286,12 +299,12 @@ impl Component for LibraryRemoved {
             Msg::Delete => {
                 match self.deleting.take() {
                     Some(Deleting::Picked { files, .. }) => {
-                        for file in files {
-                            let deleted = file.clone();
+                        for key in files {
+                            let deleted = key.clone();
                             let done = ctx
                                 .link()
                                 .callback(move |response| Msg::Answered(deleted.clone(), response));
-                            self.global.remove_retired_take(file, done);
+                            self.global.remove_retired_take(key.0, key.1, done);
                         }
                     }
                     Some(Deleting::All) => {
@@ -304,13 +317,13 @@ impl Component for LibraryRemoved {
                 self.picked.clear();
                 true
             }
-            Msg::Answered(file, response) => {
+            Msg::Answered(key, response) => {
                 match response.refusal {
                     Some(refusal) => {
-                        self.problems.insert(file, refusal_key(refusal));
+                        self.problems.insert(key, refusal_key(refusal));
                     }
                     None => {
-                        self.problems.remove(&file);
+                        self.problems.remove(&key);
                     }
                 }
 
@@ -367,24 +380,25 @@ impl Component for LibraryRemoved {
         });
 
         let rows = self.ordered(&takes).into_iter().map(|take| {
+            let key = entry(take);
             let file = take.file.clone();
-            let picked = self.picked.contains(&file);
+            let picked = self.picked.contains(&key);
 
             let onpick = {
-                let file = file.clone();
+                let key = key.clone();
                 link.callback(move |event: MouseEvent| {
-                    Msg::Pick(file.clone(), event.ctrl_key() || event.meta_key())
+                    Msg::Pick(key.clone(), event.ctrl_key() || event.meta_key())
                 })
             };
 
             let restore = {
-                let file = file.clone();
-                link.callback(move |_: MouseEvent| Msg::Restore(file.clone()))
+                let key = key.clone();
+                link.callback(move |_: MouseEvent| Msg::Restore(key.clone()))
             };
 
             let delete = {
-                let files = self.acting_on(&file);
-                let trigger = file.clone();
+                let files = self.acting_on(&key);
+                let trigger = key.clone();
                 link.callback(move |_: MouseEvent| {
                     Msg::ArmDelete(Some(Deleting::Picked { files: files.clone(), trigger: trigger.clone() }))
                 })
@@ -406,11 +420,11 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <div key={file.clone()} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
-                        <span class="library-recording-name">{self.shown(&file)}</span>
+                        <span class="library-recording-name">{self.shown(&key)}</span>
                     </button>
-                    if let Some(key) = self.problems.get(&file) {
+                    if let Some(key) = self.problems.get(&key) {
                         <ProblemMark message={self.l10n.text(key)} test="library-removed-problem" />
                     }
                     <span class="sort-cell sort-cell-modified" data-test="library-removed-at" title={format!("{pass} \u{b7} {}", when(take.at * 1000, self.l10n.text("retired-when-unknown")))}>{when_short(take.at * 1000, &self.l10n)}</span>
@@ -431,7 +445,7 @@ impl Component for LibraryRemoved {
                         <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
                             <icon name="arrow-uturn-left" />
                         </button>
-                        <button type="button" tabindex="0" ref={self.row_anchors.get(&file).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
                             <icon name="x-circle" />
                         </button>
                     </span>

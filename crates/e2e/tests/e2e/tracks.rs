@@ -3950,8 +3950,24 @@ pub async fn a_project_round_trips_through_a_json_file(
     driver.wait_count(TAKE, 1).await?;
 
     let again = export_project_file(driver, "Live set (2).json").await?;
+    // It plays its own copy of each recording, so only the recordings' names
+    // differ.
+    let without_recordings = |project: &serde_json::Value| {
+        let mut lanes = project["lanes"].clone();
+        for part in lanes
+            .pointer_mut("/0/takes/0/parts")
+            .and_then(|parts| parts.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(part) = part.as_object_mut() {
+                part.remove("recording");
+            }
+        }
+        lanes
+    };
     ensure!(
-        again["lanes"] == exported["lanes"],
+        without_recordings(&again) == without_recordings(&exported),
         "the imported project exports differently:\n{again}\nagainst\n{exported}"
     );
 
@@ -4147,8 +4163,8 @@ const PROJECT_NEW_CONFIRM: &str = "[data-test='tracks-project-new-confirm']";
 /// The warning alone changes nothing. Once agreed to, the lanes go and the bar
 /// says the desk is on no project, so the next Save asks for a name rather
 /// than writing the empty timeline over the project that was open. That
-/// project is still saved as it was, and the recording its take played is
-/// still in the Library.
+/// project is still saved as it was, and the recording its take played stays
+/// with it: the Library lists it again once that project is opened.
 #[tracing::instrument(skip_all)]
 pub async fn a_new_project_clears_the_timeline_after_a_warning(
     driver: &mut TestDriver,
@@ -4209,7 +4225,20 @@ pub async fn a_new_project_clears_the_timeline_after_a_warning(
     );
     close_projects(driver).await?;
 
+    // The recording belongs to the project that was open, so with none open
+    // the Library does not list it; opening that project brings it back.
     driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+
+    open_projects(driver).await?;
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECTS, 0).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
 
     ensure!(driver.error_seen().await?.is_none());

@@ -1655,6 +1655,11 @@ tracks-project-new-recording = Stop recording before starting a new project.
 tracks-project-new-refused-recording = Stop recording before starting a new project. Starting one now would take the timeline away from the take being recorded.
 tracks-project-new-refused-failed = Could not start a new project.
 tracks-project-open = Open project
+tracks-project-close = Close project
+tracks-project-close-hint = Clear the timeline and leave no project open. The Library then shows the recordings that belong to no project.
+tracks-project-close-none = No project is open.
+tracks-project-close-prompt = Close { $name }?
+tracks-project-close-cost = This clears everything on the timeline. Any changes you have not saved will be lost. The project and its recordings are kept.
 # The Edit and View menus standing beside the project in the same bar: the
 # commands that act on the whole timeline, rather than on whatever the pointer
 # is over. The short names are what the menu row reads; the sentences beside
@@ -2926,6 +2931,22 @@ library-delete-prompt = Delete { $name } from the disk?
 library-delete-many-prompt = Delete { $count } recordings from the disk?
 library-delete-cost = The audio is deleted for good and cannot be brought back.
 library-delete-cost-used = Some takes on the lanes still play this audio. They will show as broken for good. The audio cannot be brought back.
+library-scope-project = Recordings of { $name }
+library-scope-project-hint = This Library holds the recordings made in the open project. Another project's recordings are not shown here.
+library-scope-none = Recordings outside any project
+library-scope-none-hint = No project is open, so this shows the recordings that belong to no project. Open a project to see its own recordings.
+library-import-from = Import from project
+library-import-from-menu-hint = Copy a recording from another project into this one.
+library-import-from-no-project = Open a project first. Recordings are copied into the open project.
+library-import-from-title = Import from project
+library-import-from-recordings-title = Import from { $name }
+library-import-from-hint = Pick the project to take a recording from.
+library-import-from-recordings-hint = Pick a recording to copy into the open project. The copy has its own name and edits, and plays the same audio.
+library-import-from-unowned = Recordings outside any project
+library-import-from-none = This project has no recordings.
+library-import-from-missing = That recording is not there any more.
+library-import-from-same = That recording is already in the open project.
+library-import-from-failed = Could not import the recording.
 library-removed = Trash
 library-removed-back = Back to the library
 library-removed-empty = Empty
