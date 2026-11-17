@@ -590,7 +590,7 @@ impl ControlMenu {
                                         />
                                         <controllers::ControllerName
                                             {controller}
-                                            class="fill"
+                                            class="fill identity-name"
                                             fallback={self.l10n.text(controllers::missing_key(
                                                 controller,
                                                 "control-midi-mapping-orphan",
@@ -598,7 +598,7 @@ impl ControlMenu {
                                         />
                                     </MenuItem>
 
-                                    <span class="segmented">
+                                    <span class="segmented identity-actions">
                                         <button
                                             type="button"
                                             class="btn identity-press"

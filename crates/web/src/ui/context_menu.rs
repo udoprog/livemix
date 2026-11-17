@@ -317,7 +317,7 @@ impl Component for ContextMenu {
 
                         if let Some(ref label) = props.label {
                             <span class="menu-prompt">
-                                <span class="focus">{label}</span>
+                                <span class="menu-focus">{label}</span>
                                 <span>{"?"}</span>
                             </span>
                         }

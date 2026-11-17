@@ -659,7 +659,7 @@ impl Tracks {
                     <crate::ui::RecordingProgress recording_id={recording.id} />
                     <menu-identity>
                         <data
-                            class="fill"
+                            class="fill identity-name identity-label"
                             data-test="take-recording"
                             value={recording.file.clone()}
                             title={self.take_path(recording)}

@@ -40,15 +40,6 @@ menu {
     > :last-child {
         margin-bottom: $padding-xs;
     }
-
-    > block-row {
-        justify-content: flex-start;
-        padding: $padding-xs ($padding + $padding-xs);
-
-        &.segmented > .rotary {
-            flex: 0 0 auto;
-        }
-    }
 }
 
 menu.page-menu {
@@ -97,9 +88,10 @@ menu-header {
     font-size: $font-size-menu;
     font-weight: 600;
 
-    .focus {
-        font-weight: bold;
-    }
+}
+
+.menu-focus {
+    font-weight: bold;
 }
 
 .menu-prompt {
@@ -122,16 +114,13 @@ menu-group {
     border-radius: $border-radius-md;
 }
 
-:where(.popover) > .btn {
-    min-height: $bar-control;
-}
-
 .btn.identity-press {
     width: $bar-control;
     height: $bar-control;
+    aspect-ratio: 1;
+    padding-inline: $padding-sm;
 }
 
-:where(.popover) > block.fill,
 menu-group > block.fill {
     flex: 0 0 auto;
 }
@@ -188,14 +177,20 @@ menu-item.menu-offer {
     padding-inline-start: $padding;
 }
 
-.menu-row {
-    @include row-fitted;
-
-    justify-content: start;
+// A run of controls standing straight in a menu: a fitted run of blocks, or
+// the rotary knobs.
+.menu-row,
+.menu-knobs {
+    justify-content: flex-start;
+    padding: $padding-xs ($padding + $padding-xs);
 
     > .rotary {
         flex: 0 0 auto;
     }
+}
+
+.menu-row {
+    @include row-fitted;
 }
 
 .menu-row-middle {
@@ -317,28 +312,25 @@ menu-identity {
     align-items: center;
     gap: $text-gap;
     min-width: 0;
+}
 
-    .fill {
-        min-width: 0;
-        @include truncate;
-    }
+// A name in an identity row, cut short before it pushes the presses out.
+.identity-name {
+    min-width: 0;
+    @include truncate;
+}
 
-    > .fill {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: $text-gap;
-        padding: 0 $padding;
-    }
+// The name when it is the row's own lead, drawn as a run with its glyphs.
+.identity-label {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: $text-gap;
+    padding: 0 $padding;
+}
 
-    > .segmented {
-        flex: 0 0 auto;
-    }
-
-    .btn {
-        aspect-ratio: 1;
-        padding-inline: $padding-sm;
-    }
+.identity-actions {
+    flex: 0 0 auto;
 }
 
 data {

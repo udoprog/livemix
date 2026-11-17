@@ -2737,7 +2737,7 @@ impl Component for Strip {
         let knobs = (look.trim.is_some() || look.output_gain.is_some() || look.balance.is_some())
             .then(|| {
                 html! {
-                    <block-row class="segmented">
+                    <block-row class="segmented menu-knobs">
                         {trim(true)}
                         {output_gain(true)}
                         {balance(true)}

@@ -733,16 +733,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <menu-identity>
                 <MenuItem
-                    class="fill"
+                    class="fill identity-name identity-label"
                     test={words.open_test}
                     title={l10n.text(words.open_hint)}
                     onclick={onopen}
                 >
                     <icon name={made.icon()} class="menu-glyph" />
                     <Swatch color={color} label={name.clone()} />
-                    <span class="fill">{name}</span>
+                    <span class="fill identity-name">{name}</span>
                 </MenuItem>
-                <span class="segmented">
+                <span class="segmented identity-actions">
                     <button
                         type="button"
                         class="btn identity-press"
@@ -1009,9 +1009,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
                 html! {
                     <menu-identity key={session_id}>
-                        <span class="fill session-identity" style={session.style.port_style()}>
+                        <span class="fill identity-name identity-label session-identity" style={session.style.port_style()}>
                             <Swatch color={session.style.color} label={name.clone()} />
-                            <span class="fill">{name.clone()}</span>
+                            <span class="fill identity-name">{name.clone()}</span>
                         </span>
                         <button
                             type="button"
