@@ -230,25 +230,38 @@ fn switch(
     let wav = files.directory().join(wav_file);
     let flac = files.directory().join(flac_file);
 
-    let Some(recording) = state.recording(recording_id) else {
+    if state.recording(recording_id).is_none() {
         remove_quietly(storage, &flac);
         return Ok(Compressed::Skipped);
-    };
+    }
 
-    if !storage.exists(&wav) || !state.switch_recording_file(recording_id, wav_file, flac_file) {
+    if !storage.exists(&wav) {
+        remove_quietly(storage, &flac);
+        return Ok(Compressed::Skipped);
+    }
+
+    let switched = state.switch_recording_file(recording_id, wav_file, flac_file);
+
+    if switched.is_empty() {
         remove_quietly(storage, &flac);
         return Ok(Compressed::Skipped);
     }
 
     if let Some(db) = state.db() {
-        let row = FileMove {
-            id: recording_id,
-            file: flac_file.to_owned(),
-            folder: recording.folder.clone(),
-            name: recording.name.clone(),
-        };
+        let rows = switched
+            .iter()
+            .filter_map(|&id| {
+                let recording = state.recording(id)?;
+                Some(FileMove {
+                    id,
+                    file: flac_file.to_owned(),
+                    folder: recording.folder,
+                    name: recording.name,
+                })
+            })
+            .collect::<Vec<_>>();
 
-        if let Err(error) = db.move_files(std::slice::from_ref(&row), &[], || Ok(())) {
+        if let Err(error) = db.move_files(&rows, &[], || Ok(())) {
             // The FLAC stays: a periodic write may already have recorded it.
             state.switch_recording_file(recording_id, flac_file, wav_file);
             anyhow::bail!("Could not record the switch to FLAC: {error:?}");

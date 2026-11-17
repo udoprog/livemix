@@ -480,7 +480,8 @@ impl ConfigField {
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
-    pub const RECORDING_ROW: [ConfigField; 12] = [
+    /// A missing `Project` is a recording no project owns.
+    pub const RECORDING_ROW: [ConfigField; 13] = [
         ConfigField::File,
         ConfigField::Rate,
         ConfigField::Signal,
@@ -493,6 +494,7 @@ impl ConfigField {
         ConfigField::Removed,
         ConfigField::NotesEdited,
         ConfigField::Unfinished,
+        ConfigField::Project,
     ];
 
     /// This field on its own, as a key.

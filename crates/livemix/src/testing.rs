@@ -246,7 +246,8 @@ impl Library {
 
     /// The step a desk takes at startup.
     pub async fn migrate(&self) {
-        crate::tracks::migrate::at_startup(&self.shared).await
+        crate::tracks::migrate::at_startup(&self.shared).await;
+        crate::tracks::owners::at_startup(&self.shared).await
     }
 
     /// One recording as the desk holds it.
@@ -259,9 +260,26 @@ impl Library {
         })
     }
 
-    /// Every Library folder.
+    /// Every folder of the open project's Library.
     pub fn folders(&self) -> Vec<String> {
-        self.shared.shared().listed_library_folders()
+        let state = self.shared.shared();
+        state.listed_library_folders(state.open_project_id())
+    }
+
+    /// Every folder of the Library of the project called `name`.
+    pub fn folders_of(&self, name: &str) -> Vec<String> {
+        let state = self.shared.shared();
+        let project = state
+            .projects()
+            .lock()
+            .values()
+            .find(|p| p.name == name)
+            .map(|p| p.id);
+
+        match project {
+            Some(project) => state.listed_library_folders(Some(project)),
+            None => Vec::new(),
+        }
     }
 
     /// Where `id`'s file goes in the identifier layout, under the takes

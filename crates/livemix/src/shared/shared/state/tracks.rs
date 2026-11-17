@@ -589,6 +589,21 @@ impl StoredTrack {
     }
 }
 
+/// What [`SharedState::assign_recording_owners`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OwnersAssigned {
+    /// Recordings given an owner, or left unowned on the timeline.
+    pub(crate) owned: usize,
+    /// Copies made for a further project playing a recording.
+    pub(crate) copies: usize,
+    /// Projects whose saved takes were pointed at a copy.
+    pub(crate) projects: usize,
+    /// Recordings nothing played, given to Unsorted.
+    pub(crate) unsorted: usize,
+    /// Kept folders given to a project's Library.
+    pub(crate) folders: usize,
+}
+
 /// **One project: a named, saved copy of the whole tracks state.**
 ///
 /// Its lanes are held detached, as [`StoredTrack`] rather than [`Track`],
@@ -949,6 +964,9 @@ pub struct Recording {
     pub(crate) name: String,
     /// The Library folder it is filed in, empty for the top.
     pub(crate) folder: String,
+    /// The project that owns it, whose Library lists it, or `None` for an
+    /// unowned recording.
+    pub(crate) project: Option<ProjectId>,
     /// Taken out of the library on purpose (`crate::web::remove_recording`),
     /// with its file set aside rather than deleted. Left `true` on a
     /// recording still named by a take is exactly what leaves that take
@@ -1948,6 +1966,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name,
                 folder: String::new(),
+                project: self.open_project_id(),
                 removed: false,
                 notes_edited: 0,
                 unfinished: false,
@@ -2030,6 +2049,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name,
                 folder: String::new(),
+                project: self.open_project_id(),
                 removed: false,
                 notes_edited: 0,
                 unfinished: false,
@@ -2088,19 +2108,27 @@ impl<'a> SharedState<'a> {
         true
     }
 
-    /// The Library folders kept on their own, which is what is stored.
-    pub(crate) fn kept_library_folders(&self) -> Vec<String> {
+    /// The Library folders kept on their own, by owner, which is what is
+    /// stored.
+    pub(crate) fn kept_library_folders(&self) -> Vec<(Option<ProjectId>, String)> {
         self.inner.library_folders.lock().iter().cloned().collect()
     }
 
-    /// **Every Library folder**, once each and in order: those kept, and every
-    /// folder a recording in the Library is filed under, with the folders
-    /// above them.
-    pub(crate) fn listed_library_folders(&self) -> Vec<String> {
-        let mut folders = self.inner.library_folders.lock().clone();
+    /// **Every Library folder of `owner`**, once each and in order: those
+    /// kept, and every folder one of its recordings in the Library is filed
+    /// under, with the folders above them.
+    pub(crate) fn listed_library_folders(&self, owner: Option<ProjectId>) -> Vec<String> {
+        let mut folders = self
+            .inner
+            .library_folders
+            .lock()
+            .iter()
+            .filter(|(project, _)| *project == owner)
+            .map(|(_, folder)| folder.clone())
+            .collect::<BTreeSet<_>>();
 
         for recording in self.inner.recordings.lock().values() {
-            if !recording.removed && !recording.file.is_empty() {
+            if recording.project == owner && !recording.removed && !recording.file.is_empty() {
                 folders.extend(library_folder_and_above(&recording.folder));
             }
         }
@@ -2108,15 +2136,15 @@ impl<'a> SharedState<'a> {
         folders.into_iter().collect()
     }
 
-    /// **Keep `folder` and every folder above it**, answering whether any of
-    /// them is new.
-    pub(crate) fn keep_library_folder(&self, folder: &str) -> bool {
+    /// **Keep `folder` of `owner` and every folder above it**, answering
+    /// whether any of them is new.
+    pub(crate) fn keep_library_folder(&self, owner: Option<ProjectId>, folder: &str) -> bool {
         let made = {
             let mut folders = self.inner.library_folders.lock();
             let mut made = false;
 
             for folder in library_folder_and_above(folder) {
-                made |= folders.insert(folder);
+                made |= folders.insert((owner, folder));
             }
 
             made
@@ -2129,10 +2157,10 @@ impl<'a> SharedState<'a> {
         made
     }
 
-    /// **Move the Library folder `from` to `to`**, with every folder kept
-    /// inside it and every recording filed anywhere under it, removed ones
-    /// included.
-    pub(crate) fn move_library_folder(&self, from: &str, to: &str) {
+    /// **Move the Library folder `from` of `owner` to `to`**, with every folder
+    /// kept inside it and every recording of `owner` filed anywhere under it,
+    /// removed ones included.
+    pub(crate) fn move_library_folder(&self, owner: Option<ProjectId>, from: &str, to: &str) {
         let inside = format!("{from}/");
 
         let moved = |folder: &str| {
@@ -2150,25 +2178,26 @@ impl<'a> SharedState<'a> {
 
             let moving = folders
                 .iter()
-                .filter_map(|kept| Some((kept.clone(), moved(kept)?)))
+                .filter(|(project, _)| *project == owner)
+                .filter_map(|(_, kept)| Some((kept.clone(), moved(kept)?)))
                 .collect::<Vec<_>>();
 
-            for (from, _) in &moving {
-                folders.remove(from);
+            for (from, _) in moving.iter() {
+                folders.remove(&(owner, from.clone()));
             }
 
             for (_, to) in moving {
-                folders.insert(to);
+                folders.insert((owner, to));
             }
 
-            folders.extend(library_folder_and_above(to));
+            folders.extend(library_folder_and_above(to).map(|folder| (owner, folder)));
         }
 
         let refiled = {
             let mut recordings = self.inner.recordings.lock();
             let mut refiled = Vec::new();
 
-            for recording in recordings.values_mut() {
+            for recording in recordings.values_mut().filter(|r| r.project == owner) {
                 if let Some(to) = moved(&recording.folder) {
                     recording.folder = to;
                     refiled.push(recording.id);
@@ -2185,10 +2214,15 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::LibraryFoldersChanged);
     }
 
-    /// **Stop keeping the Library folder `folder`**, answering whether it was
-    /// kept.
-    pub(crate) fn forget_library_folder(&self, folder: &str) -> bool {
-        if !self.inner.library_folders.lock().remove(folder) {
+    /// **Stop keeping the Library folder `folder` of `owner`**, answering
+    /// whether it was kept.
+    pub(crate) fn forget_library_folder(&self, owner: Option<ProjectId>, folder: &str) -> bool {
+        if !self
+            .inner
+            .library_folders
+            .lock()
+            .remove(&(owner, folder.to_owned()))
+        {
             return false;
         }
 
@@ -2254,6 +2288,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name,
                 folder: String::new(),
+                project: self.open_project_id(),
                 removed: false,
                 notes_edited: 0,
                 unfinished: false,
@@ -2323,29 +2358,38 @@ impl<'a> SharedState<'a> {
     }
 
     /// **Point a recording at `to` in place of `from`**, only while it still
-    /// names `from` and has not been removed, answering whether it did.
+    /// names `from` and has not been removed, and with it every other
+    /// recording sharing `from`, answering which it pointed. Empty where it
+    /// did not.
     pub(crate) fn switch_recording_file(
         &self,
         recording_id: RecordingId,
         from: &str,
         to: &str,
-    ) -> bool {
-        {
+    ) -> Vec<RecordingId> {
+        let switched = {
             let mut recordings = self.inner.recordings.lock();
 
-            let Some(recording) = recordings.get_mut(&recording_id) else {
-                return false;
-            };
-
-            if recording.removed || recording.file != from {
-                return false;
+            match recordings.get(&recording_id) {
+                Some(recording) if !recording.removed && recording.file == from => {}
+                _ => return Vec::new(),
             }
 
-            recording.file = to.to_owned();
+            let mut switched = Vec::new();
+
+            for recording in recordings.values_mut().filter(|r| r.file == from) {
+                recording.file = to.to_owned();
+                switched.push(recording.id);
+            }
+
+            switched
+        };
+
+        for &id in &switched {
+            self.notify(ClientEvent::RecordingUpdated(id));
         }
 
-        self.notify(ClientEvent::RecordingUpdated(recording_id));
-        true
+        switched
     }
 
     /// The file work running on recordings, shared with the web server's
@@ -4435,6 +4479,12 @@ impl<'a> SharedState<'a> {
         listed
     }
 
+    /// Which project the desk has open, which owns what is recorded or
+    /// imported now.
+    pub(crate) fn open_project_id(&self) -> Option<ProjectId> {
+        *self.inner.current_project.lock()
+    }
+
     /// **Which project the timeline came from**, as the library lists it.
     ///
     /// `None` on a desk that has not opened or saved anything yet, and again
@@ -4516,7 +4566,7 @@ impl<'a> SharedState<'a> {
             match projects.get_mut(&project_id) {
                 Some(project) => {
                     project.saved = saved;
-                    project.tracks = tracks;
+                    project.tracks = tracks.clone();
                     true
                 }
                 None => false,
@@ -4528,6 +4578,7 @@ impl<'a> SharedState<'a> {
             return None;
         }
 
+        self.adopt_recordings(project_id, &tracks);
         self.notify_created(ClientEvent::ProjectUpdated(project_id));
         Some(project_id)
     }
@@ -4560,12 +4611,13 @@ impl<'a> SharedState<'a> {
 
             projects.insert(
                 project_id,
-                Project::of(project_id, name.to_owned(), saved, folder, tracks),
+                Project::of(project_id, name.to_owned(), saved, folder, tracks.clone()),
             );
 
             project_id
         };
 
+        self.adopt_recordings(project_id, &tracks);
         self.set_current_project(Some(project_id));
         self.notify_created(ClientEvent::ProjectUpdated(project_id));
         Some(project_id)
@@ -4968,8 +5020,8 @@ impl<'a> SharedState<'a> {
         Ok(())
     }
 
-    /// **Forget a project.** The recordings its takes named stay in the
-    /// Library.
+    /// **Forget a project.** The recordings it owned stay, unowned, and so do
+    /// its Library folders.
     ///
     /// Removing the project the desk is on leaves the timeline alone and says
     /// the desk is on nothing: what is in front of somebody is still theirs to
@@ -4985,8 +5037,298 @@ impl<'a> SharedState<'a> {
             self.set_current_project(None);
         }
 
+        let released = self.set_recording_owners(Some(project_id), None, |_| true);
+
+        let refolded = {
+            let mut folders = self.inner.library_folders.lock();
+            let owned = folders
+                .iter()
+                .filter(|(owner, _)| *owner == Some(project_id))
+                .cloned()
+                .collect::<Vec<_>>();
+
+            for (_, folder) in &owned {
+                folders.insert((None, folder.clone()));
+            }
+
+            for kept in &owned {
+                folders.remove(kept);
+            }
+
+            !owned.is_empty()
+        };
+
         self.notify(ClientEvent::ProjectRemoved(project_id));
+
+        if released || refolded {
+            self.notify(ClientEvent::LibraryFoldersChanged);
+        }
+
         Ok(())
+    }
+
+    /// Give every recording of `from` that `pick` takes to `to`, answering
+    /// whether any moved.
+    fn set_recording_owners(
+        &self,
+        from: Option<ProjectId>,
+        to: Option<ProjectId>,
+        pick: impl Fn(&Recording) -> bool,
+    ) -> bool {
+        let moved = {
+            let mut recordings = self.inner.recordings.lock();
+            let mut moved = Vec::new();
+
+            for recording in recordings.values_mut() {
+                if recording.project == from && pick(recording) {
+                    recording.project = to;
+                    moved.push(recording.id);
+                }
+            }
+
+            moved
+        };
+
+        for &recording_id in &moved {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+
+        !moved.is_empty()
+    }
+
+    /// **Give `project_id` the unowned recordings `tracks` play**, which is
+    /// what saving a timeline recorded on no project files them under.
+    /// Recordings another project owns stay with it.
+    fn adopt_recordings(&self, project_id: ProjectId, tracks: &[StoredTrack]) {
+        let mut named = HashSet::new();
+
+        for track in tracks {
+            track.recordings(&mut named);
+        }
+
+        if self.set_recording_owners(None, Some(project_id), |r| named.contains(&r.id)) {
+            self.notify(ClientEvent::LibraryFoldersChanged);
+        }
+    }
+
+    /// **Give every unowned recording a project**, once, for a desk from
+    /// before recordings had owners.
+    ///
+    /// A recording goes to each project whose saved takes play it, and the
+    /// timeline counts as the open project's (or as no project's, with none
+    /// open). The first keeps the recording; every further project gets a copy
+    /// of its own naming the same file, and its saved takes are pointed at the
+    /// copy. A recording nothing plays goes to a new project named Unsorted.
+    /// Each kept folder goes to every Library with a recording filed in or
+    /// under it, and an empty one to Unsorted where there is one.
+    pub(crate) fn assign_recording_owners(&self, saved: u64) -> OwnersAssigned {
+        let open = self.open_project_id();
+
+        let live = {
+            let mut live = self
+                .inner
+                .tracks
+                .lock()
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .flat_map(|s| s.parts.iter().map(|part| part.recording_id))
+                .collect::<HashSet<_>>();
+            self.inner.undo.lock().recordings(&mut live);
+            live
+        };
+
+        let uses = self
+            .inner
+            .projects
+            .lock()
+            .values()
+            .map(|project| {
+                let mut named = HashSet::new();
+
+                for track in &project.tracks {
+                    track.recordings(&mut named);
+                }
+
+                (project.id, named)
+            })
+            .collect::<BTreeMap<_, _>>();
+
+        let mut unowned = self
+            .inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| r.project.is_none())
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
+        unowned.sort();
+
+        let mut assigned = OwnersAssigned::default();
+        let mut unsorted = None;
+        let mut owners = Vec::new();
+        let mut copies = Vec::new();
+
+        for recording_id in unowned {
+            let mut to = Vec::new();
+
+            if live.contains(&recording_id) {
+                to.push(open);
+            }
+
+            for (&project_id, named) in &uses {
+                if named.contains(&recording_id) && !to.contains(&Some(project_id)) {
+                    to.push(Some(project_id));
+                }
+            }
+
+            if to.is_empty() {
+                to.push(Some(*unsorted.get_or_insert_with(ProjectId::random)));
+                assigned.unsorted += 1;
+            }
+
+            let mut to = to.into_iter();
+            owners.extend(to.next().map(|first| (recording_id, first)));
+
+            for project_id in to.flatten() {
+                copies.push((recording_id, RecordingId::random(), project_id));
+            }
+        }
+
+        if let Some(project_id) = unsorted {
+            let mut projects = self.inner.projects.lock();
+            let mut name = String::from("Unsorted");
+            let mut n = 2u32;
+
+            while projects.values().any(|p| p.name == name) {
+                name = format!("Unsorted ({n})");
+                n += 1;
+            }
+
+            projects.insert(
+                project_id,
+                Project::of(project_id, name, saved, String::new(), Vec::new()),
+            );
+        }
+
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            for &(recording_id, owner) in &owners {
+                if let Some(recording) = recordings.get_mut(&recording_id) {
+                    recording.project = owner;
+                }
+            }
+
+            for &(from, copy, project_id) in &copies {
+                if let Some(recording) = recordings.get(&from) {
+                    let copied = Recording {
+                        id: copy,
+                        project: Some(project_id),
+                        revision: 0,
+                        ..recording.clone()
+                    };
+                    recordings.insert(copy, copied);
+                }
+            }
+        }
+
+        let repointed = {
+            let mut projects = self.inner.projects.lock();
+            let mut repointed = BTreeSet::new();
+
+            for &(from, copy, project_id) in &copies {
+                let Some(project) = projects.get_mut(&project_id) else {
+                    continue;
+                };
+
+                for track in &mut project.tracks {
+                    for snippet in &mut track.snippets {
+                        for part in &mut snippet.parts {
+                            if part.recording_id == from {
+                                part.recording_id = copy;
+                                repointed.insert(project_id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            repointed
+        };
+
+        let folders_moved = {
+            let filed = self
+                .inner
+                .recordings
+                .lock()
+                .values()
+                .map(|r| (r.project, r.folder.clone()))
+                .collect::<Vec<_>>();
+
+            let mut folders = self.inner.library_folders.lock();
+            let kept = folders
+                .iter()
+                .filter(|(owner, _)| owner.is_none())
+                .map(|(_, folder)| folder.clone())
+                .collect::<Vec<_>>();
+            let mut moved = 0;
+
+            for folder in kept {
+                let inside = format!("{folder}/");
+                let mut to = filed
+                    .iter()
+                    .filter(|(_, f)| *f == folder || f.starts_with(&inside))
+                    .map(|(owner, _)| *owner)
+                    .collect::<BTreeSet<_>>();
+
+                if to.is_empty() {
+                    to.extend(unsorted.map(Some));
+                }
+
+                if to.is_empty() || (to.len() == 1 && to.contains(&None)) {
+                    continue;
+                }
+
+                if !to.contains(&None) {
+                    folders.remove(&(None, folder.clone()));
+                }
+
+                for owner in to {
+                    folders.insert((owner, folder.clone()));
+                }
+
+                moved += 1;
+            }
+
+            moved
+        };
+
+        assigned.owned = owners.len();
+        assigned.copies = copies.len();
+        assigned.folders = folders_moved;
+        assigned.projects = repointed.len();
+
+        if let Some(project_id) = unsorted {
+            self.notify_created(ClientEvent::ProjectUpdated(project_id));
+        }
+
+        for (recording_id, _) in owners {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+
+        for (_, copy, _) in copies {
+            self.notify_created(ClientEvent::RecordingUpdated(copy));
+        }
+
+        for project_id in repointed {
+            self.notify(ClientEvent::ProjectUpdated(project_id));
+        }
+
+        if assigned.owned > 0 || folders_moved > 0 {
+            self.notify(ClientEvent::LibraryFoldersChanged);
+        }
+
+        assigned
     }
 
     /// **Every recording something still names**: a take on the timeline, a
@@ -5065,6 +5407,42 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Whether a recording other than `recording_id` and not in Trash names
+    /// `file`, which keeps the file where it is.
+    pub(crate) fn file_in_use_elsewhere(&self, recording_id: RecordingId, file: &str) -> bool {
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .any(|r| r.id != recording_id && !r.removed && r.file == file)
+    }
+
+    /// Whether a recording other than `recording_id`, in Trash or not, names
+    /// `file`, which keeps the file on the disk.
+    pub(crate) fn file_named_elsewhere(&self, recording_id: RecordingId, file: &str) -> bool {
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .any(|r| r.id != recording_id && r.file == file)
+    }
+
+    /// Bring back every recording in Trash that names `file`.
+    pub(crate) fn restore_recordings_naming(&self, file: &str) {
+        let restored = self
+            .inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| r.removed && r.file == file)
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
+
+        for recording_id in restored {
+            self.set_recording_removed(recording_id, false);
+        }
     }
 
     /// What a recording is: its file, and what that file holds.

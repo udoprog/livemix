@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use api::{LibraryRefusal, RecordingId};
+use api::{LibraryRefusal, ProjectId, RecordingId};
 use blocking::spawn;
 use tokio::task::JoinError;
 
@@ -102,9 +102,9 @@ pub(crate) fn check_folder(folder: &str) -> Result<(), LibraryRefusal> {
     Ok(())
 }
 
-/// **Rename or file one recording**: `folder` to file it under, `name` to
-/// call it. Answers whether anything changed. Two recordings in one folder are
-/// never called the same.
+/// **Rename or file one recording**: `folder` of its owner's Library to file
+/// it under, `name` to call it. Answers whether anything changed. Two
+/// recordings in one folder of one Library are never called the same.
 pub(crate) fn place(
     state: &SharedState<'_>,
     recording_id: RecordingId,
@@ -134,6 +134,7 @@ pub(crate) fn place(
 
     let taken = state.recordings().lock().values().any(|other| {
         other.id != recording_id
+            && other.project == recording.project
             && !other.removed
             && !other.file.is_empty()
             && other.library_folder() == folder
@@ -145,7 +146,7 @@ pub(crate) fn place(
     }
 
     state.file_recording(recording_id, folder, name);
-    state.keep_library_folder(folder);
+    state.keep_library_folder(recording.project, folder);
     Ok(true)
 }
 
@@ -191,6 +192,7 @@ pub(crate) fn file_import(
         .values()
         .filter(|other| {
             other.id != recording_id
+                && other.project == recording.project
                 && !other.removed
                 && !other.file.is_empty()
                 && other.library_folder() == folder
@@ -211,22 +213,31 @@ pub(crate) fn file_import(
     }
 
     state.file_recording(recording_id, folder, &free);
-    state.keep_library_folder(folder);
+    state.keep_library_folder(recording.project, folder);
 }
 
-/// **Make a folder**, and every folder above it that is not there yet.
-pub(crate) fn create_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
+/// **Make a folder in `owner`'s Library**, and every folder above it that is
+/// not there yet.
+pub(crate) fn create_folder(
+    state: &SharedState<'_>,
+    owner: Option<ProjectId>,
+    folder: &str,
+) -> Result<(), LibraryRefusal> {
     if folder.is_empty() {
         return Err(LibraryRefusal::Empty);
     }
 
     check_folder(folder)?;
 
-    if state.listed_library_folders().iter().any(|f| f == folder) {
+    if state
+        .listed_library_folders(owner)
+        .iter()
+        .any(|f| f == folder)
+    {
         return Err(LibraryRefusal::Exists);
     }
 
-    state.keep_library_folder(folder);
+    state.keep_library_folder(owner, folder);
     Ok(())
 }
 
@@ -234,6 +245,7 @@ pub(crate) fn create_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
 /// it, however deep, follows.
 pub(crate) fn rename_folder(
     state: &SharedState<'_>,
+    owner: Option<ProjectId>,
     folder: &str,
     name: &str,
 ) -> Result<(), LibraryRefusal> {
@@ -250,7 +262,7 @@ pub(crate) fn rename_folder(
         return Ok(());
     }
 
-    let folders = state.listed_library_folders();
+    let folders = state.listed_library_folders(owner);
 
     if !folders.iter().any(|f| f == folder) {
         return Err(LibraryRefusal::Missing);
@@ -260,7 +272,7 @@ pub(crate) fn rename_folder(
         return Err(LibraryRefusal::Exists);
     }
 
-    state.move_library_folder(folder, &renamed);
+    state.move_library_folder(owner, folder, &renamed);
     Ok(())
 }
 
@@ -268,7 +280,11 @@ pub(crate) fn rename_folder(
 /// folder is kept and refused as [`LibraryRefusal::NotEmpty`], so removing
 /// one never moves or loses anything. A recording in Trash that was filed
 /// here is not in it any more; restoring it makes the folder again.
-pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
+pub(crate) fn remove_folder(
+    state: &SharedState<'_>,
+    owner: Option<ProjectId>,
+    folder: &str,
+) -> Result<(), LibraryRefusal> {
     if folder.is_empty() {
         return Err(LibraryRefusal::Missing);
     }
@@ -276,14 +292,15 @@ pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
     check_folder(folder)?;
 
     let inside = format!("{folder}/");
-    let folders = state.listed_library_folders();
+    let folders = state.listed_library_folders(owner);
 
     if !folders.iter().any(|f| f == folder) {
         return Err(LibraryRefusal::Missing);
     }
 
     let holds_recordings = state.recordings().lock().values().any(|recording| {
-        !recording.removed
+        recording.project == owner
+            && !recording.removed
             && !recording.file.is_empty()
             && (recording.folder == folder || recording.folder.starts_with(&inside))
     });
@@ -292,13 +309,13 @@ pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
         return Err(LibraryRefusal::NotEmpty);
     }
 
-    state.forget_library_folder(folder);
+    state.forget_library_folder(owner, folder);
     Ok(())
 }
 
-/// Every Library folder, as `/`-separated paths.
-pub(crate) fn folders(state: &SharedState<'_>) -> Vec<String> {
-    state.listed_library_folders()
+/// Every folder of `owner`'s Library, as `/`-separated paths.
+pub(crate) fn folders(state: &SharedState<'_>, owner: Option<ProjectId>) -> Vec<String> {
+    state.listed_library_folders(owner)
 }
 
 #[cfg(test)]

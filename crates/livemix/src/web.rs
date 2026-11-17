@@ -276,8 +276,8 @@ async fn remove_with_history(
 /// **Delete a recording's file from the disk for good**, from the Library or
 /// from among the removed: it is removed where it is first if it was not
 /// already, then deleted the way a removed one is, so its row goes unless
-/// something still names it. A recording whose file is already gone has
-/// only its row to forget.
+/// something still names it. A recording whose file is already gone, or
+/// whose file another recording also names, has only its row to forget.
 async fn delete_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
@@ -303,7 +303,7 @@ async fn delete_recording(
     let there = crate::tracks::tree::resolve(files.directory(), &recording.file)
         .is_some_and(|path| files.storage().exists(&path));
 
-    if !there {
+    if !there || shared.file_named_elsewhere(recording_id, &recording.file) {
         if let Err(error) = files.remove_peaks(recording_id) {
             tracing::warn!(?error, "Deleting a waveform summary");
             return Some(api::ActionRefusal::Failed);
@@ -4180,7 +4180,12 @@ impl ws::Handler for MyHandler {
                     .shared()
                     .library_work()
                     .run("create-library-folder", move || {
-                        crate::tracks::library_files::create_folder(&server.shared(), &folder)
+                        let shared = server.shared();
+                        crate::tracks::library_files::create_folder(
+                            &shared,
+                            shared.open_project_id(),
+                            &folder,
+                        )
                     })
                     .await
                     .unwrap_or(Err(api::LibraryRefusal::Failed))
@@ -4203,8 +4208,10 @@ impl ws::Handler for MyHandler {
                     .shared()
                     .library_work()
                     .run("rename-library-folder", move || {
+                        let shared = server.shared();
                         crate::tracks::library_files::rename_folder(
-                            &server.shared(),
+                            &shared,
+                            shared.open_project_id(),
                             &folder,
                             &name,
                         )
@@ -4229,7 +4236,12 @@ impl ws::Handler for MyHandler {
                     .shared()
                     .library_work()
                     .run("remove-library-folder", move || {
-                        crate::tracks::library_files::remove_folder(&server.shared(), &folder)
+                        let shared = server.shared();
+                        crate::tracks::library_files::remove_folder(
+                            &shared,
+                            shared.open_project_id(),
+                            &folder,
+                        )
                     })
                     .await
                     .unwrap_or(Err(api::LibraryRefusal::Failed))
@@ -4244,7 +4256,10 @@ impl ws::Handler for MyHandler {
 
                 let server = self.client.server();
                 let folders = blocking::spawn("library-folders", move || {
-                    crate::tracks::library_files::folders(&server.shared())
+                    crate::tracks::library_files::folders(
+                        &server.shared(),
+                        server.shared().open_project_id(),
+                    )
                 })
                 .await
                 .unwrap_or_default();
@@ -5644,6 +5659,16 @@ async fn remove_recording(
         return refused(api::ActionRefusal::Missing);
     }
 
+    // Another recording still plays the file, so it is not set aside: this
+    // one alone goes to Trash.
+    if shared.file_in_use_elsewhere(recording_id, &recording.file) {
+        shared.set_recording_removed(recording_id, true);
+        return api::RemoveRecordingResponse {
+            removed: true,
+            refusal: None,
+        };
+    }
+
     let files = shared.track_files();
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
@@ -5901,16 +5926,17 @@ async fn relink_recording(
 /// The recording row that still names the set-aside file `file`, if one does,
 /// or whose file has that name where an earlier desk moved removed takes.
 fn retired_recording(shared: &shared::SharedState<'_>, file: &str) -> Option<api::RecordingId> {
-    shared
-        .recordings()
-        .lock()
+    let recordings = shared.recordings().lock();
+    let mut naming = recordings
         .values()
-        .find(|recording| {
+        .filter(|recording| {
             recording.file == file
                 || (!file.contains('/')
                     && crate::tracks::tree::file_name_of(&recording.file) == file)
         })
-        .map(|recording| recording.id)
+        .collect::<Vec<_>>();
+    naming.sort_by_key(|recording| !recording.removed);
+    naming.first().map(|recording| recording.id)
 }
 
 fn retired_file_stem(file: &str) -> &str {
@@ -6020,6 +6046,7 @@ async fn restore_retired_take(
         if unmarked {
             crate::tracks::retired::forget(db.as_ref(), &file).await;
             shared.set_recording_removed(recording_id, false);
+            shared.restore_recordings_naming(&file);
             return Ok(recording_id);
         }
 
@@ -6037,6 +6064,7 @@ async fn restore_retired_take(
 
         if held && !set_aside {
             shared.set_recording_removed(recording_id, false);
+            shared.restore_recordings_naming(&file);
             return Ok(recording_id);
         }
 

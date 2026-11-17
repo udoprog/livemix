@@ -166,8 +166,8 @@ struct Read {
     select_project_config: TypedStatement<(), (ProjectId, ConfigKey, String)>,
     #[sql = "SELECT name FROM project_folders"]
     select_project_folders: TypedStatement<(), (String,)>,
-    #[sql = "SELECT name FROM library_folders"]
-    select_library_folders: TypedStatement<(), (String,)>,
+    #[sql = "SELECT project_id, name FROM library_folders"]
+    select_library_folders: TypedStatement<(), (i64, String)>,
     #[sql = "SELECT project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM project_tracks"]
     select_project_tracks: TypedStatement<
         (),
@@ -446,8 +446,8 @@ struct Write {
     insert_project_folder: TypedStatement<(String,), ()>,
     #[sql = "DELETE FROM project_folders"]
     delete_project_folders: TypedStatement<(), ()>,
-    #[sql = "INSERT INTO library_folders (name) VALUES (?) ON CONFLICT(name) DO NOTHING"]
-    insert_library_folder: TypedStatement<(String,), ()>,
+    #[sql = "INSERT INTO library_folders (project_id, name) VALUES (?, ?) ON CONFLICT DO NOTHING"]
+    insert_library_folder: TypedStatement<(i64, String), ()>,
     #[sql = "DELETE FROM library_folders"]
     delete_library_folders: TypedStatement<(), ()>,
     #[sql = "DELETE FROM project_tracks WHERE project_id = ?"]
@@ -697,7 +697,7 @@ enum Op {
     /// Every Library folder the desk keeps, written whole for the same reason
     /// as [`Op::ReplaceProjectFolders`].
     ReplaceLibraryFolders {
-        folders: Vec<String>,
+        folders: Vec<(Option<ProjectId>, String)>,
     },
     ReplaceRecordingHistory {
         id: RecordingId,
@@ -2347,8 +2347,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::ReplaceLibraryFolders { folders } => {
                 w.delete_library_folders.execute(())?;
 
-                for folder in folders {
-                    w.insert_library_folder.execute((folder,))?;
+                for (owner, folder) in folders {
+                    w.insert_library_folder
+                        .execute((library_folder_owner(owner), folder))?;
                 }
             }
             Op::ReplaceProjectTracks { id, tracks } => {
@@ -2751,11 +2752,22 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Name => Value::from(r.name.clone()),
         ConfigField::Folder => Value::from(r.folder.clone()),
         ConfigField::Removed => Value::from(r.removed),
+        ConfigField::Project => match r.project {
+            Some(project) => Value::from(project.to_string()),
+            None => Value::from(String::new()),
+        },
         ConfigField::NotesEdited if r.notes_edited != 0 => Value::i64(r.notes_edited as i64),
         ConfigField::Unfinished if r.unfinished => Value::from(true),
         ConfigField::Unfinished => Value::from(String::new()),
         _ => return None,
     })
+}
+
+/// The `library_folders.project_id` of the unowned recordings' folders.
+const UNOWNED_FOLDER: i64 = 0;
+
+fn library_folder_owner(owner: Option<ProjectId>) -> i64 {
+    owner.map_or(UNOWNED_FOLDER, |project| project.get().cast_signed())
 }
 
 /// The column text for one retirement pass, matching [`api::RetiredPass`]'s own
@@ -3395,6 +3407,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 started: 0,
                 name: String::new(),
                 folder: String::new(),
+                project: None,
                 removed: false,
                 notes_edited: 0,
                 unfinished: false,
@@ -3720,8 +3733,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut library_folders = BTreeSet::new();
     let mut q = r.select_library_folders.query()?;
 
-    while let Some((name,)) = q.next().transpose()? {
-        library_folders.insert(name);
+    while let Some((owner, name)) = q.next().transpose()? {
+        let owner = (owner != UNOWNED_FOLDER).then(|| ProjectId::new(owner.cast_unsigned()));
+        library_folders.insert((owner, name));
     }
 
     Ok(Config {
@@ -6191,6 +6205,131 @@ mod tests {
         Ok(())
     }
 
+    /// A desk with one bus lane, and a recording on it named `take.wav`.
+    fn record_one(state: &crate::shared::SharedState<'_>, bus_id: BusId) -> api::RecordingId {
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".to_owned());
+        state.finish_recording(recording_id, snippet_id, 4_800);
+        recording_id
+    }
+
+    /// **What is recorded with a project open is that project's**, and its
+    /// Library folders are its own: both survive a restart, apart from the
+    /// unowned Library's.
+    #[tokio::test]
+    async fn a_recording_and_its_folders_belong_to_the_open_project() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let song = state.save_project("Song", 1).expect("a project");
+        let recording_id = record_one(&state, bus_id);
+        assert_eq!(state.recording(recording_id).unwrap().project, Some(song));
+
+        use crate::tracks::library_files::{create_folder, rename_folder};
+        assert_eq!(create_folder(&state, Some(song), "Drums"), Ok(()));
+        assert_eq!(create_folder(&state, None, "Drums"), Ok(()));
+        assert_eq!(create_folder(&state, None, "Loose"), Ok(()));
+        assert_eq!(rename_folder(&state, None, "Drums", "Kit"), Ok(()));
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        assert_eq!(state.recording(recording_id).unwrap().project, Some(song));
+        assert_eq!(state.listed_library_folders(Some(song)), ["Drums"]);
+        assert_eq!(state.listed_library_folders(None), ["Kit", "Loose"]);
+        Ok(())
+    }
+
+    /// **Removing a project leaves what it owned unowned**: its recordings and
+    /// its Library folders, which then share the unowned Library's.
+    #[tokio::test]
+    async fn removing_a_project_leaves_its_recordings_and_folders_unowned() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let song = state.save_project("Song", 1).expect("a project");
+        let recording_id = record_one(&state, bus_id);
+        state.keep_library_folder(Some(song), "Drums");
+        state.keep_library_folder(None, "Loose");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        state.remove_project(song).expect("the project is removed");
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        assert_eq!(state.recording(recording_id).unwrap().project, None);
+        assert_eq!(
+            state.kept_library_folders(),
+            [(None, "Drums".to_owned()), (None, "Loose".to_owned())]
+        );
+        Ok(())
+    }
+
+    /// **Saving a timeline recorded on no project gives that project the
+    /// unowned recordings it plays**, and only those.
+    #[tokio::test]
+    async fn saving_a_timeline_gives_the_project_its_unowned_recordings() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let played = record_one(&state, bus_id);
+        state.new_project(false).expect("a new project");
+        let other = state.save_project("Other", 1).expect("a project");
+        let owned = record_one(&state, bus_id);
+        state.new_project(false).expect("a new project");
+        let loose = record_one(&state, bus_id);
+        state.new_project(false).expect("a new project");
+
+        assert_eq!(state.recording(played).unwrap().project, None);
+        assert_eq!(state.recording(owned).unwrap().project, Some(other));
+
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+
+        for recording_id in [played, owned] {
+            state
+                .place_library_recording(recording_id, track_id, 0)
+                .expect("placed");
+        }
+
+        let song = state.save_project("Song", 2).expect("a project");
+
+        assert_eq!(state.recording(played).unwrap().project, Some(song));
+        assert_eq!(state.recording(owned).unwrap().project, Some(other));
+        assert_eq!(state.recording(loose).unwrap().project, None);
+        Ok(())
+    }
+
     /// **A project file read in is a new project, and the same project.** It
     /// never writes over the one it was exported from, even under the same
     /// name; it leaves the timeline and the open project alone; and once
@@ -7983,6 +8122,46 @@ mod tests {
 
         assert!(drift.is_empty(), "schema drift:\n{}", drift.join("\n"));
         assert_eq!(rows_of(&fresh)?, rows_of(&upgraded)?);
+        Ok(())
+    }
+
+    /// **The Library folders an existing desk kept arrive unowned**, for the
+    /// one-off assignment at startup to give to their projects.
+    #[test]
+    fn existing_library_folders_arrive_unowned() -> Result<()> {
+        const BY_PROJECT: &str = "2026-11-17-00-library-folders-by-project.sql";
+
+        let dir = tempfile::tempdir()?;
+        let c = OpenOptions::new()
+            .read_write()
+            .create()
+            .open(dir.path().join("upgraded.db"))?;
+
+        let mut earlier = Vec::new();
+
+        for id in MigrationFiles::iter().filter(|id| id.as_ref() < BY_PROJECT) {
+            let asset = MigrationFiles::get(&id).context("a migration")?;
+            earlier.push((id.to_string(), String::from_utf8(asset.data.into_owned())?));
+        }
+
+        earlier.sort();
+        earlier[0].1 = OLDEST_BASE.to_owned();
+        sqll::Migrations::new().run(
+            &c,
+            earlier.iter().map(|(id, sql)| (id.as_str(), sql.as_str())),
+        )?;
+        c.execute("INSERT INTO library_folders (name) VALUES ('Drums'), ('Drums/Kit')")?;
+
+        do_migrations(&c)?;
+
+        let mut q = c.prepare("SELECT project_id, name FROM library_folders ORDER BY name")?;
+        let mut rows = Vec::new();
+
+        while let Some(row) = q.next::<(i64, String)>()? {
+            rows.push(row);
+        }
+
+        assert_eq!(rows, [(0, "Drums".to_owned()), (0, "Drums/Kit".to_owned())]);
         Ok(())
     }
 

@@ -33,6 +33,9 @@ pub(crate) mod retired;
 /// Moving recordings into the identifier layout at startup.
 pub(crate) mod migrate;
 
+/// Giving every recording of an older desk a project, at startup.
+pub(crate) mod owners;
+
 /// Putting right FLAC takes a crash left unfinished, at startup.
 pub(crate) mod unfinished;
 

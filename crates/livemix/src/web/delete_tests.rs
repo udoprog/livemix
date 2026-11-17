@@ -154,3 +154,159 @@ async fn restoring_an_orphan_with_a_live_identifier_preserves_the_live_summary()
     assert!(memory.exists(&state.track_files().peaks_path(restored).unwrap()));
     assert!(memory.exists(&kept));
 }
+
+/// A second recording naming `id`'s file, as a project's own copy does.
+fn copy_of(shared: &crate::Shared, memory: &Memory, id: api::RecordingId) -> api::RecordingId {
+    let state = shared.shared();
+    let copy = api::RecordingId::random();
+    let row = state.recording(id).unwrap();
+    state.recordings().lock().insert(
+        copy,
+        crate::shared::Recording {
+            id: copy,
+            project: Some(api::ProjectId::random()),
+            ..row
+        },
+    );
+    memory
+        .write(&state.track_files().peaks_path(copy).unwrap(), b"summary")
+        .unwrap();
+    copy
+}
+
+fn trash(shared: &crate::Shared) -> Vec<api::RetiredTake> {
+    let state = shared.shared();
+    crate::tracks::retired::trash(
+        &*state.track_files().storage,
+        Path::new(TRACKS),
+        &crate::tracks::retired::Known::new(),
+        &crate::tracks::retired::removed_rows(&state),
+    )
+    .unwrap()
+}
+
+/// **Removing one of two recordings on one file leaves the file alone**: the
+/// other still plays it, so nothing is set aside, yet the removed one is in
+/// Trash and comes back from there.
+#[tokio::test]
+async fn removing_a_recording_whose_file_is_shared_sets_nothing_aside() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, path) = recording(&shared, &memory);
+    let copy = copy_of(&shared, &memory, id);
+
+    assert_eq!(super::remove_recording(&state, id).await.refusal, None);
+    assert!(state.recording(id).unwrap().removed);
+    assert!(!state.recording(copy).unwrap().removed);
+    assert!(
+        crate::tracks::retired::list(&*memory, Path::new(TRACKS), &Default::default())
+            .unwrap()
+            .is_empty(),
+        "the shared file is not marked"
+    );
+
+    let listed = trash(&shared);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].file, state.recording(id).unwrap().file);
+    assert!(!listed[0].missing);
+
+    super::restore_retired_take(&state, listed[0].file.clone())
+        .await
+        .unwrap();
+    assert!(!state.recording(id).unwrap().removed);
+    assert!(memory.exists(&path));
+    assert!(trash(&shared).is_empty());
+}
+
+/// **Deleting one of two recordings on one file keeps the file** for the
+/// other, and forgets only the one deleted; deleting the last deletes it.
+#[tokio::test]
+async fn deleting_a_recording_whose_file_is_shared_keeps_the_file() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, path) = recording(&shared, &memory);
+    let copy = copy_of(&shared, &memory, id);
+
+    assert_eq!(super::delete_recording(&state, id).await, None);
+    assert!(memory.exists(&path));
+    assert!(state.recording(id).is_none());
+    assert!(!memory.exists(&state.track_files().peaks_path(id).unwrap()));
+    assert!(state.recording(copy).is_some_and(|r| !r.removed));
+    assert!(memory.exists(&state.track_files().peaks_path(copy).unwrap()));
+
+    assert_eq!(super::delete_recording(&state, copy).await, None);
+    assert!(!memory.exists(&path));
+    assert!(state.recording(copy).is_none());
+}
+
+/// **Emptying Trash keeps a file another recording plays**, forgetting only
+/// the removed one; once both are removed the file goes with them.
+#[tokio::test]
+async fn emptying_trash_keeps_a_file_another_recording_plays() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, path) = recording(&shared, &memory);
+    let copy = copy_of(&shared, &memory, id);
+
+    assert_eq!(super::remove_recording(&state, id).await.refusal, None);
+    crate::tracks::retired::remove_for_good(&state, None)
+        .await
+        .unwrap();
+    assert!(memory.exists(&path));
+    assert!(state.recording(id).is_none());
+    assert!(state.recording(copy).is_some_and(|r| !r.removed));
+
+    let again = copy_of(&shared, &memory, copy);
+    assert_eq!(super::remove_recording(&state, copy).await.refusal, None);
+    assert_eq!(super::remove_recording(&state, again).await.refusal, None);
+    assert_eq!(trash(&shared).len(), 1);
+
+    crate::tracks::retired::remove_for_good(&state, None)
+        .await
+        .unwrap();
+    assert!(!memory.exists(&path));
+    assert!(state.recording(copy).is_none());
+    assert!(state.recording(again).is_none());
+}
+
+/// **Switching a file points every recording on it at the new one**, so a
+/// conversion never leaves a copy naming the file it replaced.
+#[tokio::test]
+async fn switching_a_shared_file_switches_every_recording_on_it() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, _) = recording(&shared, &memory);
+    let copy = copy_of(&shared, &memory, id);
+    let wav = state.recording(id).unwrap().file;
+    let flac = crate::tracks::flac_file(id);
+
+    let mut switched = state.switch_recording_file(id, &wav, &flac);
+    switched.sort();
+    let mut expected = vec![id, copy];
+    expected.sort();
+    assert_eq!(switched, expected);
+    assert_eq!(state.recording(copy).unwrap().file, flac);
+}
+
+/// **Deleting a recording keeps a file a recording in Trash still names**,
+/// so that one can still be restored.
+#[tokio::test]
+async fn deleting_a_recording_keeps_a_file_a_trashed_one_names() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(&memory);
+    let state = shared.shared();
+    let (id, path) = recording(&shared, &memory);
+    let copy = copy_of(&shared, &memory, id);
+
+    assert_eq!(super::remove_recording(&state, copy).await.refusal, None);
+    assert_eq!(super::delete_recording(&state, id).await, None);
+
+    assert!(memory.exists(&path));
+    assert!(state.recording(id).is_none());
+    assert!(state.recording(copy).is_some_and(|r| r.removed));
+    assert_eq!(trash(&shared).len(), 1);
+}

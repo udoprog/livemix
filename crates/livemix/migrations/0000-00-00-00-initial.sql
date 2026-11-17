@@ -442,7 +442,9 @@ CREATE TABLE recordings (
 -- without opening it — and are *editable*, which matters only for files livemix
 -- did not write. `frames` is what bounds a resize; `started` is when it was
 -- made; `notes-edited` is when a MIDI recording's notes were last edited, and
--- absent where they never have been.
+-- absent where they never have been. `project` is the project that owns it,
+-- whose Library lists it, and absent for an unowned recording; removing a
+-- project leaves its recordings unowned.
 CREATE TABLE recording_config (
     recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -607,6 +609,13 @@ CREATE TABLE project_folders (
 -- projects. Recordings are stored by identifier, so a folder is nowhere on the
 -- disk: `recording_config`'s `folder` key says which folder a recording is in,
 -- and this table says which folders there are.
+--
+-- Each project's Library has folders of its own: `project_id` is the project
+-- that owns them, as `recording_config`'s `project` key is for a recording, and
+-- 0 is the unowned recordings' Library. Not a foreign key: a removed project's
+-- folders go to the unowned Library with its recordings.
 CREATE TABLE library_folders (
-    name TEXT PRIMARY KEY
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (project_id, name)
 ) STRICT;

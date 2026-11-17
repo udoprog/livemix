@@ -84,13 +84,26 @@ pub(crate) fn run(state: &SharedState<'_>, folders: bool, known: &retired::Known
     let storage = files.storage();
     let tracks = files.directory();
 
-    let rows = state
-        .recordings()
-        .lock()
-        .values()
-        .filter(|r| !r.file.is_empty() && r.file != super::canonical_file(r.id, r.signal, &r.file))
-        .map(|r| (r.id, r.signal, r.file.clone(), r.removed))
-        .collect::<Vec<_>>();
+    // A file several recordings share stays where it is: it can be in place
+    // for one of them only.
+    let rows = {
+        let recordings = state.recordings().lock();
+        let mut naming = std::collections::HashMap::<&str, usize>::new();
+
+        for r in recordings.values() {
+            *naming.entry(r.file.as_str()).or_default() += 1;
+        }
+
+        recordings
+            .values()
+            .filter(|r| {
+                !r.file.is_empty()
+                    && naming.get(r.file.as_str()) == Some(&1)
+                    && r.file != super::canonical_file(r.id, r.signal, &r.file)
+            })
+            .map(|r| (r.id, r.signal, r.file.clone(), r.removed))
+            .collect::<Vec<_>>()
+    };
 
     if !storage.is_dir(tracks) {
         if !rows.is_empty() {
@@ -159,7 +172,7 @@ fn is_shard(relative: &str) -> bool {
 fn read_folders(state: &SharedState<'_>, storage: &dyn Storage, tracks: &Path) {
     let walked = tree::walk(storage, tracks, &mut |_, _| {}, &mut |_, relative| {
         if !relative.split('/').next().is_some_and(is_shard) {
-            state.keep_library_folder(&relative);
+            state.keep_library_folder(None, &relative);
         }
     });
 

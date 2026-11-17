@@ -104,7 +104,7 @@ fn recordings_move_to_their_identifier_keeping_their_names_and_folders() {
     );
 
     assert_eq!(
-        state.listed_library_folders(),
+        state.listed_library_folders(None),
         ["Drums", "Drums/Kit", "Empty", "Empty/Inner"]
     );
     assert!(!memory.exists(&at("Take 1.wav")));
@@ -185,7 +185,7 @@ fn a_missing_takes_folder_moves_nothing() {
 
     assert!(!run(&state, true, &retired::Known::new()));
     assert_eq!(state.recording(id).unwrap().file, "Take.wav");
-    assert!(state.listed_library_folders().is_empty());
+    assert!(state.listed_library_folders(None).is_empty());
 }
 
 /// **The move is in the database with the rename**, a removed recording's
@@ -234,7 +234,7 @@ async fn the_move_is_written_with_the_rename() {
     let row = state.recording(kept).unwrap();
     assert_eq!(row.file, audio(kept));
     assert_eq!((row.library_name(), row.library_folder()), ("Pad", "Keys"));
-    assert_eq!(state.kept_library_folders(), ["Keys"]);
+    assert_eq!(state.kept_library_folders(), [(None, "Keys".to_owned())]);
 
     let row = state.recording(removed).unwrap();
     assert_eq!(row.file, audio(removed));
@@ -426,4 +426,21 @@ fn a_flac_take_stays_a_flac() {
     assert_eq!(state.recording(older).unwrap().file, moved);
     assert_eq!(state.recording(older).unwrap().library_name(), "Kick");
     assert_eq!(memory.read(&at(&moved)).unwrap(), b"older");
+}
+
+/// **A file several recordings name stays where it is**: it can be in place
+/// for one of them only, so moving it would leave the other naming nothing.
+#[test]
+fn a_shared_file_is_not_moved() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let first = old(&shared, &memory, "Take.wav", Some(b"audio"));
+    let second = old(&shared, &memory, "Take.wav", None);
+
+    assert!(run(&state, false, &retired::Known::new()));
+
+    assert_eq!(state.recording(first).unwrap().file, "Take.wav");
+    assert_eq!(state.recording(second).unwrap().file, "Take.wav");
+    assert!(memory.exists(&at("Take.wav")));
 }

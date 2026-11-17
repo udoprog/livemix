@@ -1852,8 +1852,9 @@ pub(super) struct Inner {
     /// later, and one whose last project has just been filed elsewhere.
     project_folders: Mutex<BTreeSet<String>>,
     /// The Library's folders kept on their own, whether or not anything is
-    /// filed in them.
-    library_folders: Mutex<BTreeSet<String>>,
+    /// filed in them, each under the project that owns it or `None` for the
+    /// unowned recordings' Library.
+    library_folders: Mutex<BTreeSet<(Option<ProjectId>, String)>>,
     /// **Which project the timeline came from**, so the desk can say where it
     /// is and save back over it without being told a name.
     ///

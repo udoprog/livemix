@@ -363,6 +363,7 @@ mod tests {
                 revision: 0,
                 name: "Vocal take".to_owned(),
                 folder: String::new(),
+                project: None,
                 removed: false,
                 notes_edited: 0,
                 unfinished: false,

@@ -91,7 +91,7 @@ impl LibraryFixture {
             state.file_recording(id, folder, &name);
         }
 
-        state.keep_library_folder(folder);
+        state.keep_library_folder(state.open_project_id(), folder);
         Ok(())
     }
 }
@@ -1051,6 +1051,7 @@ where
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
         crate::tracks::migrate::at_startup(&shared).await;
+        crate::tracks::owners::at_startup(&shared).await;
         crate::tracks::unfinished::at_startup(&shared).await;
 
         if let Err(error) = crate::tracks::retired::forget_leftovers(&shared.shared()).await {

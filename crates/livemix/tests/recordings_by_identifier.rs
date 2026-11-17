@@ -174,8 +174,12 @@ async fn recordings_move_to_their_identifier_once() {
         [at(gone)],
         "still removed, where it went"
     );
+    assert!(
+        library.folders().is_empty(),
+        "nothing plays them, so their folders went to Unsorted"
+    );
     assert_eq!(
-        library.folders(),
+        library.folders_of("Unsorted"),
         ["Bass", "Drums", "Drums/Kit", "Empty", "Out"]
     );
 

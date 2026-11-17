@@ -27,7 +27,7 @@ pub(crate) struct Config {
     /// folder is kept in its own right, so this is not read back off
     /// `projects`.
     pub(crate) project_folders: BTreeSet<String>,
-    pub(crate) library_folders: BTreeSet<String>,
+    pub(crate) library_folders: BTreeSet<(Option<ProjectId>, String)>,
 }
 
 /// How many channels a fresh livemix ships with.
@@ -1152,6 +1152,7 @@ pub(crate) struct Recording {
     pub(crate) started: u64,
     pub(crate) name: String,
     pub(crate) folder: String,
+    pub(crate) project: Option<ProjectId>,
     pub(crate) removed: bool,
     pub(crate) notes_edited: u64,
     pub(crate) unfinished: bool,
@@ -1211,6 +1212,11 @@ impl Recording {
                     self.folder = folder;
                 }
             }
+            ConfigField::Project => {
+                if let Some(project) = value.as_str().and_then(|p| p.parse().ok()) {
+                    self.project = Some(project);
+                }
+            }
             ConfigField::Removed => {
                 if let Some(removed) = value.as_bool() {
                     self.removed = removed;
@@ -1244,6 +1250,7 @@ impl Recording {
             revision: 0,
             name: self.name.clone(),
             folder: self.folder.clone(),
+            project: self.project,
             removed: self.removed,
             notes_edited: self.notes_edited,
             unfinished: self.unfinished,

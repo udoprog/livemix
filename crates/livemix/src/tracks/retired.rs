@@ -260,15 +260,21 @@ pub(crate) fn list(
 }
 
 /// Recordings taken out of the Library, by file name, with when each was
-/// taken out in Unix seconds: read from the desk by [`removed_rows`] and
-/// handed to what runs on a blocking thread.
-pub(crate) type Removed = Vec<(String, u64)>;
+/// taken out in Unix seconds and whether a recording outside Trash still
+/// plays the same file: read from the desk by [`removed_rows`] and handed to
+/// what runs on a blocking thread.
+pub(crate) type Removed = Vec<(String, u64, bool)>;
 
 /// **Every recording marked removed**, and when it last was.
 pub(crate) fn removed_rows(shared: &SharedState<'_>) -> Removed {
-    shared
-        .recordings()
-        .lock()
+    let recordings = shared.recordings().lock();
+    let in_use = recordings
+        .values()
+        .filter(|r| !r.removed)
+        .map(|r| r.file.as_str())
+        .collect::<HashSet<_>>();
+
+    recordings
         .values()
         .filter(|r| r.removed && !r.file.is_empty())
         .map(|r| {
@@ -283,7 +289,7 @@ pub(crate) fn removed_rows(shared: &SharedState<'_>) -> Removed {
                 .max()
                 .unwrap_or(0);
 
-            (r.file.clone(), at)
+            (r.file.clone(), at, in_use.contains(r.file.as_str()))
         })
         .collect()
 }
@@ -297,11 +303,12 @@ fn without_audio(
     storage: &dyn Storage,
     tracks: &Path,
     known: &Known,
-    removed: &[(String, u64)],
+    removed: &[(String, u64, bool)],
 ) -> Vec<api::RetiredTake> {
     removed
         .iter()
-        .filter_map(|(name, at)| {
+        .filter(|(_, _, in_use)| !in_use)
+        .filter_map(|(name, at, _)| {
             let here = super::tree::resolve(tracks, name)?;
 
             let kept = storage.exists(&here)
@@ -320,13 +327,15 @@ fn without_audio(
         .collect()
 }
 
-/// **Everything in Trash**, newest first: every take [`list`] finds, and
-/// every removed recording whose audio was already gone.
+/// **Everything in Trash**, newest first: every take [`list`] finds, every
+/// removed recording whose audio was already gone, and every removed
+/// recording whose file another recording still plays, which is never set
+/// aside.
 pub(crate) fn trash(
     storage: &dyn Storage,
     tracks: &Path,
     known: &Known,
-    removed: &[(String, u64)],
+    removed: &[(String, u64, bool)],
 ) -> Result<Vec<api::RetiredTake>> {
     let mut takes = list(storage, tracks, known)?;
     let listed = takes
@@ -339,6 +348,27 @@ pub(crate) fn trash(
             .into_iter()
             .filter(|take| !listed.contains(&take.file)),
     );
+
+    let mut shared = HashSet::new();
+
+    for (name, at, in_use) in removed {
+        if !in_use || listed.contains(name) || !shared.insert(name.as_str()) {
+            continue;
+        }
+
+        let Some(path) = super::tree::resolve(tracks, name) else {
+            continue;
+        };
+
+        takes.push(api::RetiredTake {
+            file: name.clone(),
+            path: path.display().to_string(),
+            pass: api::RetiredPass::LibraryRemoved,
+            at: *at,
+            bytes: size(storage, &path).unwrap_or(0),
+            missing: !storage.exists(&path),
+        });
+    }
 
     takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
     Ok(takes)
@@ -563,7 +593,9 @@ fn remove_all(storage: &dyn Storage, tracks: &Path, known: &Known) -> Result<Vec
 /// the audio of** — `file` names one, `None` every one of them. A recording
 /// whose file is also still in the takes folder keeps its row, and so does
 /// one a take, an undo step or a saved project still names; see
-/// [`SharedState::forget_recordings`].
+/// [`SharedState::forget_recordings`]. A file a recording outside Trash
+/// still plays is not deleted; only the removed recordings naming it are
+/// forgotten.
 pub(crate) async fn remove_for_good(
     shared: &SharedState<'_>,
     file: Option<String>,
@@ -587,12 +619,17 @@ pub(crate) async fn remove_for_good_locked(
         .values()
         .map(|r| (r.id, r.file.clone()))
         .collect::<Vec<_>>();
+    let in_use = removed
+        .iter()
+        .filter(|(_, _, in_use)| *in_use)
+        .map(|(file, _, _)| file.clone())
+        .collect::<HashSet<_>>();
 
     let tracks = files.directory().to_owned();
 
-    let (gone, without) = blocking::spawn(
+    let (gone, without, released) = blocking::spawn(
         "remove-retired-takes",
-        move || -> Result<(HashSet<String>, Vec<String>)> {
+        move || -> Result<(HashSet<String>, Vec<String>, HashSet<String>)> {
             let directory = files.directory();
             let storage = files.storage();
             let names = match file {
@@ -608,7 +645,13 @@ pub(crate) async fn remove_for_good_locked(
                 .collect::<HashSet<_>>();
             let mut gone = HashSet::new();
             let mut without = Vec::new();
+            let mut released = HashSet::new();
             for name in names {
+                if in_use.contains(&name) {
+                    released.insert(name);
+                    continue;
+                }
+
                 let name = bare(&name)?;
                 let Some(path) = locate(storage, directory, name, &known) else {
                     if !without_audio.contains(name) {
@@ -647,12 +690,26 @@ pub(crate) async fn remove_for_good_locked(
                     gone.insert(name.to_owned());
                 }
             }
-            Ok((gone, without))
+            Ok((gone, without, released))
         },
     )
     .await??;
 
-    let forgotten = shared.forget_recordings(|r| gone.contains(&r.file));
+    // A file another recording still plays stays on the disk: only the
+    // removed recordings naming it go.
+    let mut forgotten = shared.forget_recordings(|r| r.removed && released.contains(&r.file));
+
+    for &id in &forgotten {
+        if let Err(error) = shared.track_files().remove_peaks(id) {
+            tracing::warn!(
+                ?error,
+                ?id,
+                "Removing a deleted recording's waveform summary"
+            );
+        }
+    }
+
+    forgotten.extend(shared.forget_recordings(|r| gone.contains(&r.file)));
 
     // A row something still names outlives the delete; recording its
     // retirement keeps it from being listed in Trash again, as the row left
