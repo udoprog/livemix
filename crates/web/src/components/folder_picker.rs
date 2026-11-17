@@ -217,7 +217,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             </div>
             </div>
             </div>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")}>
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)}>
             <button
                 type="button"
                 class={classes!(plinth::class::BUTTON, "folder-picker-choose", path.is_none().then_some("disabled"))}

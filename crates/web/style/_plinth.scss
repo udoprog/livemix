@@ -37,6 +37,16 @@
     $panel-tint-radius: var(--radius-lg),
     $action-overlay-radius: 0 var(--radius-lg) var(--radius-lg) 0,
     $action-overlay-padding: var(--space-2) var(--space-1),
+    $dialog-width: 44rem,
+    $dialog-centred: true,
+    $dialog-min-height: 0,
+    $dialog-padding: var(--space-3),
+    $dialog-head-padding: var(--space-3) var(--space-4),
+    $dialog-head-rule: var(--space-px) solid var(--border),
+    $dialog-body-gap: 0,
+    $dialog-title-size: var(--text-sm),
+    $dialog-title-weight: 500,
+    $dialog-shadow: (inset 0 1px 0 0 var(--lit-edge-color), 0 2px 4px var(--shadow-contact-color), 0 12px 28px var(--shadow-color)),
     $focus-ring-offset: 1px,
     $button-radius: 3px,
     $button-gap: 0.5em,
@@ -71,6 +81,8 @@
 );
 @use '../../../../plinth/style/layout' as plinth-layout;
 @use '../../../../plinth/style/buttons' as plinth-buttons;
+@use '../../../../plinth/style/dialog' as plinth-dialog;
+@use '../../../../plinth/style/heads' as plinth-heads;
 @use '../../../../plinth/style/icons' as plinth-icons;
 @use '../../../../plinth/style/panel' as plinth-panel;
 @use '../../../../plinth/style/rows' as plinth-rows;

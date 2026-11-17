@@ -342,6 +342,7 @@ impl Component for ContextMenu {
 
         let menu = html! {
             <>
+            <OnStack />
             if let Some((x, y)) = props.at {
                 <span
                     ref={self.pointer.clone()}
@@ -428,6 +429,14 @@ impl ContextMenu {
             _ = row.focus();
         }
     }
+}
+
+/// Holds an open menu's place on plinth's overlay stack, so a plinth dialog
+/// under it leaves Escape, Tab and presses to the menu.
+#[function_component]
+fn OnStack() -> Html {
+    plinth::use_overlay(true, Callback::noop());
+    Html::default()
 }
 
 fn document() -> Option<web_sys::Document> {

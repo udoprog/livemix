@@ -1,53 +1,14 @@
-@use 'variables' as *;
-@use 'theme';
-@use 'mixins' as *;
-
-dialog-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: $layer-overlay;
-
-    @include center;
-    padding: $padding-xl;
-
-    background: $scrim-color;
-}
-
-.dialog-panel {
-    gap: 0;
-
-    width: min(44rem, 100%);
-    max-height: 100%;
-    min-height: 0;
-
+.desk-dialog {
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
+}
 
-    background: $overlay-color;
-    border-radius: $border-radius-lg;
+.dialog-content {
     outline: none;
-
-    @include raised($lifted: true);
-}
-
-.dialog-head {
-    padding: $padding-lg $padding-xl;
-    border-bottom: 1px solid $border-color;
-}
-
-.dialog-title {
-    margin: 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: $heading-color;
-    font-size: $font-size-menu;
-    font-weight: 500;
 }
 
 .dialog-glyph {
-    --icon-color: #{$primary-color};
+    --icon-color: var(--primary-color);
     width: 16px;
     height: 16px;
     flex-shrink: 0;

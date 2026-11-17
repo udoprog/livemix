@@ -80,9 +80,6 @@
 
 .library-recording-name { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-recording-playback[draggable=true] { cursor: grab; }
-.library-details-panel {
-    width: min(40rem, 100%);
-}
 .library-details {
     container: library-details / inline-size;
     gap: $padding-lg;

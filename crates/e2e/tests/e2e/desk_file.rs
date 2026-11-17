@@ -9,12 +9,12 @@ const SETTINGS_FILE: &str = "[data-test='settings-file']";
 const EXPORT: &str = "[data-test='settings-desk-export']";
 const IMPORT: &str = "[data-test='settings-desk-import']";
 
-const EXPORT_DIALOG: &str = "[data-test='desk-export']";
+const EXPORT_DIALOG: &str = "[data-testid='desk-export']";
 const EXPORT_SETTINGS: &str = "[data-test='desk-export-settings']";
 const EXPORT_SAVE: &str = "[data-test='desk-export-save']";
 
 const IMPORT_FILE: &str = "[data-test='desk-import-file']";
-const IMPORT_DIALOG: &str = "[data-test='desk-import']";
+const IMPORT_DIALOG: &str = "[data-testid='desk-import']";
 const IMPORT_STRIPS: &str = "[data-test='desk-import-strips']";
 const IMPORT_BUSES: &str = "[data-test='desk-import-buses']";
 const IMPORT_PLUGINS: &str = "[data-test='desk-import-plugins']";

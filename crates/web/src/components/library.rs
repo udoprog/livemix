@@ -1684,7 +1684,6 @@ impl Library {
                 test="library-recording-details"
                 icon="information-circle"
                 title={recording_name(&self.l10n, recording)}
-                class="library-details-panel"
                 {onkeydown}
                 actions={html! {
                     <button ref={self.details_menu.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="library-details-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" aria-expanded={menu_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Menu(Some((id, (0.0, 0.0)))))}>

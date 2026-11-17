@@ -1464,7 +1464,7 @@ impl Component for Projects {
                 onkeydown={onkeydown}
                 actions={html! {
                     <>
-                    <button type="button" class={classes!(plinth::class::BUTTON, self.importing.then_some("disabled"))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
+                    <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON, self.importing.then_some("disabled"))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
                         {busy_icon("document-arrow-up", self.importing)}
                     </button>
                     <button type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>

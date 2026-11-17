@@ -217,7 +217,7 @@ pub trait DriverExt {
 impl DriverExt for TestDriver {
     async fn show_library_details(&self) -> Result<()> {
         if !self
-            .find_all(By::Css("[data-test='library-recording-details']"))
+            .find_all(By::Css("[data-testid='library-recording-details']"))
             .await?
             .is_empty()
         {
@@ -225,18 +225,18 @@ impl DriverExt for TestDriver {
         }
 
         self.library_menu(0, "library-menu-details").await?;
-        self.wait_count("[data-test='library-recording-details']", 1)
+        self.wait_count("[data-testid='library-recording-details']", 1)
             .await
     }
 
     async fn hide_library_details(&self) -> Result<()> {
-        const DETAILS: &str = "[data-test='library-recording-details']";
+        const DETAILS: &str = "[data-testid='library-recording-details']";
 
         if self.find_all(By::Css(DETAILS)).await?.is_empty() {
             return Ok(());
         }
 
-        self.find_one_by("[data-test='library-recording-details-close']")
+        self.find_one_by("[data-testid='library-recording-details-close']")
             .await?
             .click()
             .await?;

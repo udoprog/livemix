@@ -248,7 +248,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                     }
                     {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     <button
                         type="button"
                         class={classes!(plinth::class::BUTTON, "desk-file-go", disabled.then_some("disabled"))}
@@ -353,7 +353,7 @@ fn undo_body(
                     {l10n.text("desk-import-done")}
                 </span>
             </div>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
+            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
                 <button
                     type="button"
                     class={classes!(plinth::class::BUTTON, "desk-file-undo", disabled.then_some("disabled"))}
@@ -558,7 +558,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     <span class="form-hint">{l10n.text("desk-import-lead")}</span>
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), "dialog-foot")} data-test="desk-file-footer">
+                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), plinth::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     {first}
                     {last}
                 </div>

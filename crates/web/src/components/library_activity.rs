@@ -5,14 +5,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
-use plinth::{Align, Gap, Justify, cluster, stack};
+use plinth::{Gap, stack};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{BarHost, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, Value, args};
-use crate::ui::{ContextMenu, MenuItem, PortalHost};
+use crate::ui::{ContextMenu, MenuItem};
 use web_sys::HtmlElement;
 
 /// How long an operation that failed is still said here, after it started:
@@ -157,10 +157,6 @@ pub(crate) struct LibraryActivity {
     open: bool,
     anchor: NodeRef,
     report: Option<Report>,
-    report_close: NodeRef,
-    report_list: NodeRef,
-    report_overlay: NodeRef,
-    focus_report: bool,
     focus_activity: bool,
 }
 
@@ -183,10 +179,6 @@ impl Component for LibraryActivity {
             open: false,
             anchor: NodeRef::default(),
             report: None,
-            report_close: NodeRef::default(),
-            report_list: NodeRef::default(),
-            report_overlay: NodeRef::default(),
-            focus_report: false,
             focus_activity: false,
         }
     }
@@ -214,7 +206,6 @@ impl Component for LibraryActivity {
             Msg::Report(report) => {
                 self.report = Some(report);
                 self.open = false;
-                self.focus_report = true;
                 true
             }
             Msg::CloseReport => {
@@ -239,11 +230,7 @@ impl Component for LibraryActivity {
     }
 
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        if std::mem::take(&mut self.focus_report) {
-            if let Some(button) = self.report_close.cast::<HtmlElement>() {
-                let _ = button.focus();
-            }
-        } else if std::mem::take(&mut self.focus_activity) {
+        if std::mem::take(&mut self.focus_activity) {
             if let Some(button) = self.anchor.cast::<HtmlElement>() {
                 let _ = button.focus();
             }
@@ -394,60 +381,11 @@ impl LibraryActivity {
                 }))}</ul> },
             ),
         };
-        let close = self.report_close.clone();
-        let list = self.report_list.clone();
-        let onkeydown =
-            ctx.link()
-                .batch_callback(move |event: KeyboardEvent| match event.key().as_str() {
-                    "Escape" => {
-                        event.prevent_default();
-                        event.stop_propagation();
-                        Some(Msg::CloseReport)
-                    }
-                    "Tab" => {
-                        event.prevent_default();
-                        event.stop_propagation();
-                        let at_close =
-                            close
-                                .get()
-                                .zip(event.target())
-                                .is_some_and(|(button, target)| {
-                                    let button: &wasm_bindgen::JsValue = button.as_ref();
-                                    let target: &wasm_bindgen::JsValue = target.as_ref();
-                                    button == target
-                                });
-                        if let Some(next) =
-                            (if at_close { &list } else { &close }).cast::<HtmlElement>()
-                        {
-                            let _ = next.focus();
-                        }
-                        None
-                    }
-                    _ => None,
-                });
-        let overlay = self.report_overlay.clone();
-        let onscrim = ctx.link().batch_callback(move |event: MouseEvent| {
-            overlay
-                .get()
-                .zip(event.target())
-                .is_some_and(|(overlay, target)| {
-                    let overlay: &wasm_bindgen::JsValue = overlay.as_ref();
-                    let target: &wasm_bindgen::JsValue = target.as_ref();
-                    overlay == target
-                })
-                .then_some(Msg::CloseReport)
-        });
-        PortalHost::body().draw(html! {
-            <dialog-overlay ref={self.report_overlay.clone()} data-test="library-failure-report" onclick={onscrim}>
-                <div class={classes!(stack(Gap::Tight), "dialog-panel", "projects-panel")} role="dialog" aria-modal="true" aria-label={title.clone()} {onkeydown}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), "dialog-head")}>
-                        <h2 class="fill dialog-title">{title}</h2>
-                        <button ref={self.report_close.clone()} type="button" class={classes!(plinth::class::BUTTON, plinth::class::ICON)} data-test="library-failure-close" aria-label={self.l10n.text("dismiss")} onclick={ctx.link().callback(|_: MouseEvent| Msg::CloseReport)}><icon name="x-mark" /></button>
-                    </div>
-                    <div ref={self.report_list.clone()} class="library-failure-list" data-test="library-failure-list" tabindex="0">{content}</div>
-                </div>
-            </dialog-overlay>
-        })
+        html! {
+            <plinth::Dialog open=true title={title} class="desk-dialog projects-panel" testid="library-failure-report" close_testid="library-failure-close" flush=true sheet=false close_size={plinth::ButtonSize::Regular} on_dismiss={ctx.link().callback(|_: plinth::Dismiss| Msg::CloseReport)}>
+                <div class="library-failure-list" data-test="library-failure-list" tabindex="0">{content}</div>
+            </plinth::Dialog>
+        }
     }
 
     /// **Everything under way, and what just failed**, from each source in
