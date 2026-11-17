@@ -54,9 +54,6 @@
 }
 
 .rta-key {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
     flex: 0 0 auto;
     font-size: $font-size-detail;
     color: $hint-color;
@@ -75,7 +72,7 @@
     font-variant-numeric: tabular-nums;
 }
 
-.rta.floating .rta-plot-wrap {
+.rta-plot-fill {
     flex: 1 1 auto;
     height: auto;
 }
@@ -178,12 +175,6 @@
     font-weight: bold;
 }
 
-.rta-readout-row {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-}
-
 .rta-readout-name {
     flex: 1;
     @include truncate;
@@ -206,13 +197,6 @@
     padding-top: $padding;
     border-top: $ring-width solid $border-color;
     font-size: $font-size-detail;
-}
-
-.rta-source {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-    min-width: 0;
 }
 
 .rta-source-filter {
@@ -239,9 +223,7 @@
 }
 
 .rta-source-hidden {
-    .rta-source-name {
-        color: $hint-color;
-    }
+    color: $hint-color;
 }
 
 .rta-source-remove {

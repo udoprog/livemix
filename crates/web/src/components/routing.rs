@@ -2760,7 +2760,11 @@ impl Routing {
 
         html! {
             <section
-                class="matrix-cell matrix-shade"
+                class={classes!(
+                    "matrix-cell",
+                    "matrix-shade",
+                    matches!(axis, RoutingAxis::From).then_some("matrix-run"),
+                )}
                 style={format!("{grid} {}", run.style.port_style())}
                 data-test="routing-head"
                 data-slot="head"
@@ -2864,6 +2868,7 @@ impl Routing {
                 class={classes!(
                     "matrix-cell",
                     "matrix-shade",
+                    matches!(axis, RoutingAxis::From).then_some("matrix-name"),
                     along,
                     (index > 0).then_some(across),
                 )}

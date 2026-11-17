@@ -1002,10 +1002,10 @@ impl Rules {
         });
 
         html! {
-            <column class={classes!("rules-section", (!present).then_some("absent"))}>
+            <column class="rules-section">
                 <row class="rules-heading center">
                     <Channel
-                        class="rules-port"
+                        class={classes!("rules-port", (!present).then_some("rules-port-absent"))}
                         {style}
                         source={SampleSource::Port(port)}
                         channel={channel as usize}

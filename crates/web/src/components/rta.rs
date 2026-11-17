@@ -1056,7 +1056,7 @@ impl Component for Rta {
 
         let plot = if waiting {
             html! {
-                <div class="rta-plot-wrap">
+                <div class={classes!("rta-plot-wrap", ctx.props().floating.then_some("rta-plot-fill"))}>
                     <div class="rta-empty">{self.l10n.text("rta-waiting")}</div>
                 </div>
             }
@@ -1330,14 +1330,14 @@ impl Component for Rta {
 
             let key = waterfall.then(|| {
                 html! {
-                    <div class="rta-key">
+                    <row class="rta-key gap-sm center">
                         <span class="rta-key-label">{fmt_level(-floor as f32)}</span>
                         <span
                             class="rta-key-ramp"
                             style={ramp_gradient(&self.analyzer.scheme.field(headroom, floor), floor)}
                         />
                         <span class="rta-key-label">{"0 dB"}</span>
-                    </div>
+                    </row>
                 }
             });
 
@@ -1368,11 +1368,11 @@ impl Component for Rta {
                     let rows = series.iter().map(|s| {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
-                        <div class="rta-readout-row">
+                        <row class="gap-sm center">
                             <span class="rta-swatch" style={format!("background: {}", s.color)} />
                             <span class="rta-readout-name">{s.name.clone()}</span>
                             <span class="rta-readout-db">{fmt_level(db)}</span>
-                        </div>
+                        </row>
                     }
                 });
 
@@ -1435,7 +1435,10 @@ impl Component for Rta {
 
             html! {
                 <>
-                    <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
+                    <div
+                        class={classes!("rta-plot-wrap", ctx.props().floating.then_some("rta-plot-fill"))}
+                        ondblclick={onplotdoubleclick}
+                    >
                         { canvas }
                         <svg
                             ref={self.svg_ref.clone()}
@@ -1515,8 +1518,8 @@ impl Component for Rta {
                     let title = if hidden { "rta-show" } else { "rta-hide" };
 
                     html! {
-                        <div
-                            class={classes!("rta-source", hidden.then_some("rta-source-hidden"))}
+                        <row
+                            class={classes!("gap-sm", "center")}
                             data-test="rta-source"
                         >
                             <Toggle
@@ -1527,7 +1530,9 @@ impl Component for Rta {
                                 onclick={onfilter}
                             >
                                 <span class="rta-swatch" style={color} />
-                                <span class="rta-source-name">{name.clone()}</span>
+                                <span class={classes!("rta-source-name", hidden.then_some("rta-source-hidden"))}>
+                                    {name.clone()}
+                                </span>
                             </Toggle>
                             <button
                                 class="rta-source-remove"
@@ -1537,7 +1542,7 @@ impl Component for Rta {
                             >
                                 <icon name="x-mark" />
                             </button>
-                        </div>
+                        </row>
                     }
                 })
                 .collect::<Vec<_>>();

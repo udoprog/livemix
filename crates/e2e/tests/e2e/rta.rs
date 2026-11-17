@@ -121,7 +121,7 @@ const RTA_SOURCE_SHOWN: &str =
     "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='true']";
 const RTA_SOURCE_FILTERED: &str =
     "[data-window='rta'] [data-test='rta-source-filter'][aria-pressed='false']";
-const RTA_FILTERED_NAME: &str = "[data-window='rta'] .rta-source-hidden .rta-source-name";
+const RTA_FILTERED_NAME: &str = "[data-window='rta'] .rta-source-name.rta-source-hidden";
 
 /// **Filtering a source out of the plot is not turning its analyzer off.**
 #[tracing::instrument(skip_all)]

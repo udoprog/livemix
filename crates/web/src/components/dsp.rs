@@ -802,10 +802,10 @@ impl Component for Dsp {
                 l10n,
                 label,
                 html! {
-                    <span class="dsp-reading">
+                    <row class="center">
                         {share}
                         <span class="form-value">{timing(value)}</span>
-                    </span>
+                    </row>
                 },
             )
         };

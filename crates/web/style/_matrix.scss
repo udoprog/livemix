@@ -257,13 +257,11 @@ icon.matrix-filter-effect-icon {
     grid-column-start: 1;
 }
 
-.matrix .matrix-row > .matrix-cell.matrix-run,
-.matrix .matrix-row > .matrix-cell[data-slot="head"][data-axis="from"] {
+.matrix-run {
     grid-column-start: 1;
 }
 
-.matrix .matrix-row > .matrix-cell.matrix-name,
-.matrix .matrix-row > .matrix-cell[data-slot="line"][data-axis="from"] {
+.matrix-name {
     grid-column-start: 2;
 }
 
@@ -309,16 +307,14 @@ icon.matrix-filter-effect-icon {
 }
 
 .matrix-acts {
+    grid-column-start: 3;
     align-items: center;
 
     padding-inline-end: $padding-sm;
 }
 
-.matrix .matrix-row > .matrix-cell.matrix-acts:not(.matrix-acts-col) {
-    grid-column-start: 3;
-}
-
 .matrix-acts-col {
+    grid-column-start: auto;
     padding-inline-end: 0;
     padding-block-end: $padding-sm;
 }

@@ -12,10 +12,6 @@
     & + & {
         border-top: $ring-width solid $border-color;
     }
-
-    &.absent .rules-port {
-        opacity: 0.5;
-    }
 }
 
 .rules-heading {
@@ -80,6 +76,10 @@
 
 .rules-port {
     flex: none;
+
+    &.rules-port-absent {
+        opacity: 0.5;
+    }
 
     icon {
         height: 1em;
