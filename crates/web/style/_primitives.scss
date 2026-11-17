@@ -141,6 +141,7 @@ block-row.segmented.tool-band-part {
     gap: $padding + $padding-xs;
     min-height: $browse-row-height;
     padding: 0 $window-inset;
+    font-size: $font-size-menu;
 
     &.trailing {
         padding-inline-end: $padding-sm;
@@ -169,6 +170,7 @@ block-row.segmented.tool-band-part {
     background: transparent;
     color: $text-color;
     font: inherit;
+    font-size: $font-size-menu;
     text-align: start;
     cursor: pointer;
 

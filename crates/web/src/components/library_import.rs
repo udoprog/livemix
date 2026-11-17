@@ -184,7 +184,7 @@ impl Component for LibraryImport {
 
                             html! {
                                 <button key={id.to_string()} type="button" class="pick-row" data-test="library-import-recording" data-name={name.clone()} disabled={self.busy} onclick={link.callback(move |_: MouseEvent| Msg::Import(id))}>
-                                    <icon name="musical-note" aria-hidden="true" />
+                                    <icon name="musical-note" class="row-glyph" aria-hidden="true" />
                                     <span class="pick-row-name">{name}</span>
                                     <span class="pick-row-detail">{recording.folder.clone()}</span>
                                 </button>
@@ -211,7 +211,7 @@ impl Component for LibraryImport {
                 html! {
                     <column class="gap-none" data-test="library-import-projects">
                         <button type="button" class="pick-row" data-test="library-import-project-unowned" onclick={link.callback(move |_: MouseEvent| Msg::Pick(unowned.clone()))}>
-                            <icon name="archive-box" aria-hidden="true" />
+                            <icon name="archive-box" class="row-glyph" aria-hidden="true" />
                             <span class="pick-row-name">{self.l10n.text("library-import-from-unowned")}</span>
                         </button>
                         {for others.into_iter().map(|project| {
@@ -219,7 +219,7 @@ impl Component for LibraryImport {
 
                             html! {
                                 <button key={project.project_id.to_string()} type="button" class="pick-row" data-test="library-import-project" data-name={project.name.clone()} onclick={link.callback(move |_: MouseEvent| Msg::Pick(source.clone()))}>
-                                    <icon name="folder-open" aria-hidden="true" />
+                                    <icon name="folder-open" class="row-glyph" aria-hidden="true" />
                                     <span class="pick-row-name">{project.name.clone()}</span>
                                 </button>
                             }
@@ -235,7 +235,7 @@ impl Component for LibraryImport {
                     <button type="button" class="btn quiet row-press" data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
                         <icon name="arrow-left" />
                     </button>
-                    <icon name="arrow-down-on-square" aria-hidden="true" />
+                    <icon name="arrow-down-on-square" class="row-glyph" aria-hidden="true" />
                     <strong class="fill">{title}</strong>
                 </div>
                 <Note class="inset" text={self.l10n.text(if self.source.is_some() { "library-import-from-recordings-hint" } else { "library-import-from-hint" })} />
