@@ -93,7 +93,7 @@ fn mixer_switches(
 
             html! {
                 <div class="form-field" data-test="desk-export-mixer" data-mixer={id.to_string()}>
-                    <label class="form-label">
+                    <label class="form-label contain">
                         <row class="center indent">
                         <Swatch color={mix_view.color_of(id)} />
                         <span class="truncate" data-test="desk-export-mixer-name">{name}</span>

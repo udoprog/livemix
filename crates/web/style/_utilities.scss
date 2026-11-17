@@ -18,6 +18,11 @@
     @include truncate;
 }
 
+.contain {
+    min-width: 0;
+    max-width: 100%;
+}
+
 .indent {
     padding-inline-start: $padding-xl;
 }
