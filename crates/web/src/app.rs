@@ -2209,7 +2209,7 @@ impl Component for App {
                                 toolbar={self.toolbar.clone()}
                             />
 
-                            <div key="app-notices" class="app-notices">
+                            <column key="app-notices" class="center app-notices">
                                 <PersistNotice />
 
                                 if self.mismatch {
@@ -2230,7 +2230,7 @@ impl Component for App {
                                         </button>
                                     </Banner>
                                 }
-                            </div>
+                            </column>
 
                             if ready || self.ever_ready {
                                 <WindowManager

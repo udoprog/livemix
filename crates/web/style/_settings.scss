@@ -113,6 +113,10 @@
         > .form-value {
             text-align: right;
         }
+
+        &.closing {
+            box-shadow: none;
+        }
     }
 }
 

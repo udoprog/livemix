@@ -605,9 +605,9 @@ fn InspectorDemo() -> Html {
 fn SoloDemo() -> Html {
     html! {
         <Bench>
-            <div class="demo-toolbar">
+            <row class="center end demo-toolbar">
                 <ClearSolo ready={true} />
-            </div>
+            </row>
             <div class="demo-strips">
                 {
                     for [1u64, 2, 3].into_iter().map(|id| html! {
@@ -741,14 +741,14 @@ fn RelatedToolbarDemo() -> Html {
 
     html! {
         <Bench>
-            <div class="demo-related">
+            <column>
                 <RelatedToolbar label={l10n.text("config-related-label")} {items} />
                 <p class="demo-related-answer">
                     {for (*pressed).clone().map(|what| html! {
                         <span data-test="demo-related-pressed">{what}</span>
                     })}
                 </p>
-            </div>
+            </column>
         </Bench>
     }
 }

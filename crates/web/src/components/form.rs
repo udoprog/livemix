@@ -156,8 +156,18 @@ pub(crate) fn reading(l10n: &Phrases, label: &str, value: Html) -> Html {
 /// [`reading`] with the label already resolved, for a row whose name is not
 /// one fixed key.
 pub(crate) fn named_reading(label: AttrValue, value: Html) -> Html {
+    reading_row(label, value, false)
+}
+
+/// [`named_reading`] for the last of a run, which a rule or heading follows
+/// and so draws no divider of its own.
+pub(crate) fn closing_reading(label: AttrValue, value: Html) -> Html {
+    reading_row(label, value, true)
+}
+
+fn reading_row(label: AttrValue, value: Html, closing: bool) -> Html {
     html! {
-        <div class="form-field reading">
+        <div class={classes!("form-field", "reading", closing.then_some("closing"))}>
             <span class="form-label">{label}</span>
             {value}
         </div>

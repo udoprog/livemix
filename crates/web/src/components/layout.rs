@@ -3,8 +3,8 @@
 use yew::prelude::*;
 
 /// The same, carrying classes of its own: `gap-sm`, `gap-lg`, `gap-none` for a
-/// gap other than the default, `wrap` to let the run fall onto a new line, and
-/// `center` to align items along the cross axis instead of stretching them.
+/// gap other than the default, `wrap` to let the run fall onto a new line, `end` to
+/// stand it at the end, and `center` to align items along the cross axis instead of stretching them.
 pub(crate) fn row_with(
     class: impl Into<Classes>,
     children: impl IntoIterator<Item = Html>,

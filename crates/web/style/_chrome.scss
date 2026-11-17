@@ -388,11 +388,6 @@ toggle.toolbar-item {
     bottom: $padding-lg;
     z-index: $layer-overlay;
 
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: $padding;
-
     pointer-events: none;
 }
 

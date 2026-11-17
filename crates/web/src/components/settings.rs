@@ -1509,10 +1509,18 @@ impl Settings {
                 {self.named_reading(self.word("clock-quantum", shared_graph),
                     frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
-                {self.reading("clock-format", clock.format.clone().map_or_else(
-                    || self.l10n.text("clock-unknown").into(),
-                    AttrValue::from,
-                ))}
+                {{
+                    let format = clock.format.clone().map_or_else(
+                        || self.l10n.text("clock-unknown").into(),
+                        AttrValue::from,
+                    );
+
+                    if shared_graph {
+                        self.reading("clock-format", format)
+                    } else {
+                        self.closing_reading("clock-format", format)
+                    }
+                }}
 
                 if shared_graph {
                     <>
@@ -1527,7 +1535,7 @@ impl Settings {
                         {self.reading("clock-default-quantum",
                             frames(&self.l10n, clock.default_quantum, clock.rate))}
                         {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
-                        {self.reading("clock-limits", limits(&self.l10n, clock))}
+                        {self.closing_reading("clock-limits", limits(&self.l10n, clock))}
                     </>
                 }
 
@@ -1789,13 +1797,21 @@ impl Settings {
                     Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
                 )}
 
-                {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
-                    api::Realtime::Normal => "clock-realtime-normal",
-                    api::Realtime::Direct => "clock-realtime-direct",
-                    api::Realtime::Rtkit => "clock-realtime-rtkit",
-                    api::Realtime::ProAudio => "clock-realtime-pro-audio",
-                    api::Realtime::Denied => "clock-realtime-denied",
-                }))}
+                {{
+                    let state = self.l10n.text(match clock.realtime {
+                        api::Realtime::Normal => "clock-realtime-normal",
+                        api::Realtime::Direct => "clock-realtime-direct",
+                        api::Realtime::Rtkit => "clock-realtime-rtkit",
+                        api::Realtime::ProAudio => "clock-realtime-pro-audio",
+                        api::Realtime::Denied => "clock-realtime-denied",
+                    });
+
+                    if clock.realtime == api::Realtime::Denied {
+                        self.reading("clock-realtime-state", state)
+                    } else {
+                        self.closing_reading("clock-realtime-state", state)
+                    }
+                }}
 
                 {(clock.realtime == api::Realtime::Denied).then(|| html! {
                     <Note
@@ -3053,6 +3069,14 @@ impl Settings {
     fn named_reading(&self, label: AttrValue, value: impl Into<AttrValue>) -> Html {
         form::named_reading(
             label,
+            html! { <span class="form-value">{value.into()}</span> },
+        )
+    }
+
+    /// [`Self::reading`] for the last of a run that a rule follows.
+    fn closing_reading(&self, label: &str, value: impl Into<AttrValue>) -> Html {
+        form::closing_reading(
+            self.l10n.text(label).into(),
             html! { <span class="form-value">{value.into()}</span> },
         )
     }
