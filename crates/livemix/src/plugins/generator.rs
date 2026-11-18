@@ -98,6 +98,10 @@ impl Noise {
 /// over it is evaluated there, which avoids a libm call per sample.
 #[inline]
 fn sine(phase: f32) -> f32 {
+    #[allow(
+        clippy::approx_constant,
+        reason = "a fitted coefficient, not FRAC_PI_2"
+    )]
     const C: [f32; 5] = [
         1.5707963,
         -0.6459634,
