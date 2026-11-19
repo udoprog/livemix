@@ -3586,8 +3586,8 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     Ok(())
 }
 
-const PROJECTS: &str = "[data-testid='projects']";
-const PROJECTS_CLOSE: &str = "[data-testid='projects-close']";
+const PROJECTS: &str = "[data-test='projects']";
+const PROJECTS_CLOSE: &str = "[data-test='projects-close']";
 const PROJECT_CARD: &str = "[data-test='project']";
 const PROJECT_NAME: &str = "[data-test='project-name']";
 /// A project's lane count; its tooltip says everything it holds.

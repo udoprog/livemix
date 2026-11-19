@@ -865,7 +865,7 @@ async fn synchronized_rebuild(
     // also applies to its own copy of the same window; its details dialog
     // stays open through that.
     driver
-        .wait_count("[data-testid='library-recording-details']", 1)
+        .wait_count("[data-test='library-recording-details']", 1)
         .await?;
     driver
         .wait_count("[data-test='library-history']", 1)
@@ -968,7 +968,7 @@ pub async fn an_open_recording_holds_all_of_its_details(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const PANE: &str = "[data-testid='library-recording-details']";
+    const PANE: &str = "[data-test='library-recording-details']";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -1114,7 +1114,7 @@ pub async fn a_recordings_details_open_in_a_dialog_and_close_again(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const DETAILS: &str = "[data-testid='library-recording-details']";
+    const DETAILS: &str = "[data-test='library-recording-details']";
     const TOOLBAR: &str = "[data-test='library-details']";
 
     driver.wait_page("page-mix").await?;
@@ -1172,7 +1172,7 @@ pub async fn a_recordings_details_open_in_a_dialog_and_close_again(
     driver.wait_count(&shows(0), 1).await?;
     driver.wait_count(SELECTED, 1).await?;
     driver
-        .press_nth("[data-testid='library-recording-details-close']", 0)
+        .press_nth("[data-test='library-recording-details-close']", 0)
         .await?;
     driver.wait_count(DETAILS, 0).await?;
 
@@ -1273,7 +1273,7 @@ pub async fn a_library_recording_shows_check_history(
     driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver
-        .wait_count("[data-testid='library-recording-details']", 0)
+        .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
     let row = driver
@@ -1363,7 +1363,7 @@ pub async fn a_library_recording_shows_check_history(
         );
         ensure!(drags == 0, "selecting history started a recording drag");
         driver
-            .wait_count("[data-testid='library-recording-details']", 1)
+            .wait_count("[data-test='library-recording-details']", 1)
             .await?;
     }
     driver.snapshot("library-history-selection").await?;
@@ -2075,7 +2075,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         )
         .await?;
     driver
-        .wait_count("[data-testid='library-recording-details']", 0)
+        .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
     driver
@@ -2363,7 +2363,7 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver.set_window_size(420, 700).await?;
     driver
-        .wait_count("[data-testid='library-recording-details']", 0)
+        .wait_count("[data-test='library-recording-details']", 0)
         .await?;
     let maximized = format!("{LIBRARY_WINDOW}.livemix-window-maximized");
     let docked = format!(".livemix-window-dock-right > .livemix-window{LIBRARY_WINDOW}");
@@ -2401,12 +2401,12 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver.press_key(Key::Down).await?;
     driver.press_key(Key::Enter).await?;
     driver
-        .wait_count("[data-testid='library-recording-details']", 1)
+        .wait_count("[data-test='library-recording-details']", 1)
         .await?;
     driver.snapshot("library-recording-expanded").await?;
     driver.press_key(Key::Escape).await?;
     driver
-        .wait_count("[data-testid='library-recording-details']", 0)
+        .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
     let row = driver
@@ -2847,7 +2847,7 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
     for narrow in [false, true] {
         if narrow {
             let panel = driver
-                .find_one_by("[data-testid='library-recording-details']")
+                .find_one_by("[data-test='library-recording-details']")
                 .await?;
             driver.set_style(&panel, "width", "320px").await?;
             driver

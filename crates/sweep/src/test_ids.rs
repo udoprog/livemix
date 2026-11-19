@@ -125,8 +125,9 @@ pub fn check_test_ids(src_dir: &Path) -> Result<TestIds> {
 }
 
 /// Every test id `source` writes as a literal, once per place: a `data-test`
-/// attribute, a `test` or `*_test` prop or field, a `let test` binding, and the
-/// second argument of `Block::new` and its wrappers in [`CALLS`].
+/// attribute, a `test` or `*_test` prop or field, a sockel `testid` or
+/// `*_testid` prop, a `let test` binding, and the second argument of
+/// `Block::new` and its wrappers in [`CALLS`].
 fn ids_in(source: &str) -> Result<Vec<String>> {
     let tokens = source
         .parse::<TokenStream>()
@@ -162,7 +163,10 @@ fn walk(stream: TokenStream, out: &mut Vec<String>) {
 
         if let TokenTree::Ident(name) = token {
             let name = name.to_string();
-            let is_test = name == "test" || name.ends_with("_test");
+            let is_test = name == "test"
+                || name.ends_with("_test")
+                || name == "testid"
+                || name.ends_with("_testid");
             let after_dash = punct(index.checked_sub(1).and_then(|i| tokens.get(i)), '-');
             let data_dash = after_dash
                 && matches!(index.checked_sub(2).and_then(|i| tokens.get(i)), Some(TokenTree::Ident(d)) if d == "data");
@@ -304,6 +308,7 @@ mod tests {
                 html! {
                     <div data-test="attribute" class="not-an-id">
                         <Field test="prop" clear_test="suffixed" />
+                        <sockel::Dialog testid="dialog" close_testid="dialog-close" />
                         <span data-test={if on { "on" } else { "off" }} />
                         <span data-test={format!("row-{index}")} />
                     </div>
@@ -325,6 +330,8 @@ mod tests {
                 "attribute",
                 "prop",
                 "suffixed",
+                "dialog",
+                "dialog-close",
                 "on",
                 "off",
                 "field",

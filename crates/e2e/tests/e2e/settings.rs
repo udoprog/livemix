@@ -962,7 +962,7 @@ pub async fn the_recordings_folder_is_picked_by_browsing(
 ) -> Result<()> {
     const FIELD: &str = "[data-test='tracks-directory']";
     const BROWSE: &str = "[data-test='tracks-directory-browse']";
-    const PICKER: &str = "[data-testid='tracks-directory-picker']";
+    const PICKER: &str = "[data-test='tracks-directory-picker']";
     const ROW: &str = "[data-test='tracks-directory-picker-select-folder']";
     const CHOOSE: &str = "[data-test='tracks-directory-picker-choose']";
 

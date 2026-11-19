@@ -1,0 +1,2 @@
+[env]
+SOCKEL_TEST_ID_ATTR = "data-test"

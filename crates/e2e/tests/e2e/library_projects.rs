@@ -19,7 +19,7 @@ const PROJECT_BAR_SAVE_COPY: &str = "[data-test='tracks-project-save-copy']";
 const PROJECT_COPY_FIELD: &str = "[data-test='tracks-project-copy-field']";
 const PROJECT_COPY_SAVE: &str = "[data-test='tracks-project-copy-save']";
 const PROJECT_BAR_NAME: &str = "[data-test='tracks-project-label']";
-const PROJECTS: &str = "[data-testid='projects']";
+const PROJECTS: &str = "[data-test='projects']";
 const PROJECT_NAME: &str = "[data-test='project-name']";
 const PROJECT_OPEN: &str = "[data-test='project-open']";
 const PROJECT_OPEN_CONFIRM: &str = "[data-test='project-open-confirm']";

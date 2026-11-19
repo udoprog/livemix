@@ -1,9 +1,9 @@
 //! Failure details belong to a readable report, with Activity as its return point.
 use e2e::prelude::*;
 
-const REPORT: &str = "[data-testid='library-failure-report']";
+const REPORT: &str = "[data-test='library-failure-report']";
 const LIST: &str = "[data-test='library-failure-list']";
-const CLOSE: &str = "[data-testid='library-failure-close']";
+const CLOSE: &str = "[data-test='library-failure-close']";
 
 #[tracing::instrument(skip_all)]
 pub async fn failed_uploads_open_a_scrollable_keyboard_report(
@@ -47,7 +47,7 @@ pub async fn failed_uploads_open_a_scrollable_keyboard_report(
         .await?;
     ensure!(driver.focused_test().await?.as_deref() == Some("library-failure-list"));
     driver.press_key_on(LIST, "Tab").await?;
-    ensure!(driver.focused_attr("data-testid").await?.as_deref() == Some("library-failure-close"));
+    ensure!(driver.focused_attr("data-test").await?.as_deref() == Some("library-failure-close"));
     driver.press_key_with_shift(CLOSE, "Tab").await?;
     ensure!(driver.focused_test().await?.as_deref() == Some("library-failure-list"));
     for (width, shot) in [
