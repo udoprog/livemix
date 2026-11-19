@@ -143,6 +143,7 @@ impl Identity {
 }
 
 /// Whichever backend was chosen, behind one type.
+#[allow(clippy::large_enum_variant)] // one value per process, built once
 pub(crate) enum AudioBackend<'a> {
     Null(null::AudioBackend<'a>),
     #[cfg(unix)]

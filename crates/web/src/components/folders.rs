@@ -563,19 +563,19 @@ fn use_folder_drop(
         Callback::from(move |event: DragEvent| {
             over.set(false);
 
-            if carries(&event, "Files") {
-                if let Some(onimport) = &onimport {
-                    event.prevent_default();
-                    event.stop_propagation();
-                    if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
-                        onimport.emit(
-                            (0..files.length())
-                                .filter_map(|index| files.get(index))
-                                .collect(),
-                        );
-                    }
-                    return;
+            if carries(&event, "Files")
+                && let Some(onimport) = &onimport
+            {
+                event.prevent_default();
+                event.stop_propagation();
+                if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
+                    onimport.emit(
+                        (0..files.length())
+                            .filter_map(|index| files.get(index))
+                            .collect(),
+                    );
                 }
+                return;
             }
 
             if let Some(kind) = moves.filter(|kind| carries(&event, kind)) {

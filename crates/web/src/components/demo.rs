@@ -391,7 +391,7 @@ fn programme(frame: u64, seed: f32) -> f32 {
 fn note(frame: u64, seed: u64) -> f32 {
     let period = 13 + seed * 5;
 
-    if frame % period != 0 {
+    if !frame.is_multiple_of(period) {
         return 0.0;
     }
 

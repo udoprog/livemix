@@ -652,13 +652,11 @@ impl Component for Dsp {
         match msg {
             Msg::Changed => true,
             Msg::Toggle(section, open) => {
-                let moved = if open {
+                if open {
                     self.open.insert(section)
                 } else {
                     self.open.remove(&section)
-                };
-
-                moved
+                }
             }
             Msg::Configure(device) => {
                 self.open_windows.configure_device(&device);
@@ -966,6 +964,7 @@ impl Component for Dsp {
 
 impl Dsp {
     /// One foldable group, wired to this panel's own record of what is open.
+    #[allow(clippy::too_many_arguments)] // each argument is one distinct slot of the group
     fn section(
         &self,
         ctx: &Context<Self>,

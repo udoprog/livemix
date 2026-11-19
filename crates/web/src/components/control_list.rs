@@ -226,7 +226,7 @@ pub(crate) fn narrow(groups: &[Group], family: Family, typed: &str) -> Vec<Group
                 .filter_map(|entity| entity.narrowed(&needle))
                 .collect::<Vec<_>>();
 
-            (!entities.is_empty()).then(|| Group {
+            (!entities.is_empty()).then_some(Group {
                 family: group.family,
                 entities,
             })

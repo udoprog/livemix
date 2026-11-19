@@ -19,6 +19,7 @@ pub(crate) type Writer = wav::Writer<BufWriter<Box<dyn Handle>>>;
 pub(crate) type WavReader = wav::Reader<BufReader<Box<dyn Handle>>>;
 
 /// A take being read, in whichever container its file is kept.
+#[allow(clippy::large_enum_variant)] // each is built once and moved, not stored in bulk
 pub(crate) enum Reader {
     Wav(WavReader),
     Flac(flac::Reader),
@@ -580,6 +581,7 @@ pub(crate) fn create(
 }
 
 /// A take being recorded, in whichever container it is recorded in.
+#[allow(clippy::large_enum_variant)] // each is built once and moved, not stored in bulk
 pub(crate) enum TakeWriter {
     Wav(Writer),
     Flac(flac::Writer<BufWriter<Box<dyn Handle>>>),

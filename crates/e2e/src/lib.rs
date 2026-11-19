@@ -208,6 +208,7 @@ impl Session {
 
     /// Start one livemix on an already-bound socket and an already-open
     /// database.
+    #[allow(clippy::type_complexity)] // a one-off tuple of the handles a test holds
     fn spawn(
         listener: TcpListener,
         db: livemix::Db,

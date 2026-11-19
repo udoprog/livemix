@@ -201,7 +201,6 @@ pub(crate) struct SortHeaderProps {
 pub(crate) enum SortLead {
     #[default]
     None,
-    Press,
     PressNested,
     Glyph,
     Text,
@@ -211,7 +210,6 @@ impl SortLead {
     fn class(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::Press => Some(class::LEAD_PRESS),
             Self::PressNested => Some(class::LEAD_PRESS_NESTED),
             Self::Glyph => Some(class::LEAD_GLYPH),
             Self::Text => Some(class::LEAD_TEXT),

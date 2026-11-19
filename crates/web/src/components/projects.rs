@@ -514,9 +514,7 @@ impl Projects {
                 return Some(Msg::Menu(Some((id, None))));
             }
 
-            if at_item(&event).is_none() {
-                return None;
-            }
+            at_item(&event)?;
 
             let msg = match event.key().as_str() {
                 "F2" if !busy => Msg::BeginRename(Some(id)),

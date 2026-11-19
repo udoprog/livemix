@@ -18,7 +18,6 @@ $sort-gap: $padding + $padding-xs;
     @include section-label;
 }
 
-.livemix-sort-header.livemix-lead-press { --sort-lead: #{$row-press-height + $padding + $padding-xs}; }
 .livemix-sort-header.livemix-lead-press-nested { --sort-lead: #{$row-press-height + $padding + $padding-xs + $padding-sm}; }
 .livemix-sort-header.livemix-lead-glyph { --sort-lead: #{$glyph-size + $padding + $padding-xs}; }
 .livemix-sort-header.livemix-lead-text { --sort-lead: #{$padding-lg - $window-inset}; }

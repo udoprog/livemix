@@ -8,7 +8,7 @@ use core::f32::consts::PI;
 /// anything, and above nothing at all.
 #[inline]
 pub fn coefficient(hz: f32, rate: f32) -> f32 {
-    if !(rate > 0.0) {
+    if rate.is_nan() || rate <= 0.0 {
         return 0.0;
     }
 

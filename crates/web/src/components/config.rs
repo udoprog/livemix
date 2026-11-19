@@ -390,8 +390,8 @@ impl Component for Config {
             Msg::ToggleRecord => {
                 let record = self.record(ctx);
                 let track = match ctx.props().target {
-                    ConfigTarget::Port(id) => Some(TrackTarget::Port { id: id }),
-                    ConfigTarget::Bus(id) => Some(TrackTarget::Bus { id: id }),
+                    ConfigTarget::Port(id) => Some(TrackTarget::Port { id }),
+                    ConfigTarget::Bus(id) => Some(TrackTarget::Bus { id }),
                     _ => None,
                 };
 
@@ -1399,7 +1399,7 @@ impl Component for Config {
         } else {
             None
         }
-        .and_then(|track| {
+        .map(|track| {
             let channels = usize::from(track.audio_layout.channels());
             let (audio, notes) = capture_offers(&self.global, &track);
             let (audio, notes) = track.capture.on(audio, notes);
@@ -1428,12 +1428,12 @@ impl Component for Config {
                 )
             });
 
-            Some(html! {
+            html! {
                 <>
                     {audio_reading}
                     {midi_reading}
                 </>
-            })
+            }
         });
 
         let desktop_field = self.desktop(ctx).map(|desktop| {
@@ -2901,14 +2901,14 @@ impl Config {
                         .is_some_and(|b| b.kind.is_stereo())
                         .then(|| bi.map(|l| l.balance).unwrap_or_default()),
                     polarity: None,
-                    fader: bi.and_then(|l| {
-                        Some((
+                    fader: bi.map(|l| {
+                        (
                             api::ControlTarget::BusInput {
                                 bus: bus_id,
                                 port: from_port,
                             },
                             l.fader,
-                        ))
+                        )
                     }),
                     analyze: bi.map(|l| l.analyze),
                     record: None,
@@ -2949,7 +2949,7 @@ impl Config {
                     output_gain: None,
                     balance: None,
                     polarity: None,
-                    fader: d.and_then(|d| Some((api::ControlTarget::Dca { id: dca_id }, d.fader))),
+                    fader: d.map(|d| (api::ControlTarget::Dca { id: dca_id }, d.fader)),
                     analyze: None,
                     record: None,
                     usable: true,

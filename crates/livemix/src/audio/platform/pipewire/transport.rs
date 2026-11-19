@@ -50,6 +50,7 @@ pub(super) struct Taken<'a, 'arena> {
 }
 
 impl<'a, 'arena> PipeWire<'a, 'arena> {
+    #[allow(clippy::too_many_arguments)] // each argument is a distinct borrow the backend holds
     pub(super) fn new(
         stream: &'a Stream,
         anchor: &'a ClientNode,

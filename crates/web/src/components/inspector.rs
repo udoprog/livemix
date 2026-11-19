@@ -262,10 +262,8 @@ impl Component for Inspector {
             .collect::<Vec<_>>();
         listed.sort_by_key(|node| (node.label(), node.id.get()));
 
-        if listed.is_empty() {
-            if ctx.props().only.is_some() {
-                return Html::default();
-            }
+        if listed.is_empty() && ctx.props().only.is_some() {
+            return Html::default();
         }
 
         let rows = if listed.is_empty() {

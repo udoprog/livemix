@@ -1023,9 +1023,11 @@ impl Recording {
     /// its notes. Renames, moves, checks and waveform rebuilds leave what it
     /// holds as it was and do not count.
     pub(crate) fn modified(&self) -> u64 {
-        let length = (self.rate != 0)
-            .then(|| self.frames.saturating_mul(1000) / u64::from(self.rate))
-            .unwrap_or_default();
+        let length = if self.rate != 0 {
+            self.frames.saturating_mul(1000) / u64::from(self.rate)
+        } else {
+            Default::default()
+        };
         let recorded = match self.started {
             0 => 0,
             started => started.saturating_add(length),
@@ -3272,16 +3274,11 @@ impl<'a> SharedState<'a> {
             snippet.at = at;
 
             if to != track_id {
-                let Some(snippet) = tracks
+                let snippet = tracks
                     .get_mut(&track_id)
-                    .and_then(|t| t.snippets.remove(&snippet_id))
-                else {
-                    return None;
-                };
+                    .and_then(|t| t.snippets.remove(&snippet_id))?;
 
-                let Some(track) = tracks.get_mut(&to) else {
-                    return None;
-                };
+                let track = tracks.get_mut(&to)?;
 
                 track.snippets.insert(snippet_id, snippet);
                 crossed = Some(track_id);
@@ -3965,6 +3962,7 @@ impl<'a> SharedState<'a> {
     /// A stretch of the waveform of a take that is still being written, at
     /// whatever resolution is available. Resolve the requested bucket indices
     /// to frames before selecting buckets from a possibly decimated summary.
+    #[allow(clippy::type_complexity)] // a one-off result tuple, named by its one caller
     pub(crate) fn live_peaks(
         &self,
         snippet_id: SnippetId,
@@ -4327,6 +4325,7 @@ impl<'a> SharedState<'a> {
 
     /// Everything an export needs about one take: what to call it, and which
     /// stretch of which recording it is.
+    #[allow(clippy::type_complexity)] // a one-off result tuple, named by its one caller
     pub(crate) fn snippet_export(
         &self,
         snippet_id: SnippetId,
@@ -4413,12 +4412,9 @@ impl<'a> SharedState<'a> {
         let (steps, restacked) = {
             let mut tracks = self.inner.tracks.lock();
 
-            let Some(track) = tracks
+            let track = tracks
                 .values_mut()
-                .find(|t| t.snippets.contains_key(&snippet_id))
-            else {
-                return None;
-            };
+                .find(|t| t.snippets.contains_key(&snippet_id))?;
 
             let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
             order.sort_by_key(|id| {
@@ -4429,9 +4425,7 @@ impl<'a> SharedState<'a> {
                     .unwrap_or_default()
             });
 
-            let Some(from) = order.iter().position(|id| *id == snippet_id) else {
-                return None;
-            };
+            let from = order.iter().position(|id| *id == snippet_id)?;
 
             let to = (from as i64 + i64::from(delta)).clamp(0, order.len() as i64 - 1) as usize;
 

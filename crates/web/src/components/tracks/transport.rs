@@ -459,12 +459,12 @@ impl Tracks {
 
     /// **The ruler: where the playhead is, and where a press puts it.**
     ///
-    /// It is drawn twice - once over the list, once over the note editor's roll
-    /// - and the two are the same ruler rather than a ruler and a copy of one,
-    /// so everything that could differ between them is passed in: the element
-    /// each measures a press against, the name a test finds it by, and the
-    /// wheel the surface beneath it answers. Everything else - the readings,
-    /// their spacing, the playhead and the ghost - is worked out here once and
+    /// It is drawn twice, once over the list and once over the note editor's
+    /// roll, and the two are the same ruler rather than a ruler and a copy of
+    /// one, so everything that could differ between them is passed in: the
+    /// element each measures a press against, the name a test finds it by, and
+    /// the wheel the surface beneath it answers. Everything else, the readings,
+    /// their spacing, the playhead and the ghost, is worked out here once and
     /// so cannot drift apart.
     pub(crate) fn ruler(
         &self,

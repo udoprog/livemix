@@ -630,9 +630,7 @@ impl ControlMenu {
                                         }
 
                                         <button
-                                            ref={(self.arm_clear == Some(id))
-                                                .then(|| self.clear_anchor.clone())
-                                                .unwrap_or_default()}
+                                            ref={if self.arm_clear == Some(id) { self.clear_anchor.clone() } else { Default::default() }}
                                             type="button"
                                             class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, class::IDENTITY_PRESS)}
                                             data-test="control-midi-mapping-clear"

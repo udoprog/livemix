@@ -255,7 +255,7 @@ impl Component for MidiMappingConfig {
                 let control = self.mapping(ctx).map(|m| m.control);
 
                 self.global.set_midi_learn_into(
-                    armed.then_some(None).unwrap_or(control),
+                    if armed { None } else { control },
                     (!armed).then_some(id),
                 );
 

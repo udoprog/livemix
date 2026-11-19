@@ -371,7 +371,7 @@ impl Component for RangeStrip {
         let vertical = props.vertical;
         let armed = self.armed();
 
-        let strip = {
+        {
             let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
             let (low, high) = range.within(span);
 
@@ -437,7 +437,7 @@ impl Component for RangeStrip {
 
             html! {
                 <range-strip
-                    ref={armed.then(|| self.node.clone()).unwrap_or_default()}
+                    ref={if armed { self.node.clone() } else { Default::default() }}
                     key={id.to_string()}
                     class={classes!(
                         vertical.then_some(class::VERTICAL),
@@ -463,9 +463,7 @@ impl Component for RangeStrip {
                     <range-span style={style} data-test="range-span" />
                 </range-strip>
             }
-        };
-
-        strip
+        }
     }
 }
 

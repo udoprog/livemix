@@ -181,6 +181,9 @@ pub(crate) enum RollTool {
     Paint,
 }
 
+/// What a press on a note carries: the note, how it was grabbed, and the event.
+type NotePress = (NoteKey, Grab, PointerEvent);
+
 /// A lane being dragged up or down the column of heads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LaneDrag {
@@ -1455,7 +1458,7 @@ pub(crate) struct Tracks {
     retry_ticker: Option<Ticker>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
     asks: notes::Asks,
-    note_presses: RefCell<HashMap<(SnippetId, usize), Callback<(NoteKey, Grab, PointerEvent)>>>,
+    note_presses: RefCell<HashMap<(SnippetId, usize), Callback<NotePress>>>,
     pitch: HashMap<TrackId, Pitch>,
     fitted: HashMap<TrackId, Pitch>,
     roll: Option<Roll>,
@@ -1633,12 +1636,11 @@ impl Component for Tracks {
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
         // The initial state arrives asynchronously. Applying scroll to an
         // empty lane list would clamp it to zero before its lanes are drawn.
-        if ctx.props().ready {
-            if let Some(lanes) = self.lanes.cast::<web_sys::Element>() {
-                if let Some(top) = self.restore_scroll.take() {
-                    lanes.set_scroll_top(top);
-                }
-            }
+        if ctx.props().ready
+            && let Some(lanes) = self.lanes.cast::<web_sys::Element>()
+            && let Some(top) = self.restore_scroll.take()
+        {
+            lanes.set_scroll_top(top);
         }
         if first_render {
             self.ask_current_project(ctx);
@@ -1663,10 +1665,10 @@ impl Component for Tracks {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::LaneScrolled => {
-                if self.restore_scroll.is_none() {
-                    if let Some(lanes) = self.lanes.cast::<web_sys::Element>() {
-                        view::store_scroll(lanes.scroll_top());
-                    }
+                if self.restore_scroll.is_none()
+                    && let Some(lanes) = self.lanes.cast::<web_sys::Element>()
+                {
+                    view::store_scroll(lanes.scroll_top());
                 }
                 false
             }

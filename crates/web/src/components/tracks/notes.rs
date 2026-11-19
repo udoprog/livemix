@@ -217,6 +217,9 @@ impl Asks {
     }
 }
 
+/// A take part's notes, what is picked in it, and the nudge in flight.
+type RollOf = (Option<Rc<Vec<api::Note>>>, Rc<HashSet<NoteKey>>, Nudge);
+
 impl Tracks {
     /// Ask for the notes of every MIDI take on screen this copy has not got.
     pub(crate) fn want_notes(&mut self, ctx: &Context<Self>) {
@@ -358,11 +361,7 @@ impl Tracks {
     /// **The notes one take's roll draws, and which of them are picked.** The
     /// note under the brush is not on the take until the release, so it is
     /// drawn from the gesture until then.
-    pub(crate) fn roll_of(
-        &self,
-        snippet_id: SnippetId,
-        part: usize,
-    ) -> (Option<Rc<Vec<api::Note>>>, Rc<HashSet<NoteKey>>, Nudge) {
+    pub(crate) fn roll_of(&self, snippet_id: SnippetId, part: usize) -> RollOf {
         let picked = match &self.roll {
             Some(roll) if roll.snippet == snippet_id && roll.part == part => roll.picked.clone(),
             _ => self.no_notes.clone(),

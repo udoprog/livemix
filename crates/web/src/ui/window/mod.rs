@@ -134,8 +134,23 @@ pub(crate) enum Inspecting {
 }
 
 /// Which of the deliberately-opened windows are open, and how to open one.
+///
+/// Shared behind an `Rc`, so the many component messages that carry one stay
+/// small.
 #[derive(Clone, PartialEq)]
-pub(crate) struct OpenWindows {
+pub(crate) struct OpenWindows(Rc<OpenState>);
+
+impl std::ops::Deref for OpenWindows {
+    type Target = OpenState;
+
+    #[inline]
+    fn deref(&self) -> &OpenState {
+        &self.0
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct OpenState {
     open: Rc<BTreeSet<WindowKind>>,
     revision: u64,
     config: Option<ConfigTarget>,
@@ -170,7 +185,7 @@ impl OpenWindows {
         press: Callback<(WindowKind, Press)>,
         set: Callback<Rc<BTreeSet<WindowKind>>>,
     ) -> Self {
-        Self {
+        Self(Rc::new(OpenState {
             open,
             revision,
             config,
@@ -185,7 +200,7 @@ impl OpenWindows {
             shown,
             press,
             set,
-        }
+        }))
     }
 
     /// Nothing open, nothing wired - what a component with no provider above it

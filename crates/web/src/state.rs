@@ -4450,14 +4450,14 @@ impl Global {
                 .and_then(|t| t.snippets.get_mut(&snippet_id))
                 .is_some_and(|s| !s.recording && (set(&mut s.at, Some(at)) || to != track_id));
 
-            if moved && to != track_id {
-                if let Some(snippet) = tracks
+            if moved
+                && to != track_id
+                && let Some(snippet) = tracks
                     .get_mut(&track_id)
                     .and_then(|t| t.snippets.remove(&snippet_id))
-                    && let Some(track) = tracks.get_mut(&to)
-                {
-                    track.snippets.insert(snippet_id, snippet);
-                }
+                && let Some(track) = tracks.get_mut(&to)
+            {
+                track.snippets.insert(snippet_id, snippet);
             }
 
             drop(tracks);
@@ -4976,6 +4976,7 @@ impl Global {
     /// keeping one per take is what makes a second ask about a take *replace*
     /// the first instead of racing it, and what makes a take that goes away take
     /// its question with it.
+    #[allow(clippy::too_many_arguments)] // the peaks request's own fields, passed through
     pub(crate) fn snippet_peaks(
         &self,
         snippet_id: SnippetId,

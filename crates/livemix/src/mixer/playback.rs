@@ -103,8 +103,8 @@ impl Playback {
     /// **This cycle's messages**, for a lane playing back into a MIDI point.
     ///
     /// A lane's fader is not in this: a message has no level to scale, so a MIDI
-    /// lane's gain says nothing and its mute is what decides whether it is heard
-    /// - and a mute has to finish what it started rather than cutting mid-note,
+    /// lane's gain says nothing and its mute is what decides whether it is heard,
+    /// and a mute has to finish what it started rather than cutting mid-note,
     /// which is what [`Notes`] is for.
     ///
     /// **A muted lane still reads its ring and still comes due**, and only the

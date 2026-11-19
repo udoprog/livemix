@@ -19,13 +19,8 @@ impl WindowManager {
     /// tab naming it, or by the menu key pressed on either. It stands where
     /// the click landed, or under whatever held the focus for the key.
     pub(super) fn window_menu(&self, ctx: &Context<Self>) -> Option<Html> {
-        let Some((id, at)) = self.window_menu else {
-            return None;
-        };
-
-        let Some(kind) = self.kind(id) else {
-            return None;
-        };
+        let (id, at) = self.window_menu?;
+        let kind = self.kind(id)?;
 
         let link = ctx.link();
         let ui = self.ui(id);

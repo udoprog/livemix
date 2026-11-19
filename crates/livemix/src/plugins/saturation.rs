@@ -178,6 +178,7 @@ impl Plugin for Saturation {
             buffer.resize(frames, 0.0);
         }
 
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for channel in 0..channels {
             let Some(block) = audio.get(channel) else {
                 continue;

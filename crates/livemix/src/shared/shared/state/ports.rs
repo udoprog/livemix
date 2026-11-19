@@ -123,6 +123,7 @@ pub struct Port {
 
 impl Port {
     #[inline]
+    #[allow(clippy::too_many_arguments)] // one argument per field of the port
     fn new(
         direction: Direction,
         id: PortId,

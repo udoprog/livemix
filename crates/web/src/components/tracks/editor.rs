@@ -37,9 +37,9 @@ use crate::l10n::args;
 /// tracks settings, so closing the pane does not discard it.
 ///
 /// `take` is the one take the pane was opened on, where it was opened from a
-/// take's own menu rather than the lane's. The pane then shows that take alone
-/// - the take is what was asked about, and the others would be there to be
-/// edited by accident.
+/// take's own menu rather than the lane's. The pane then shows that take alone,
+/// because the take is what was asked about, and the others would be there to
+/// be edited by accident.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Editing {
     pub(crate) track: TrackId,

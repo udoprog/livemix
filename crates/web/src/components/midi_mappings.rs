@@ -517,7 +517,7 @@ impl Component for MidiMappings {
                     </button>
 
                     <button
-                        ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
+                        ref={if armed { self.clear_anchor.clone() } else { Default::default() }}
                         type="button"
                         class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                         title={self.l10n.text("midi-clear-hint")}

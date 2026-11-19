@@ -2100,7 +2100,7 @@ impl Settings {
                     </div>
 
                     <button
-                        ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
+                        ref={if armed { self.peer_anchor.clone() } else { Default::default() }}
                         type="button"
                         class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                         data-test="peer-remove"
@@ -2952,7 +2952,7 @@ impl Settings {
                         </button>
 
                         <button
-                            ref={armed.then(|| self.template_anchor.clone()).unwrap_or_default()}
+                            ref={if armed { self.template_anchor.clone() } else { Default::default() }}
                             type="button"
                             class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
                             data-test="strip-template-remove"

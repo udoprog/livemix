@@ -232,11 +232,11 @@ impl Component for ToolbarClock {
                 self.sizes_open = false;
                 let config = ctx.props().config;
 
-                if quantum != config.quantum {
-                    if let Some(payload) = (GraphConfig { quantum, ..config }).encode() {
-                        self.global
-                            .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
-                    }
+                if quantum != config.quantum
+                    && let Some(payload) = (GraphConfig { quantum, ..config }).encode()
+                {
+                    self.global
+                        .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
                 }
 
                 let clock = self.global.clock().borrow();

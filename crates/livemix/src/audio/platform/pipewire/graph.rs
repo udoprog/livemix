@@ -1014,20 +1014,20 @@ impl Bridge {
 
             let mut record = self.graph.app_targets.remove(&(glid, peer));
 
-            if known && (!eligible || hold == api::AppHold::LinkDirectly) {
-                if let Some(target) = record.take()
-                    && targets::clears(&target, current.as_deref())
-                {
-                    tracing::info!(
-                        ?glid,
-                        ?peer,
-                        movable,
-                        covers,
-                        ?hold,
-                        "Released an app from a strip it no longer qualifies for"
-                    );
-                    stream.set_metadata_target(peer, None)?;
-                }
+            if known
+                && (!eligible || hold == api::AppHold::LinkDirectly)
+                && let Some(target) = record.take()
+                && targets::clears(&target, current.as_deref())
+            {
+                tracing::info!(
+                    ?glid,
+                    ?peer,
+                    movable,
+                    covers,
+                    ?hold,
+                    "Released an app from a strip it no longer qualifies for"
+                );
+                stream.set_metadata_target(peer, None)?;
             }
 
             let before = record.as_ref().map(|target| target.stage);

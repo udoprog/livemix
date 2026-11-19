@@ -76,11 +76,7 @@ impl PeerActivation {
             atomic!(self.region, status).store(Activation::TRIGGERED);
             volatile!(self.region, signal_time).write(nsec);
 
-            if !self.signal_fd.write(1)? {
-                return Ok(false);
-            }
-
-            Ok(true)
+            Ok(self.signal_fd.write(1)?)
         }
     }
 
@@ -101,11 +97,7 @@ impl PeerActivation {
 
             volatile!(self.region, signal_time).write(nsec);
 
-            if !self.signal_fd.write(1)? {
-                return Ok(false);
-            }
-
-            Ok(true)
+            Ok(self.signal_fd.write(1)?)
         }
     }
 

@@ -92,10 +92,10 @@ fn main() -> Result<()> {
 
 /// The workspace root, derived from this crate's manifest dir (`<root>/crates/tools`).
 fn workspace_root() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
-        if let Some(root) = Path::new(&dir).ancestors().nth(2) {
-            return Ok(root.to_path_buf());
-        }
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR")
+        && let Some(root) = Path::new(&dir).ancestors().nth(2)
+    {
+        return Ok(root.to_path_buf());
     }
 
     let from = std::env::current_dir().context("Locating the current directory")?;

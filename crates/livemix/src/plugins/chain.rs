@@ -240,6 +240,7 @@ impl Meters {
             return;
         };
 
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for channel in 0..blocks.channels().min(MAX_CHANNELS) {
             let Some(block) = blocks.get(channel) else {
                 continue;
@@ -255,6 +256,7 @@ impl Meters {
             return;
         };
 
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for channel in 0..signal.channels().min(MAX_CHANNELS) {
             let Some(block) = signal.get(channel) else {
                 continue;
@@ -369,6 +371,7 @@ impl ChainMeters {
             Direction::Output => &mut self.output,
         };
 
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for channel in 0..blocks.channels().min(MAX_CHANNELS) {
             let Some(block) = blocks.get(channel) else {
                 continue;

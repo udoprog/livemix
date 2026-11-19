@@ -240,6 +240,7 @@ impl Tracks {
     /// and nothing else: audio is a waveform, MIDI is a piano roll. `velocity`
     /// says whether the take is drawn tall enough to carry a velocity lane under
     /// that roll; see [`VELOCITY_ROOM`].
+    #[allow(clippy::too_many_arguments)] // one take's drawing inputs, each used once
     pub(crate) fn drawing(
         &self,
         ctx: &Context<Self>,

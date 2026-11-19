@@ -297,7 +297,7 @@ impl Component for LayoutEditor {
                     <button
                         type="button"
                         class={class::JOINED_GRIP}
-                        ref={(self.row_menu == Some(index)).then(|| self.row_anchor.clone()).unwrap_or_default()}
+                        ref={if self.row_menu == Some(index) { self.row_anchor.clone() } else { Default::default() }}
                         data-test="layout-row-menu"
                         draggable="true"
                         {title}

@@ -52,6 +52,7 @@ impl Capture {
         faded.begin(width, frames);
         if blocks.len() == width || self.fold == api::Fold::Natural {
             let mapping = ChannelMap::fold(blocks.len(), width);
+            #[allow(clippy::needless_range_loop)] // indexes several buffers in step
             for destination in 0..width {
                 let out = &mut faded.channels[destination];
                 for (source, block) in blocks.iter().enumerate() {

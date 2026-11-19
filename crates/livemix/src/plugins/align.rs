@@ -46,6 +46,7 @@ impl Plugin for Align {
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
 
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
                 continue;

@@ -359,6 +359,7 @@ impl Pitch {
 
         // Only the lags written here are read, one either side of the range.
         let scores = &mut self.scores;
+        #[allow(clippy::needless_range_loop)] // indexes several buffers in step
         for lag in min_lag - 1..=max_lag + 1 {
             scores[lag] = correlate(lag);
         }

@@ -37,6 +37,7 @@ struct Recording {
 
 /// What a take being written is being written *into*, which is the one thing an
 /// audio take and a MIDI take do not share.
+#[allow(clippy::large_enum_variant)] // each is built once and moved, not stored in bulk
 enum Writing {
     Audio {
         writer: file::TakeWriter,
@@ -912,6 +913,7 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
 }
 
 /// What trying to open a take found.
+#[allow(clippy::large_enum_variant)] // each is built once and moved, not stored in bulk
 enum Started {
     /// Recording under way.
     Recording(Recording),

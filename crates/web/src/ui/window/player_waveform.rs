@@ -187,7 +187,7 @@ fn max_zoom(frames: u64, columns: f64, width: f64) -> f64 {
     } else {
         MAX_ZOOM
     };
-    finest.min(widest).min(MAX_ZOOM).max(1.0)
+    finest.min(widest).clamp(1.0, MAX_ZOOM)
 }
 
 /// One of a wheel turn's deltas in pixels, whatever unit the browser gave it

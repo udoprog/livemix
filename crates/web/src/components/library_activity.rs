@@ -231,10 +231,10 @@ impl Component for LibraryActivity {
     }
 
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        if std::mem::take(&mut self.focus_activity) {
-            if let Some(button) = self.anchor.cast::<HtmlElement>() {
-                let _ = button.focus();
-            }
+        if std::mem::take(&mut self.focus_activity)
+            && let Some(button) = self.anchor.cast::<HtmlElement>()
+        {
+            let _ = button.focus();
         }
     }
 

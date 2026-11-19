@@ -89,7 +89,7 @@ where
     /// Take interleaved integer samples, in whole frames.
     pub(crate) fn write(&mut self, mut samples: &[i32]) -> Result<()> {
         ensure!(
-            samples.len() % self.channels == 0,
+            samples.len().is_multiple_of(self.channels),
             "{} samples are not whole frames of {} channels",
             samples.len(),
             self.channels

@@ -14,6 +14,7 @@ const POLL: Duration = Duration::from_millis(10);
 /// **Something the audio thread has let go of**, dropped elsewhere because
 /// dropping it frees memory.
 #[expect(dead_code, reason = "held only to be dropped where it is received")]
+#[allow(clippy::large_enum_variant)] // boxing would allocate on the audio thread
 pub(super) enum Retired {
     Slot(Slot),
     Prepared(Prepared),

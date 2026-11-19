@@ -774,7 +774,7 @@ impl WindowManager {
             player.error = response.error;
         }
 
-        let problem = answered.then(|| player.error.clone()).flatten();
+        let problem = answered.then_some(player.error).flatten();
 
         if finished
             && self.play_through()
@@ -1622,7 +1622,7 @@ impl WindowManager {
                 "take-playlist-span",
                 &args([("from", timecode(at)), ("to", timecode(entry.end))]),
             ),
-            None => entry.file.clone().unwrap_or_default().into(),
+            None => entry.file.clone().unwrap_or_default(),
         };
 
         html! {

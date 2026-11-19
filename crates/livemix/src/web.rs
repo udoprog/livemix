@@ -1359,6 +1359,7 @@ impl Drop for Closing {
 }
 
 /// Set up the server that interacts with livemix.
+#[allow(clippy::too_many_arguments)] // each argument is a distinct part of the setup
 pub async fn serve(
     shared: Shared,
     engine: Arc<crate::network::Engine>,
@@ -2526,6 +2527,7 @@ async fn handler(
         })
     }
 
+    #[allow(clippy::too_many_arguments)] // each argument is a distinct part of the connection
     async fn run(
         socket: WebSocket,
         client: SharedClient,

@@ -151,10 +151,8 @@ pub(crate) async fn run(
 
                     match call.member() {
                         "Attach" => attach(&mut item, &mut conn, &sender).await?,
-                        "Detach" => {
-                            if item.detach(&sender) {
-                                conn.unwatch_name(&sender).await?;
-                            }
+                        "Detach" if item.detach(&sender) => {
+                            conn.unwatch_name(&sender).await?;
                         }
                         _ => {}
                     }

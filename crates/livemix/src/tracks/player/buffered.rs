@@ -314,6 +314,7 @@ impl Worker {
 /// A take as the worker reads it: a WAV through the incremental reader, which
 /// also follows one still being recorded, a FLAC still being recorded, or a
 /// finished FLAC.
+#[allow(clippy::large_enum_variant)] // each is built once and moved, not stored in bulk
 enum Stream {
     Wav(Reader),
     Growing(flac::Growing),

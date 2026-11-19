@@ -2001,43 +2001,43 @@ impl Stream {
         // The daemon destroys whatever was bound to the global and releases each
         // id with remove_id after this; the id is freed there and not here, so
         // it cannot be handed out again while that remove_id is still on its way.
-        if let Some(local_id) = self.globals.remove_by_global(id) {
-            if let Some(kind) = self.local_id_to_kind.remove(&local_id) {
-                match kind {
-                    Kind::Registry => {}
-                    Kind::ClientNode(node_id) => {
-                        if self.client_nodes.remove(node_id).is_none() {
-                            tracing::warn!(?node_id, "Tried to remove unknown client node");
-                        } else {
-                            tracing::info!(?node_id, "Removed client node");
-                        }
+        if let Some(local_id) = self.globals.remove_by_global(id)
+            && let Some(kind) = self.local_id_to_kind.remove(&local_id)
+        {
+            match kind {
+                Kind::Registry => {}
+                Kind::ClientNode(node_id) => {
+                    if self.client_nodes.remove(node_id).is_none() {
+                        tracing::warn!(?node_id, "Tried to remove unknown client node");
+                    } else {
+                        tracing::info!(?node_id, "Removed client node");
                     }
-                    Kind::Metadata => {
-                        // The settings went away with the daemon they belong to.
-                        // Forgetting them rather than keeping the last values
-                        // means nothing reports a quantum as enforced when there
-                        // is no longer anything enforcing it.
-                        self.settings_metadata = None;
-                        self.settings = GraphSettings::default();
-                        self.note_graph_settings_changed();
-                    }
-                    Kind::DefaultMetadata => {
-                        self.default_metadata = None;
+                }
+                Kind::Metadata => {
+                    // The settings went away with the daemon they belong to.
+                    // Forgetting them rather than keeping the last values
+                    // means nothing reports a quantum as enforced when there
+                    // is no longer anything enforcing it.
+                    self.settings_metadata = None;
+                    self.settings = GraphSettings::default();
+                    self.note_graph_settings_changed();
+                }
+                Kind::DefaultMetadata => {
+                    self.default_metadata = None;
 
-                        if !self.metadata_targets.is_empty() {
-                            self.metadata_targets.clear();
-                            self.note_graph_targets_changed();
-                        }
+                    if !self.metadata_targets.is_empty() {
+                        self.metadata_targets.clear();
+                        self.note_graph_targets_changed();
                     }
-                    Kind::GraphLink(_) => {}
-                    Kind::NodeInfo(node) => {
-                        self.node_info.remove(&node);
-                        self.node_states.remove(&node);
-                    }
-                    Kind::LatencyPort(_) => {}
-                    Kind::ConnectionInfo(link) => {
-                        self.connection_states.remove(&link);
-                    }
+                }
+                Kind::GraphLink(_) => {}
+                Kind::NodeInfo(node) => {
+                    self.node_info.remove(&node);
+                    self.node_states.remove(&node);
+                }
+                Kind::LatencyPort(_) => {}
+                Kind::ConnectionInfo(link) => {
+                    self.connection_states.remove(&link);
                 }
             }
         }

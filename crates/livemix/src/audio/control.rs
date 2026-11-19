@@ -81,9 +81,7 @@ impl Reconcile {
                 let shared = client.shared();
                 let buses = shared.shared_buses();
 
-                let Some(bus) = buses.get(&bus_id) else {
-                    return None;
-                };
+                let bus = buses.get(&bus_id)?;
 
                 attach_bus(mixer, &shared, dcas, bus_id, bus);
                 self.attach.push(api::ChainHost::Bus { id: bus_id });
@@ -97,9 +95,7 @@ impl Reconcile {
                     return None;
                 };
 
-                let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
-                    return None;
-                };
+                let bi = buses.get(&bus_id).and_then(|b| b.inputs.get(&port))?;
 
                 attach_bus_input(mixer, bus_id, port, slot, bi);
             }
@@ -111,9 +107,7 @@ impl Reconcile {
                     return None;
                 };
 
-                let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
-                    return None;
-                };
+                let bo = buses.get(&bus_id).and_then(|b| b.outputs.get(&port))?;
 
                 attach_bus_output(mixer, bus_id, port, slot, bo.channels);
             }
@@ -129,10 +123,9 @@ impl Reconcile {
                 let shared = client.shared();
                 let ports = shared.ports().lock();
 
-                let Some(&output) = ports.get(&from_port).and_then(|p| p.outputs.get(&to_port))
-                else {
-                    return None;
-                };
+                let &output = ports
+                    .get(&from_port)
+                    .and_then(|p| p.outputs.get(&to_port))?;
 
                 drop(ports);
 
@@ -251,6 +244,7 @@ pub(crate) type TrackHandles = (
 );
 
 /// Attach one port's controls, layout and channel indices to the mixer.
+#[allow(clippy::too_many_arguments)] // each argument is a distinct part of the mixer wiring
 pub(crate) fn attach_port(
     mixer: &mut Processor,
     shared: &SharedState<'_>,

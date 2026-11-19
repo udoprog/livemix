@@ -400,7 +400,7 @@ impl ContextMenu {
             };
 
             if let Ok(Some(identity)) = row.closest("menu-identity") {
-                if identities.iter().any(|seen| *seen == identity) {
+                if identities.contains(&identity) {
                     continue;
                 }
 

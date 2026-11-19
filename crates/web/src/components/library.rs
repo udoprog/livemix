@@ -247,9 +247,11 @@ struct HistoryRow {
 
 /// How long `recording` plays, in milliseconds.
 fn length_ms(recording: &api::LibraryRecording) -> u64 {
-    (recording.rate != 0)
-        .then(|| recording.frames.saturating_mul(1000) / u64::from(recording.rate))
-        .unwrap_or_default()
+    if recording.rate != 0 {
+        recording.frames.saturating_mul(1000) / u64::from(recording.rate)
+    } else {
+        Default::default()
+    }
 }
 
 /// **A length as short as a list column can hold it**: minutes and seconds,
@@ -663,10 +665,9 @@ impl Library {
             .iter()
             .find(|r| r.recording_id == id)
             .map(|r| r.folder.clone())
+            && self.filter != folder
         {
-            if self.filter != folder {
-                self.open_folder(folder);
-            }
+            self.open_folder(folder);
         }
         self.row_limit = usize::MAX;
     }

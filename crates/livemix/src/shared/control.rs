@@ -1033,9 +1033,7 @@ impl SharedState<'_> {
 
                 let value = dsp::travel::value_at(param, position);
 
-                if param.unit.is_discrete() {
-                    format!("{value:.0}{}", param.unit.suffix())
-                } else if value.abs() >= 100.0 {
+                if param.unit.is_discrete() || value.abs() >= 100.0 {
                     format!("{value:.0}{}", param.unit.suffix())
                 } else {
                     format!("{value:.1}{}", param.unit.suffix())
