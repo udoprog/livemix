@@ -87,6 +87,8 @@ fn dismiss_front() {
 pub(crate) enum Msg {
     Dismiss,
     Walk(i32),
+    /// The anchor was not yet in the page when the menu first rendered.
+    Place,
 }
 
 pub(crate) struct ContextMenu {
@@ -99,6 +101,7 @@ pub(crate) struct ContextMenu {
     homes: Vec<web_sys::Element>,
     anchor_focus: bool,
     home_anchor: Option<NodeRef>,
+    waited: bool,
     errors: ErrorSink,
     portal: PortalHost,
 }
@@ -174,6 +177,7 @@ impl Component for ContextMenu {
                 .props()
                 .restore_focus
                 .then(|| ctx.props().anchor.clone()),
+            waited: false,
             errors,
             portal,
         }
@@ -217,6 +221,7 @@ impl Component for ContextMenu {
                 self.walk(by);
                 false
             }
+            Msg::Place => true,
         }
     }
 
@@ -231,6 +236,13 @@ impl Component for ContextMenu {
             .or_else(|| ctx.props().anchor.cast::<HtmlElement>());
 
         let Some(anchor) = anchor else {
+            // An anchor that is a component's element is bound after this
+            // menu first renders; look again once, so it is not left unplaced.
+            if !self.waited {
+                self.waited = true;
+                ctx.link().send_message(Msg::Place);
+            }
+
             return;
         };
 

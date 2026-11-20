@@ -2309,7 +2309,7 @@ pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
     let toggle_box = toggle.rect().await?;
 
     let button_glyph = driver
-        .find_one_by(By::Css(format!("{ROW_BUTTON} > icon")))
+        .find_one_by(By::Css(format!("{ROW_BUTTON} .sockel-button-icon > icon")))
         .await?
         .rect()
         .await?;
