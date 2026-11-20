@@ -292,10 +292,10 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
                         }
                     }
                 }
-                if let Some(heard) = heard_at {
-                    if last_frames >= heard + u64::from(BURST_FRAMES) + u64::from(RATE) {
-                        break;
-                    }
+                if let Some(heard) = heard_at
+                    && last_frames >= heard + u64::from(BURST_FRAMES) + u64::from(RATE)
+                {
+                    break;
                 }
             }
             Ok::<_, anyhow::Error>(())

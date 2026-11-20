@@ -106,7 +106,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
         .click()
         .await?;
     driver
-        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-key")), 1)
+        .wait_count(By::XPath(raw_row(WINDOW, "name", "raw-key")), 1)
         .await?;
 
     for field in api::ConfigField::PLUGIN_ROW {
@@ -120,7 +120,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
             "{key} is readonly"
         );
         driver
-            .wait_count(By::XPath(&raw_row(WINDOW, &key, "raw-save")), 1)
+            .wait_count(By::XPath(raw_row(WINDOW, &key, "raw-save")), 1)
             .await?;
     }
 
@@ -168,7 +168,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver
-        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-key")), 1)
+        .wait_count(By::XPath(raw_row(WINDOW, "name", "raw-key")), 1)
         .await?;
     for (key, payload) in written {
         as_text(driver, WINDOW, key).await?;
@@ -575,7 +575,7 @@ pub async fn a_strips_colour_is_deleted_from_its_stored_rows_after_asking(
     driver.wait_count(RAW_REMOVE_CONFIRM, 0).await?;
 
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, COLOR, "raw-value")), 1)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, COLOR, "raw-value")), 1)
         .await?;
     ensure!(
         coloured(driver, FIRST_BAND).await?,
@@ -590,7 +590,7 @@ pub async fn a_strips_colour_is_deleted_from_its_stored_rows_after_asking(
         .await?;
 
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, COLOR, "raw-value")), 0)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, COLOR, "raw-value")), 0)
         .await?;
     driver
         .wait_until("the strip to lose its colour", async || {
@@ -602,7 +602,7 @@ pub async fn a_strips_colour_is_deleted_from_its_stored_rows_after_asking(
     driver.wait_page("page-mix").await?;
     driver
         .wait_until("the desk's colours to arrive again", async || {
-            Ok(coloured(driver, SECOND_BAND).await?)
+            coloured(driver, SECOND_BAND).await
         })
         .await?;
     ensure!(
@@ -653,7 +653,7 @@ async fn as_text(driver: &TestDriver, window: &str, key: &str) -> Result<()> {
     }
 
     driver
-        .wait_count(By::XPath(&raw_row(window, key, "raw-value")), 1)
+        .wait_count(By::XPath(raw_row(window, key, "raw-value")), 1)
         .await
 }
 
@@ -673,7 +673,7 @@ async fn open_strip_row(
 ) -> Result<()> {
     driver.strip_menu(menu, index, STRIP_RAW).await?;
     driver
-        .wait_count(By::XPath(&raw_row(window, key, "raw-key")), 1)
+        .wait_count(By::XPath(raw_row(window, key, "raw-key")), 1)
         .await?;
     as_text(driver, window, key).await
 }
@@ -1420,7 +1420,7 @@ pub async fn an_empty_name_is_not_kept_as_a_stored_setting(
     open_strip_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, NAME).await?;
 
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-remove")), 1)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, NAME, "raw-remove")), 1)
         .await?;
 
     driver
@@ -1435,19 +1435,19 @@ pub async fn an_empty_name_is_not_kept_as_a_stored_setting(
         .await?;
 
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-value")), 0)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, NAME, "raw-value")), 0)
         .await?;
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-remove")), 0)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, NAME, "raw-remove")), 0)
         .await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, MIDI_KEY, "raw-key")), 1)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, MIDI_KEY, "raw-key")), 1)
         .await?;
     driver
-        .wait_count(By::XPath(&raw_row(PORT_WINDOW, NAME, "raw-key")), 0)
+        .wait_count(By::XPath(raw_row(PORT_WINDOW, NAME, "raw-key")), 0)
         .await?;
     Ok(())
 }

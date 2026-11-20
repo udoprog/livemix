@@ -106,7 +106,7 @@ pub async fn a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing(
         .await?;
 
     let mutes = driver
-        .find_all(By::Css(&format!("{BUS_STRIPS} [data-control$='/mute']")))
+        .find_all(By::Css(format!("{BUS_STRIPS} [data-control$='/mute']")))
         .await?;
 
     let audio = mutes[0].rect().await?;

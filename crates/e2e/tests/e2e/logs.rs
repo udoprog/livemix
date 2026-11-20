@@ -35,9 +35,6 @@ const LEVEL_INFO: &str = "[data-test='logs-level-info']";
 const LEVEL_DEBUG: &str = "[data-test='logs-level-debug']";
 const LEVEL_COST: &str = "[data-test='logs-level-cost']";
 
-/// The way out of the window, for the half of the level test that is about
-/// whether anything is remembered.
-
 /// The toolbar's error mark, and the row a jump lands on and highlights.
 const ERROR_MARK: &str = "[data-test='toolbar-error']";
 const TARGET_LINE: &str = "[data-test='logs-target']";

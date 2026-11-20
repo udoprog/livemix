@@ -455,7 +455,7 @@ async fn export_select(driver: &TestDriver, count: usize) -> Result<()> {
     for (index, (_, take)) in takes.iter().take(count).enumerate() {
         let snippet = take.attr("data-snippet").await?;
         let rows = driver
-            .find_all(By::Css(&format!(
+            .find_all(By::Css(format!(
                 "{TAKE}[data-snippet='{snippet}'] .livemix-piano-row"
             )))
             .await?;
@@ -528,8 +528,10 @@ fn read_wav_f32(bytes: &[u8]) -> Result<(u16, u32, Vec<f32>)> {
             let rate = rate.context("WAV data arrived before its fmt chunk")?;
             let data = &bytes[at..(at + size).min(bytes.len())];
             let samples = data
-                .chunks_exact(4)
-                .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|s| f32::from_le_bytes(*s))
                 .collect();
             return Ok((channels, rate, samples));
         }
@@ -2275,11 +2277,7 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
     // the player starts on its own once loading is confirmed.
     driver
         .wait_until("the opened player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -2305,11 +2303,7 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
 
     driver
         .wait_until("restart to resume playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -2388,7 +2382,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     );
 
     let swatches = driver
-        .find_all(By::Css(&format!("{SOURCE} {SWATCH}")))
+        .find_all(By::Css(format!("{SOURCE} {SWATCH}")))
         .await?;
 
     ensure!(
@@ -2421,7 +2415,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     );
 
     let swatches = driver
-        .find_all(By::Css(&format!("{CONFIG_TRACK_FEED} {SWATCH}")))
+        .find_all(By::Css(format!("{CONFIG_TRACK_FEED} {SWATCH}")))
         .await?;
 
     ensure!(
@@ -2442,7 +2436,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     );
 
     let swatches = driver
-        .find_all(By::Css(&format!("{CONFIG_TRACK_FEED} {SWATCH}")))
+        .find_all(By::Css(format!("{CONFIG_TRACK_FEED} {SWATCH}")))
         .await?;
 
     ensure!(
@@ -5527,9 +5521,6 @@ const WAVE_SAMPLE_COLUMNS: usize = 64;
 const TAKE_START: &str = "[data-test='take-start']";
 const TAKE_END: &str = "[data-test='take-end']";
 
-/// The press that cuts the selected takes at the playhead, and the ruler the
-/// playhead is put somewhere by.
-
 /// **Wait for every take on screen to be drawing a summary across the whole of
 /// itself**, rather than the bar that stands in for one. Reads the canvas's
 /// own drawn pixels (see [`e2e::TestDriver::canvas_columns`]) rather than any
@@ -6466,7 +6457,7 @@ pub async fn the_razor_says_where_it_would_cut(
 
     driver
         .wait_until("the razor to mark where it would cut", async || {
-            Ok(driver.find_all(By::Css(GHOST)).await?.len() > 0)
+            Ok(!driver.find_all(By::Css(GHOST)).await?.is_empty())
         })
         .await?;
 
@@ -6848,9 +6839,6 @@ const LANE_GESTURE: &str = "[data-test='lane-gesture']";
 /// let go, which is the transport bar's and covers takes and notes alike.
 const SNAP: &str = "[data-test='snap']";
 
-/// Stepping back through the desk's own history of take edits, which is where
-/// a note edit is recorded alongside a take that was moved.
-
 /// How many notes the seeded take carries.
 const SEEDED_NOTES: usize = 5;
 
@@ -7119,7 +7107,7 @@ pub async fn a_notes_tail_is_dragged_to_lengthen_it(
     let was = first_note(driver).await?.rect().await?;
 
     driver
-        .find_all(By::Css(&format!("{NOTE} .livemix-piano-note-tail")))
+        .find_all(By::Css(format!("{NOTE} .livemix-piano-note-tail")))
         .await?
         .first()
         .context("a note draws no tail to take hold of")?
@@ -7407,8 +7395,7 @@ pub async fn an_alt_sweep_picks_the_notes_it_covers(
         driver
             .find_all(By::Css(".livemix-tracks-take.livemix-selected"))
             .await?
-            .len()
-            == 0,
+            .is_empty(),
         "a sweep over the notes selected the take it was on as well"
     );
 
@@ -7511,7 +7498,7 @@ pub async fn a_notes_head_is_dragged_without_moving_its_end(
     let was_ends = ends(&was, &held);
 
     driver
-        .find_all(By::Css(&format!("{NOTE} .livemix-piano-note-head")))
+        .find_all(By::Css(format!("{NOTE} .livemix-piano-note-head")))
         .await?
         .get(1)
         .context("a note draws no head to take hold of")?
@@ -7620,18 +7607,17 @@ pub async fn the_editors_bar_answers_for_the_notes(
         ("the close", EDITOR_CLOSE),
     ] {
         ensure!(
-            driver
-                .find_all(By::Css(&format!("{EDITOR_BAR} {selector}")))
+            !driver
+                .find_all(By::Css(format!("{EDITOR_BAR} {selector}")))
                 .await?
-                .len()
-                > 0,
+                .is_empty(),
             "{what} is not on the pane's bar"
         );
     }
 
     ensure!(
         driver
-            .find_all(By::Css(&format!("{EDITOR_BAR} {TOOLS}")))
+            .find_all(By::Css(format!("{EDITOR_BAR} {TOOLS}")))
             .await?
             .is_empty(),
         "the list's own tool picker was drawn onto the pane's bar"
@@ -8828,7 +8814,7 @@ async fn capturing_midi_lane(
 
     driver
         .wait_until("the tape to be rolling", async || {
-            Ok(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?)
+            driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -9069,7 +9055,7 @@ async fn capturing_bare_midi_lane(driver: &mut TestDriver) -> Result<()> {
 
     driver
         .wait_until("the tape to be rolling", async || {
-            Ok(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?)
+            driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -10123,9 +10109,7 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     let window = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;
 
     let bands = driver
-        .find_all(By::Css(&format!(
-            "{TRACKS_WINDOW} .livemix-related-toolbar"
-        )))
+        .find_all(By::Css(format!("{TRACKS_WINDOW} .livemix-related-toolbar")))
         .await?;
 
     tracing::info!(
@@ -10178,7 +10162,7 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
         .find_one_by(&format!("{TRACKS_WINDOW} .livemix-window-title"))
         .await?;
     let tabs = driver
-        .find_all(By::Css(&format!(
+        .find_all(By::Css(format!(
             "{TRACKS_WINDOW} .livemix-window-tabs .livemix-tab"
         )))
         .await?;
@@ -10196,7 +10180,7 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     }
 
     let buttons = driver
-        .find_all(By::Css(&format!("{TRACKS_WINDOW} .livemix-related-button")))
+        .find_all(By::Css(format!("{TRACKS_WINDOW} .livemix-related-button")))
         .await?;
 
     let mut menus_start = f64::MAX;
@@ -11199,7 +11183,7 @@ pub async fn the_keyboards_note_names_go_when_a_row_is_too_short_for_them(
 /// reaches the take rather than one of the note-editing handles over it.
 async fn take_grab(driver: &TestDriver, snippet: &str) -> Result<e2e::TestElement> {
     driver
-        .find_all(By::Css(&format!(
+        .find_all(By::Css(format!(
             "{TAKE}[data-snippet='{snippet}'] .livemix-piano-row"
         )))
         .await?
@@ -12013,7 +11997,7 @@ pub async fn quantize_uses_the_interval_chosen_beside_it(
     let want = (was as f64 / step as f64).round() as u64 * step;
 
     ensure!(
-        want % rate != 0,
+        !want.is_multiple_of(rate),
         "the shove left the note {was} frames along, which a quarter of a \
          second puts back on a whole one: the check would pass without the \
          chosen interval having been read at all"
@@ -12143,7 +12127,7 @@ pub async fn a_tempo_grid_quantizes_to_a_note_value_or_its_triplet(
     let want = (was as f64 / triplet as f64).round() as u64 * triplet;
 
     ensure!(
-        want % straight != 0,
+        !want.is_multiple_of(straight),
         "the shove left the note {was} frames along, which a triplet puts \
          where a straight eighth would have put it: the check would pass \
          without the triplet having been read at all"
@@ -13238,7 +13222,7 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
             "the rebuild mark to (wrongly) clear after the rename",
             async || {
                 Ok(driver
-                    .find_all(By::Css(&format!("{TAKE}.livemix-no-audio")))
+                    .find_all(By::Css(format!("{TAKE}.livemix-no-audio")))
                     .await?
                     .is_empty())
             },

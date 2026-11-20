@@ -1574,7 +1574,7 @@ pub async fn a_windows_title_and_band_stand_on_one_scale(
             .await?;
 
         let buttons = driver
-            .find_all(e2e::prelude::By::Css(&format!(
+            .find_all(e2e::prelude::By::Css(format!(
                 "{window} {WINDOW_BAND} .livemix-related-button"
             )))
             .await?;
@@ -1625,7 +1625,7 @@ pub async fn a_windows_title_and_band_stand_on_one_scale(
     }
 
     let tops = driver
-        .find_all(e2e::prelude::By::Css(&format!(
+        .find_all(e2e::prelude::By::Css(format!(
             "{CONFIG} {WINDOW_BAND} .livemix-related-button"
         )))
         .await?;
@@ -1745,7 +1745,7 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
 /// colon for the ones a key alone would not name.
 async fn names_shown(driver: &TestDriver) -> Result<Vec<String>> {
     let tabs = driver
-        .find_all(e2e::prelude::By::Css(&format!(
+        .find_all(e2e::prelude::By::Css(format!(
             "{STACKED} .livemix-window-tabs > .livemix-tab"
         )))
         .await?;
@@ -1805,7 +1805,7 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
         .await?;
 
     let tabs = driver
-        .find_all(e2e::prelude::By::Css(&format!(
+        .find_all(e2e::prelude::By::Css(format!(
             "{STACKED} .livemix-window-tabs > .livemix-tab"
         )))
         .await?;

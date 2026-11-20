@@ -203,11 +203,11 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
                         }
                         packet = states.recv() => {
                             let packet = packet.context("state stream closed")?.map_err(|e| anyhow::anyhow!("{e}"))?;
-                            if let api::StateEvent::RecordingUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
-                                if event.recording_id == take.recording_id {
-                                    head = event.frames;
-                                    grown = head >= take.frames + 96_000;
-                                }
+                            if let api::StateEvent::RecordingUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                                && event.recording_id == take.recording_id
+                            {
+                                head = event.frames;
+                                grown = head >= take.frames + 96_000;
                             }
                         }
                     }
@@ -266,12 +266,11 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
                 loop {
                     let packet = states.recv().await.context("state stream closed")?
                         .map_err(|e| anyhow::anyhow!("{e}"))?;
-                    if let api::StateEvent::SnippetUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
-                        if !event.recording {
-                            if let Some(part) = event.parts.iter().find(|part| part.recording_id == take.recording_id) {
-                                return Ok::<_, anyhow::Error>(part.offset + part.len);
-                            }
-                        }
+                    if let api::StateEvent::SnippetUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                        && !event.recording
+                        && let Some(part) = event.parts.iter().find(|part| part.recording_id == take.recording_id)
+                    {
+                        return Ok::<_, anyhow::Error>(part.offset + part.len);
                     }
                 }
             }).await.context("waiting for the recorder to publish final length")??;
@@ -419,11 +418,7 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
 
     driver
         .wait_until("the opened player to follow the recording", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -431,7 +426,7 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
 
     ensure!(
         driver
-            .find_all(By::Css(&format!("{TAKE}.livemix-recording")))
+            .find_all(By::Css(format!("{TAKE}.livemix-recording")))
             .await?
             .len()
             == 1,
@@ -1092,13 +1087,7 @@ pub async fn a_take_player_can_play_into_an_output_port(
     driver
         .wait_until(
             "playback to keep running once moved to the output port",
-            async || {
-                Ok(driver
-                    .find_one_by(TAKE_PLAYER_PLAY)
-                    .await?
-                    .pressed()
-                    .await?)
-            },
+            async || driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await,
         )
         .await?;
 
@@ -1242,11 +1231,7 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
 
     driver
         .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -1373,11 +1358,7 @@ pub async fn a_players_state_survives_a_page_reload(
 
     driver
         .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -1484,7 +1465,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         let len: u64 = take.attr("data-len").await?.parse()?;
         indices.push((len, index));
     }
-    indices.sort_by(|a, b| b.0.cmp(&a.0));
+    indices.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, index) in &indices {
         driver.context_press_nth(TAKE, *index).await?;
         driver.find_one_by(TAKE_ADD).await?.click().await?;
@@ -1500,11 +1481,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     driver.press_nth(ROW, 0).await?;
     driver
         .wait_until("the first row to load and play", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
     driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
@@ -1646,11 +1623,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
             driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
             driver
                 .wait_until("the second tab's player to resume", async || {
-                    Ok(driver
-                        .find_one_by(TAKE_PLAYER_PLAY)
-                        .await?
-                        .pressed()
-                        .await?)
+                    driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
                 })
                 .await?;
             driver
@@ -1696,13 +1669,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     driver
         .wait_until(
             "the first tab to agree with what the second tab left behind",
-            async || {
-                Ok(driver
-                    .find_one_by(TAKE_PLAYER_PLAY)
-                    .await?
-                    .pressed()
-                    .await?)
-            },
+            async || driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await,
         )
         .await?;
     ensure!(
@@ -2910,11 +2877,7 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver
         .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -3063,11 +3026,7 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
 
     driver
         .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
     driver.snapshot("take-player-docked-pickers").await?;
@@ -3342,11 +3301,7 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
         driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
         driver
             .wait_until("the take player to start playing", async || {
-                Ok(driver
-                    .find_one_by(TAKE_PLAYER_PLAY)
-                    .await?
-                    .pressed()
-                    .await?)
+                driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
             })
             .await?;
 
@@ -3496,11 +3451,7 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver
         .wait_until("the library entry to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 
@@ -3687,11 +3638,7 @@ pub async fn two_tabs_agree_when_a_take_reaches_its_end(
     driver.wait_count(TAKE_PLAYER_PLAY, 1).await?;
     driver
         .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
         })
         .await?;
 

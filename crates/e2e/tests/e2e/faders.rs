@@ -568,7 +568,7 @@ async fn add_rail_strips(driver: &mut TestDriver) -> Result<()> {
 async fn shared_rows_in_line(driver: &TestDriver, when: &str) -> Result<()> {
     for selector in ["[data-test='mute']", "[data-test='readouts']"] {
         let elements = driver
-            .find_all(By::Css(&format!("strip {selector}")))
+            .find_all(By::Css(format!("strip {selector}")))
             .await?;
         ensure!(elements.len() == 5, "every strip retains {selector}");
         let first = elements[0].rect().await?;

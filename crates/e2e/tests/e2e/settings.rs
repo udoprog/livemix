@@ -1530,7 +1530,7 @@ pub async fn neither_desk_is_one_flat_sheet(
             bail!("nothing on the desk matches {name}");
         };
 
-        Ok(first.css("background-color").await?)
+        first.css("background-color").await
     }
 
     async fn stands_clear(
@@ -1852,11 +1852,11 @@ pub async fn an_opened_window_lands_in_the_centre_or_on_the_right(
     }
 
     let center = driver
-        .find_all(By::Css(&format!("{CENTER_DOCK} > .livemix-window")))
+        .find_all(By::Css(format!("{CENTER_DOCK} > .livemix-window")))
         .await?
         .len();
     let right = driver
-        .find_all(By::Css(&format!("{RIGHT_DOCK} > .livemix-window")))
+        .find_all(By::Css(format!("{RIGHT_DOCK} > .livemix-window")))
         .await?
         .len();
     let left = driver
@@ -2311,13 +2311,13 @@ pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
     let toggle_box = toggle.rect().await?;
 
     let button_glyph = driver
-        .find_one_by(By::Css(&format!("{ROW_BUTTON} > icon")))
+        .find_one_by(By::Css(format!("{ROW_BUTTON} > icon")))
         .await?
         .rect()
         .await?;
 
     let toggle_glyph = driver
-        .find_one_by(By::Css(&format!("{ROW_TOGGLE} > icon")))
+        .find_one_by(By::Css(format!("{ROW_TOGGLE} > icon")))
         .await?
         .rect()
         .await?;
@@ -2907,7 +2907,7 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
                 .await?;
             driver.set_style(&menu, "max-width", width).await?;
             let rows = driver
-                .find_all(By::Css(&format!("[data-test='{host}-row']")))
+                .find_all(By::Css(format!("[data-test='{host}-row']")))
                 .await?;
             let mut items = Vec::new();
             let mut long = None;

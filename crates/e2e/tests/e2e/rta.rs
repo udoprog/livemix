@@ -17,9 +17,6 @@ const BUS_ANALYZE: &str = "strip[data-target-type='bus'] [data-test='analyze']";
 const RTA_WINDOW: &str = "[data-window='rta']";
 const RTA_PANEL: &str = "[data-window='rta'] .livemix-rta";
 
-/// The analyzer's own close button, named through the window it is in: every
-/// panel on screen has one.
-
 /// **Pressing the analyzer on a strip opens the analyzer.**
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
@@ -298,11 +295,11 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
         .wait_until(
             "the waterfall to still be the reading showing",
             async || {
-                Ok(driver
+                driver
                     .find_one_by(RTA_VIEW_SPECTROGRAM)
                     .await?
                     .pressed()
-                    .await?)
+                    .await
             },
         )
         .await?;

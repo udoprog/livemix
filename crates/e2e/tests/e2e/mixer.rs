@@ -239,7 +239,7 @@ pub async fn the_configuration_strip_switches_latency_devices_with_settings(
     ensure!(pressed(&switch("HDMI speakers")).await? && pressed(&switch("Headset")).await?);
 
     driver
-        .find_one_by(By::XPath(&switch("Headset")))
+        .find_one_by(By::XPath(switch("Headset")))
         .await?
         .click()
         .await?;
@@ -276,7 +276,7 @@ pub async fn the_configuration_strip_switches_latency_devices_with_settings(
     driver.press_nth(HDMI_ENABLED, 0).await?;
     driver.wait_count(SWITCH, 1).await?;
     driver
-        .wait_count(By::XPath(&switch("HDMI speakers")), 0)
+        .wait_count(By::XPath(switch("HDMI speakers")), 0)
         .await?;
     driver.close_window(APP_SETTINGS).await?;
 
@@ -1526,7 +1526,7 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
     // Index 1: the main bus is first, the one just added is second.
     driver
         .press_nth(
-            By::XPath(&format!("{CONNECT_BUS}//*[@data-test='strip-link']")),
+            By::XPath(format!("{CONNECT_BUS}//*[@data-test='strip-link']")),
             1,
         )
         .await?;
@@ -1613,12 +1613,12 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
         .await?;
     let table = driver.find_one_by(&scoped("dca-table")).await?;
     let tokens = driver
-        .find_all(By::Css(&format!(
+        .find_all(By::Css(format!(
             "{} .livemix-dca-cell",
             scoped("dca-assigned")
         )))
         .await?;
-    let buttons = driver.find_all(By::Css(&scoped("dca-unlink"))).await?;
+    let buttons = driver.find_all(By::Css(scoped("dca-unlink"))).await?;
     ensure!(tokens.len() == 2 && buttons.len() == 2);
     let bounds = table.rect().await?;
     for (token, button) in tokens.iter().zip(&buttons) {
@@ -1881,7 +1881,7 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
     for switch in ["mute", "solo"] {
         driver
             .wait_count(
-                By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='{switch}']")),
+                By::XPath(format!("{CONNECT_MIDI}//*[@data-test='{switch}']")),
                 1,
             )
             .await?;
@@ -1889,7 +1889,7 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
 
     driver
         .wait_count(
-            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='position']")),
+            By::XPath(format!("{CONNECT_MIDI}//*[@data-test='position']")),
             0,
         )
         .await?;
@@ -1906,7 +1906,7 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
     // a measurement, and a DCA has no signal of its own to measure.
     driver
         .wait_count(
-            By::XPath(&format!(
+            By::XPath(format!(
                 "{CONNECT_DCA}//*[@data-test='position'][contains(@class, 'unavailable')]"
             )),
             0,
@@ -1914,7 +1914,7 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
         .await?;
     driver
         .wait_count(
-            By::XPath(&format!(
+            By::XPath(format!(
                 "{CONNECT_DCA}//*[@data-test='peak'][contains(@class, 'unavailable')]"
             )),
             1,
@@ -1922,7 +1922,7 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
         .await?;
     driver
         .wait_count(
-            By::XPath(&format!(
+            By::XPath(format!(
                 "{CONNECT_DCA}//*[@data-test='midi-event' or @data-test='midi-amount']"
             )),
             0,
@@ -1930,13 +1930,13 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
         .await?;
     driver
         .wait_count(
-            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='midi-event']")),
+            By::XPath(format!("{CONNECT_MIDI}//*[@data-test='midi-event']")),
             1,
         )
         .await?;
     driver
         .wait_count(
-            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='midi-amount']")),
+            By::XPath(format!("{CONNECT_MIDI}//*[@data-test='midi-amount']")),
             1,
         )
         .await?;
@@ -2839,7 +2839,7 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
         .await?;
 
     let last = driver
-        .find_all(By::Css(&format!("{CENTER_BAR} {TABS}")))
+        .find_all(By::Css(format!("{CENTER_BAR} {TABS}")))
         .await?
         .pop()
         .context("the centre has no tabs")?
@@ -3708,7 +3708,7 @@ fn landing_row_of(editor: &str) -> String {
 async fn widgets_of(driver: &TestDriver, editor: &str) -> Result<Vec<String>> {
     let mut widgets = Vec::new();
 
-    for cell in driver.find_all(By::Css(&cells_of(editor))).await? {
+    for cell in driver.find_all(By::Css(cells_of(editor))).await? {
         widgets.push(cell.attr("data-widget").await?);
     }
 
@@ -3768,8 +3768,8 @@ pub async fn a_layout_row_is_dragged_into_place(
         .position(|widget| widget == "fader")
         .context("the shipped arrangement put no fader on a row of its own")?;
 
-    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
-    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(rows_of(STRIP_LAYOUT))).await?;
 
     driver.drag_over(&handles[carried], &rows[0]).await?;
 
@@ -3788,8 +3788,8 @@ pub async fn a_layout_row_is_dragged_into_place(
     driver.wait_count(&landing_row_of(STRIP_LAYOUT), 0).await?;
     driver.wait_count(&carried_row_of(STRIP_LAYOUT), 1).await?;
 
-    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
-    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(handles_of(STRIP_LAYOUT))).await?;
 
     driver.drag_over(&handles[carried], &rows[0]).await?;
     driver.wait_count(&landing_row_of(STRIP_LAYOUT), 1).await?;
@@ -3802,8 +3802,8 @@ pub async fn a_layout_row_is_dragged_into_place(
 
     driver.snapshot("layout-row-carry").await?;
 
-    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
-    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(rows_of(STRIP_LAYOUT))).await?;
 
     driver.drag_onto(&handles[carried], &rows[0]).await?;
 
@@ -3866,8 +3866,8 @@ pub async fn a_layout_row_dropped_on_itself_stays_put(
 
     let shipped = widgets_of(driver, STRIP_LAYOUT).await?;
 
-    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
-    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(rows_of(STRIP_LAYOUT))).await?;
 
     driver.drag_over(&handles[1], &rows[1]).await?;
 
@@ -3875,21 +3875,21 @@ pub async fn a_layout_row_dropped_on_itself_stays_put(
 
     ensure!(
         driver
-            .find_all(By::Css(&landing_row_of(STRIP_LAYOUT)))
+            .find_all(By::Css(landing_row_of(STRIP_LAYOUT)))
             .await?
             .is_empty(),
         "a row offered itself as somewhere to land"
     );
 
-    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
-    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(rows_of(STRIP_LAYOUT))).await?;
 
     driver.drag_onto(&handles[1], &rows[1]).await?;
 
     driver
         .wait_until("the carry to be given up", async || {
             Ok(driver
-                .find_all(By::Css(&carried_row_of(STRIP_LAYOUT)))
+                .find_all(By::Css(carried_row_of(STRIP_LAYOUT)))
                 .await?
                 .is_empty())
         })
@@ -5110,7 +5110,7 @@ pub async fn a_block_is_pressed_by_the_keyboard(
 
     driver
         .wait_until("the transport to be rolling", async || {
-            Ok(driver.find_one_by(PLAY).await?.pressed().await?)
+            driver.find_one_by(PLAY).await?.pressed().await
         })
         .await?;
 

@@ -2426,9 +2426,6 @@ const WATCHED_ROW: &str = "[data-test='midi-devices-row'][data-held='watch']";
 /// A strip's menu while it is up, so a press that closes one is waited for
 /// rather than raced.
 const STRIP_MENU_OPEN: &str = ".livemix-context-catcher";
-/// The traffic window's own close, which has to be used between presses on a
-/// strip: the window docks over the mixer.
-
 /// **The traffic window is attached to a MIDI channel from the channel's own
 /// menu, and says so.**
 #[tracing::instrument(skip_all)]

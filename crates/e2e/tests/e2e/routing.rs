@@ -930,7 +930,7 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
 
     let void = driver.find_all(By::Css(VOID_CELL)).await?.len();
     let minus = driver
-        .find_all(By::Css(&format!("{VOID_CELL} icon[name='minus-small']")))
+        .find_all(By::Css(format!("{VOID_CELL} icon[name='minus-small']")))
         .await?
         .len();
 
@@ -2473,7 +2473,7 @@ pub async fn a_wiring_press_asks_the_machine_for_what_this_end_carries(
 
     driver
         .wait_until("the MIDI machine to be there to pick from", async || {
-            Ok(driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len() > 0)
+            Ok(!driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.is_empty())
         })
         .await?;
 
