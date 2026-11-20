@@ -32,6 +32,8 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
+    pub(crate) label: Option<AttrValue>,
+    #[prop_or_default]
     pub(crate) kind: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) port: Option<AttrValue>,
@@ -48,7 +50,8 @@ pub(crate) struct Props {
 
 #[function_component(MenuItem)]
 pub(crate) fn menu_item(props: &Props) -> Html {
-    let data = [
+    let attributes = [
+        ("aria-label", &props.label),
         ("data-kind", &props.kind),
         ("data-port", &props.port),
         ("data-address", &props.address),
@@ -75,7 +78,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             busy={props.busy}
             pressed={props.pressed}
             haspopup={props.opens.then_some(AttrValue::from("menu"))}
-            {data}
+            data={attributes}
             onclick={props.onclick.clone()}
         >
             { props.children.clone() }

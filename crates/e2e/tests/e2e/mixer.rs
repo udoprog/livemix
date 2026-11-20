@@ -445,13 +445,13 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         driver.wait_count("[data-test='receives']", 1).await?;
         driver
             .wait_count(
-                "[data-test='sends'].livemix-disabled",
+                "[data-test='sends'][aria-disabled='true']",
                 usize::from(empty == "sends"),
             )
             .await?;
         driver
             .wait_count(
-                "[data-test='receives'].livemix-disabled",
+                "[data-test='receives'][aria-disabled='true']",
                 usize::from(empty == "receives"),
             )
             .await?;
@@ -610,11 +610,14 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
                 .wait_count(&format!("menu [data-test='{action}']"), 1)
                 .await?;
             driver
-                .wait_count(&format!("menu [data-test='{action}'].livemix-disabled"), 0)
+                .wait_count(
+                    &format!("menu [data-test='{action}'][aria-disabled='true']"),
+                    0,
+                )
                 .await?;
         }
         driver
-            .wait_count("menu [data-test='sends'].livemix-disabled", 1)
+            .wait_count("menu [data-test='sends'][aria-disabled='true']", 1)
             .await?;
         driver
             .wait_count("menu [data-test='strip-remove']", 0)
@@ -731,7 +734,7 @@ async fn watch_bus_from_input_sends(driver: &TestDriver, action: &str, title: &s
     ensure!(
         driver
             .find_all(By::Css(format!(
-                "menu [data-test='{action}'].livemix-disabled"
+                "menu [data-test='{action}'][aria-disabled='true']"
             )))
             .await?
             .is_empty(),

@@ -13641,13 +13641,13 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.wait_count(EDIT_CUT, 0).await?;
     driver.wait_count(EDIT_REMOVE, 0).await?;
     driver
-        .wait_count(&format!("{EDIT_COPY}.livemix-disabled"), 1)
+        .wait_count(&format!("{EDIT_COPY}[aria-disabled='true']"), 1)
         .await?;
     driver
-        .wait_count(&format!("{EDIT_CLEAR}.livemix-disabled"), 1)
+        .wait_count(&format!("{EDIT_CLEAR}[aria-disabled='true']"), 1)
         .await?;
     driver
-        .wait_count(&format!("{EDIT_SELECT_NOTES}.livemix-disabled"), 1)
+        .wait_count(&format!("{EDIT_SELECT_NOTES}[aria-disabled='true']"), 1)
         .await?;
     driver.snapshot("tracks-edit-menu-empty").await?;
     driver.press_key(Key::Escape).await?;
@@ -13685,7 +13685,7 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.wait_count(EDIT_CUT, 1).await?;
     driver.wait_count(EDIT_REMOVE, 1).await?;
     driver
-        .wait_count(&format!("{EDIT_COPY}.livemix-disabled"), 0)
+        .wait_count(&format!("{EDIT_COPY}[aria-disabled='true']"), 0)
         .await?;
     driver.snapshot("tracks-edit-menu-selected").await?;
     driver.find_one_by(EDIT_COPY).await?.click().await?;

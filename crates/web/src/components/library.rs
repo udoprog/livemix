@@ -2062,7 +2062,7 @@ impl Library {
                     if self.file_missing(id) {
                         <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}>{menu_icon("link", false, false)}{self.l10n.text("library-relink-action")}</MenuItem>
                     }
-                    <MenuItem test="library-copy-path" title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
+                    <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
                     <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{menu_icon("folder-open", revealing, false)}{self.l10n.text("library-reveal-action")}</MenuItem>
                 </menu-group>
 
