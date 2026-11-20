@@ -190,6 +190,15 @@ separator {
     }
 }
 
+// A row's own content: sockel puts it in its text and label spans, so the
+// glyph, the fill and a trailing mark need their own flex row.
+.livemix-menu-line {
+    display: flex;
+    align-items: center;
+    gap: var(--menu-line-gap, #{$menu-item-gap});
+    min-width: 0;
+}
+
 .sockel-menu-item {
     &.livemix-active {
         color: $light-text-color;
@@ -214,7 +223,7 @@ separator {
 }
 
 .sockel-menu-item.livemix-menu-choice {
-    gap: $text-gap-sm;
+    --menu-line-gap: #{$text-gap-sm};
 
     --menu-glyph: #{$bar-control - 2 * $bar-gap};
 }
@@ -332,8 +341,7 @@ menu-item.livemix-menu-form {
 }
 
 .livemix-menu-switch {
-    float: inline-end;
-    margin-inline-start: $padding;
+    margin-inline-start: auto;
     font-size: 0.9em;
 }
 

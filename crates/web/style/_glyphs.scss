@@ -7,6 +7,10 @@
     height: var(--menu-glyph, 1.1em);
 }
 
+.livemix-menu-glyph.livemix-alone {
+    margin-inline: auto;
+}
+
 .livemix-row-glyph,
 .livemix-toggle-glyph,
 .livemix-window-glyph {

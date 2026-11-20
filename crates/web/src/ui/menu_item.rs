@@ -12,8 +12,6 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) class: Classes,
     #[prop_or_default]
-    pub(crate) icon: Option<Html>,
-    #[prop_or_default]
     pub(crate) active: bool,
     #[prop_or_default]
     pub(crate) danger: bool,
@@ -70,7 +68,6 @@ pub(crate) fn menu_item(props: &Props) -> Html {
                 props.lead.then_some(class::MENU_LEAD),
                 props.active.then_some(class::ACTIVE),
             )}
-            icon={props.icon.clone()}
             testid={props.test.clone()}
             title={props.title.clone()}
             danger={props.danger}
@@ -81,7 +78,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             data={attributes}
             onclick={props.onclick.clone()}
         >
-            { props.children.clone() }
+            <span class={class::MENU_LINE}>{ props.children.clone() }</span>
         </sockel::MenuItem>
     }
 }
