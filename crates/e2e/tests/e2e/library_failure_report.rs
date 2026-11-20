@@ -5,6 +5,16 @@ const REPORT: &str = "[data-test='library-failure-report']";
 const LIST: &str = "[data-test='library-failure-list']";
 const CLOSE: &str = "[data-test='library-failure-close']";
 
+/// Enter on the focused row is a real key press: a dispatched `keydown` does
+/// not activate a `<button>`, as the browser's own Enter does.
+async fn open_failures_by_keyboard(driver: &mut TestDriver) -> Result<()> {
+    let row = driver
+        .find_one_by("[data-test='library-import-failures']")
+        .await?;
+    row.focus().await?;
+    driver.press_key(Key::Enter).await
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn failed_uploads_open_a_scrollable_keyboard_report(
     driver: &mut TestDriver,
@@ -35,9 +45,7 @@ pub async fn failed_uploads_open_a_scrollable_keyboard_report(
     driver
         .wait_count("[data-test='library-import-failed-file']", 0)
         .await?;
-    driver
-        .press_key_on("[data-test='library-import-failures']", "Enter")
-        .await?;
+    open_failures_by_keyboard(driver).await?;
     driver.wait_count(REPORT, 1).await?;
     driver
         .wait_texts(
@@ -92,9 +100,7 @@ pub async fn failed_uploads_open_a_scrollable_keyboard_report(
             ["Import failures (11) - View details"],
         )
         .await?;
-    driver
-        .press_key_on("[data-test='library-import-failures']", "Enter")
-        .await?;
+    open_failures_by_keyboard(driver).await?;
     driver
         .wait_count("[data-test='library-import-failed-file']", 11)
         .await?;
