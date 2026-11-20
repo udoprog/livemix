@@ -13,6 +13,13 @@ use web_sys::{Element, HtmlElement};
 /// A folder hands it to its heading's toggle, which is drawn afresh when the
 /// folder's own name field goes.
 pub(crate) fn refocus_later(homes: Vec<Element>) {
+    refocus_later_with(move || homes);
+}
+
+/// The same, with `homes` asked for once the page has settled rather than
+/// now: an anchor that is a component's element is rebuilt by the render
+/// that takes the menu away, and only its new element is on the page.
+pub(crate) fn refocus_later_with(homes: impl FnOnce() -> Vec<Element> + 'static) {
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -34,7 +41,7 @@ pub(crate) fn refocus_later(homes: Vec<Element>) {
             return;
         }
 
-        let Some(home) = homes.into_iter().find(|home| home.is_connected()) else {
+        let Some(home) = homes().into_iter().find(|home| home.is_connected()) else {
             return;
         };
 

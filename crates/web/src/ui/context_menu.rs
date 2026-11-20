@@ -11,7 +11,7 @@ use yew::prelude::*;
 use crate::class;
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
-use crate::ui::{Help, PortalHost, homes_of, is_typing, popover, refocus_later};
+use crate::ui::{Help, PortalHost, homes_of, is_typing, popover, refocus_later_with};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -186,21 +186,28 @@ impl Component for ContextMenu {
     fn destroy(&mut self, _: &Context<Self>) {
         OPEN.with(|open| open.borrow_mut().retain(|(id, _)| *id != self.id));
 
-        let anchor_homes = self
-            .home_anchor
-            .as_ref()
-            .and_then(|anchor| anchor.cast::<Element>())
-            .map(|anchor| homes_of(&anchor))
-            .unwrap_or_default();
+        // The anchor is looked up when the hand is put back, not now: a
+        // component's element (a `sockel::Button`) is rebuilt by the render
+        // that closes this menu, and its `NodeRef` is empty until it binds.
+        let anchor = self.home_anchor.clone();
+        let anchor_focus = self.anchor_focus;
+        let homes = std::mem::take(&mut self.homes);
 
-        if self.anchor_focus && !anchor_homes.is_empty() {
-            self.homes = anchor_homes;
-        } else {
-            self.homes.extend(anchor_homes);
-        }
+        if anchor.is_some() || !homes.is_empty() {
+            refocus_later_with(move || {
+                let anchor_homes = anchor
+                    .and_then(|anchor| anchor.cast::<Element>())
+                    .map(|anchor| homes_of(&anchor))
+                    .unwrap_or_default();
 
-        if !self.homes.is_empty() {
-            refocus_later(std::mem::take(&mut self.homes));
+                if anchor_focus && !anchor_homes.is_empty() {
+                    anchor_homes
+                } else {
+                    let mut homes = homes;
+                    homes.extend(anchor_homes);
+                    homes
+                }
+            });
         }
 
         let (Some(keydown), Some(document)) = (self.keydown.take(), document()) else {
