@@ -737,6 +737,11 @@ toggle.livemix-segmented-row {
         overflow: hidden;
         text-overflow: ellipsis;
     }
+
+    &.livemix-fill > .sockel-button-content {
+        flex: 1 1 auto;
+        justify-content: space-between;
+    }
 }
 
 .livemix-value-select-face {

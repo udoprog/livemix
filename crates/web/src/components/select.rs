@@ -211,7 +211,6 @@ where
                     class={classes!(class::VALUE_SELECT, props.fill.then_some(class::FILL), props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
                     icon={html! { <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} /> }}
                     trailing=true
-                    spread={props.fill}
                     node_ref={anchor.clone()}
                     label={props.aria_label.clone()}
                     haspopup="menu"
