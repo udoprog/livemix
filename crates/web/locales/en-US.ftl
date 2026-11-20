@@ -1841,6 +1841,7 @@ toolbar-keyboard = Play the virtual MIDI keyboard
 toolbar-midi = View and edit MIDI mappings
 toolbar-midi-monitor = View incoming MIDI messages
 toolbar-controllers = Set up MIDI controllers
+toolbar-controls = List every control on the desk
 # The mapping window. What a row says, and the two fields it lets you correct.
 midi-add = Add a mapping
 midi-add-hint = Add a MIDI mapping manually.
