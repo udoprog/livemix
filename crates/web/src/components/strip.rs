@@ -2852,7 +2852,7 @@ impl Component for Strip {
                     anchor={self.plugin_menu_anchor.clone()}
                     on_close={presses.close_plugin_menu.clone()}
                 >
-                    <sockel::MenuItem icon={html! { <icon name="trash" /> }} danger=true testid="plugin-menu-remove" onclick={onremove}>{self.l10n.text("fx-remove")}</sockel::MenuItem>
+                    <sockel::MenuItem icon={html! { <icon name="trash" class={class::DANGER} /> }} danger=true testid="plugin-menu-remove" onclick={onremove}>{self.l10n.text("fx-remove")}</sockel::MenuItem>
                 </ContextMenu>
             }
         });

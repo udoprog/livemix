@@ -223,7 +223,7 @@ impl Component for LayoutEditor {
 
                     html! {
                         <menu-group>
-                            <sockel::MenuItem icon={html! { <icon name="trash" /> }} danger=true testid="layout-remove-column" onclick={onremove}>{remove_label.clone()}</sockel::MenuItem>
+                            <sockel::MenuItem icon={html! { <icon name="trash" class={class::DANGER} /> }} danger=true testid="layout-remove-column" onclick={onremove}>{remove_label.clone()}</sockel::MenuItem>
                         </menu-group>
                     }
                 });
@@ -355,7 +355,7 @@ impl Component for LayoutEditor {
                             danger=true
                             testid="layout-row-remove"
                             onclick={link.callback(move |_: MouseEvent| Msg::RemoveRow(index))}
-                            icon={html! { <icon name="trash" /> }}
+                            icon={html! { <icon name="trash" class={class::DANGER} /> }}
                         >{self.l10n.text("strip-layout-row-remove")}</sockel::MenuItem>
                     </menu-group>
                 </ContextMenu>

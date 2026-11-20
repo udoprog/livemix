@@ -11,6 +11,10 @@
     margin-inline: auto;
 }
 
+.sockel-menu-item-icon {
+    --glyph-size: var(--menu-glyph, 1.1em);
+}
+
 .livemix-row-glyph,
 .livemix-toggle-glyph,
 .livemix-window-glyph {

@@ -3378,7 +3378,7 @@ impl Routing {
                         testid="routing-line-remove"
                         node_ref={self.remove_anchor.clone()}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                        icon={html! { <icon name="trash" /> }}
+                        icon={html! { <icon name="trash" class={class::DANGER} /> }}
                     >{self.l10n.text("routing-line-remove")}</sockel::MenuItem>
                 }
                 if self.arm_remove {
