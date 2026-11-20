@@ -25,9 +25,8 @@ use web_sys::{DragEvent, KeyboardEvent};
 use super::WindowKind;
 use super::player_waveform::PlayerWaveform;
 use super::{
-    Callback, Context, ContextMenu, Html, MenuItem, MouseEvent, Msg, Recording, RelatedItem,
-    RelatedToolbar, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
-    player_target, timecode,
+    Callback, Context, ContextMenu, Html, MouseEvent, Msg, Recording, RelatedItem, RelatedToolbar,
+    SnippetId, Ticker, WindowManager, args, classes, html, player_choices, player_target, timecode,
 };
 use crate::class;
 use crate::components::{
@@ -1189,28 +1188,28 @@ impl WindowManager {
                         {on_close}
                     >
                         <menu-group>
-                            <MenuItem
-                                test="take-player-copy-path"
+                            <sockel::MenuItem
+                                testid="take-player-copy-path"
                                 title={self.l10n.text("tracks-take-copy-path")}
                                 onclick={link.callback(move |_: MouseEvent| {
                                     crate::ui::copy(&path);
                                     Msg::PlayerMenu(None)
                                 })}
+                                icon={html! { <icon name="clipboard-document" class={class::MENU_GLYPH} aria-hidden="true" /> }}
                             >
-                                <icon name="clipboard-document" class={class::MENU_GLYPH} aria-hidden="true" />
-                                <span>{self.l10n.text("player-copy-location")}</span>
-                            </MenuItem>
-                            <MenuItem
-                                test="take-player-reveal"
+                                {self.l10n.text("player-copy-location")}
+                            </sockel::MenuItem>
+                            <sockel::MenuItem
+                                testid="take-player-reveal"
                                 title={self.l10n.text("tracks-take-reveal")}
                                 onclick={link.callback(move |_: MouseEvent| {
                                     global.reveal_take_with_callback(recording_id, Callback::noop());
                                     Msg::PlayerMenu(None)
                                 })}
+                                icon={html! { <icon name="folder-open" class={class::MENU_GLYPH} aria-hidden="true" /> }}
                             >
-                                <icon name="folder-open" class={class::MENU_GLYPH} aria-hidden="true" />
-                                <span>{self.l10n.text("player-show-folder")}</span>
-                            </MenuItem>
+                                {self.l10n.text("player-show-folder")}
+                            </sockel::MenuItem>
                         </menu-group>
                     </ContextMenu>
                 }

@@ -20,7 +20,7 @@ use crate::components::{Confirm, Projects, RelatedItem};
 use crate::error::{Error, Message};
 use crate::file_io;
 use crate::l10n::args;
-use crate::ui::{ContextMenu, MenuItem, MenuRow};
+use crate::ui::{ContextMenu, MenuRow};
 
 use super::{Msg, Tracks};
 
@@ -93,75 +93,75 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::ProjectMenu(false))}
             >
                 <menu-group>
-                    <MenuItem
-                        test="tracks-project-new"
-                        opens=true
+                    <sockel::MenuItem
+                        testid="tracks-project-new"
+                        haspopup="menu"
                         disabled={recording}
                         busy={self.starting_project}
                         title={recording.then(|| self.l10n.text("tracks-project-new-recording"))}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmNewProject(true))}
+                        icon={html! { <icon name="document-plus" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="document-plus" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-new")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="tracks-project-open"
-                        opens=true
+                        {self.l10n.text("tracks-project-new")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="tracks-project-open"
+                        haspopup="menu"
                         onclick={link.callback(|_: MouseEvent| Msg::OpenProjects(true))}
+                        icon={html! { <icon name="folder-open" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="folder-open" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-open")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="tracks-project-close"
-                        opens=true
+                        {self.l10n.text("tracks-project-open")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="tracks-project-close"
+                        haspopup="menu"
                         disabled={recording || self.current_project.is_none()}
                         busy={self.starting_project}
                         title={if recording { self.l10n.text("tracks-project-new-recording") } else if self.current_project.is_none() { self.l10n.text("tracks-project-close-none") } else { self.l10n.text("tracks-project-close-hint") }}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmCloseProject(true))}
+                        icon={html! { <icon name="x-circle" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="x-circle" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-close")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="tracks-project-import-file"
-                        opens=true
+                        {self.l10n.text("tracks-project-close")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="tracks-project-import-file"
+                        haspopup="menu"
                         title={self.l10n.text("tracks-project-import-file-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ImportProjectFile)}
+                        icon={html! { <icon name="document-arrow-up" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="document-arrow-up" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-import-file")}</span>
-                    </MenuItem>
+                        {self.l10n.text("tracks-project-import-file")}
+                    </sockel::MenuItem>
                 </menu-group>
 
                 <separator />
 
                 <menu-group>
-                    <MenuItem
-                        test="tracks-project-save"
+                    <sockel::MenuItem
+                        testid="tracks-project-save"
                         busy={self.saving_project}
                         onclick={link.callback(|_: MouseEvent| Msg::SaveProject)}
+                        icon={html! { <icon name="bookmark-square" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="bookmark-square" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-save")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="tracks-project-save-copy"
-                        opens=true
+                        {self.l10n.text("tracks-project-save")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="tracks-project-save-copy"
+                        haspopup="menu"
                         onclick={link.callback(|_: MouseEvent| Msg::NameCopy(true))}
+                        icon={html! { <icon name="document-duplicate" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="document-duplicate" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-save-copy")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="tracks-project-export-file"
+                        {self.l10n.text("tracks-project-save-copy")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="tracks-project-export-file"
                         busy={self.exporting_project}
                         title={self.l10n.text("tracks-project-export-file-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ExportProjectFile)}
+                        icon={html! { <icon name="document-arrow-down" class={class::MENU_GLYPH} /> }}
                     >
-                        <icon name="document-arrow-down" class={class::MENU_GLYPH} />
-                        <span>{self.l10n.text("tracks-project-export-file")}</span>
-                    </MenuItem>
+                        {self.l10n.text("tracks-project-export-file")}
+                    </sockel::MenuItem>
                 </menu-group>
 
                 <separator />

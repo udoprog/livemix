@@ -2039,24 +2039,24 @@ impl Library {
                 <RecordingProgress recording_id={id} />
                 <menu-group>
                     if self.details_subject() != Some(id) {
-                        <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
+                        <sockel::MenuItem testid="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))} icon={menu_icon("adjustments-horizontal", false, false)}>{self.l10n.text("library-recording-details")}</sockel::MenuItem>
                     }
                     if !recording.signal.is_midi() {
-                        <MenuItem test="library-add-to-playlist" onclick={link.callback(move |_| Msg::AddToPlaylist(id))}>{menu_icon("queue-list", false, false)}{self.l10n.text("library-add-to-playlist")}</MenuItem>
+                        <sockel::MenuItem testid="library-add-to-playlist" onclick={link.callback(move |_| Msg::AddToPlaylist(id))} icon={menu_icon("queue-list", false, false)}>{self.l10n.text("library-add-to-playlist")}</sockel::MenuItem>
                     }
-                    <MenuItem test="library-menu-rename" onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>{menu_icon("pencil-square", false, false)}{self.l10n.text("library-rename")}</MenuItem>
+                    <sockel::MenuItem testid="library-menu-rename" onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])} icon={menu_icon("pencil-square", false, false)}>{self.l10n.text("library-rename")}</sockel::MenuItem>
                     if !recording.signal.is_midi() {
-                        <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{menu_icon("arrow-path", rebuilding, false)}{self.l10n.text("library-rebuild-action")}</MenuItem>
-                        <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{menu_icon("check", checking, false)}{self.l10n.text("library-check-action")}</MenuItem>
+                        <sockel::MenuItem testid="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))} icon={menu_icon("arrow-path", rebuilding, false)}>{self.l10n.text("library-rebuild-action")}</sockel::MenuItem>
+                        <sockel::MenuItem testid="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))} icon={menu_icon("check", checking, false)}>{self.l10n.text("library-check-action")}</sockel::MenuItem>
                     }
                     if convertible {
-                        <MenuItem test="library-menu-convert" disabled={busy} busy={converting} title={self.l10n.text("library-convert-hint")} onclick={link.callback(move |_| Msg::Convert(id))}>{menu_icon("archive-box", converting, false)}{self.l10n.text("library-convert-action")}</MenuItem>
+                        <sockel::MenuItem testid="library-menu-convert" disabled={busy} busy={converting} title={self.l10n.text("library-convert-hint")} onclick={link.callback(move |_| Msg::Convert(id))} icon={menu_icon("archive-box", converting, false)}>{self.l10n.text("library-convert-action")}</sockel::MenuItem>
                     }
                     if self.file_missing(id) {
-                        <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}>{menu_icon("link", false, false)}{self.l10n.text("library-relink-action")}</MenuItem>
+                        <sockel::MenuItem testid="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))} icon={menu_icon("link", false, false)}>{self.l10n.text("library-relink-action")}</sockel::MenuItem>
                     }
                     <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
-                    <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{menu_icon("folder-open", revealing, false)}{self.l10n.text("library-reveal-action")}</MenuItem>
+                    <sockel::MenuItem testid="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))} icon={menu_icon("folder-open", revealing, false)}>{self.l10n.text("library-reveal-action")}</sockel::MenuItem>
                 </menu-group>
 
                 <separator />
@@ -2064,16 +2064,16 @@ impl Library {
                 <menu-group>
                     if let Some(check) = self.checks.get(&id) {
                         if check.needs_rewrite {
-                            <MenuItem node_ref={repair_anchor.clone()} danger=true test="library-menu-repair" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}>{menu_icon("exclamation-triangle", repairing, true)}{self.l10n.text("library-repair")}</MenuItem>
+                            <sockel::MenuItem node_ref={repair_anchor.clone()} danger=true testid="library-menu-repair" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))} icon={menu_icon("exclamation-triangle", repairing, true)}>{self.l10n.text("library-repair")}</sockel::MenuItem>
                         } else if check.repairable {
-                            <MenuItem test="library-menu-fix" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::Repair(id))}>{menu_icon("wrench", repairing, false)}{self.l10n.text("library-fix-action")}</MenuItem>
+                            <sockel::MenuItem testid="library-menu-fix" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::Repair(id))} icon={menu_icon("wrench", repairing, false)}>{self.l10n.text("library-fix-action")}</sockel::MenuItem>
                         }
                         if loss_preview(check).is_some() {
-                            <MenuItem node_ref={repair_loss_anchor.clone()} danger=true test="library-menu-repair-loss" disabled={busy} busy={repairing} title={self.l10n.text("library-repair-loss-hint")} onclick={link.callback(move |_| Msg::ArmRepairLoss(Some(id)))}>{menu_icon("scissors", repairing, true)}{self.l10n.text("library-repair-loss-action")}</MenuItem>
+                            <sockel::MenuItem node_ref={repair_loss_anchor.clone()} danger=true testid="library-menu-repair-loss" disabled={busy} busy={repairing} title={self.l10n.text("library-repair-loss-hint")} onclick={link.callback(move |_| Msg::ArmRepairLoss(Some(id)))} icon={menu_icon("scissors", repairing, true)}>{self.l10n.text("library-repair-loss-action")}</sockel::MenuItem>
                         }
                     }
-                    <MenuItem node_ref={remove_anchor.clone()} danger=true test="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}>{menu_icon("trash", removing, true)}{self.l10n.text("library-remove")}</MenuItem>
-                    <MenuItem danger=true test="library-delete" disabled={busy} title={self.l10n.text("library-delete-hint")} onclick={link.callback(move |_| Msg::ArmDelete(Some(id)))}>{menu_icon("x-circle", false, true)}{self.l10n.text("library-delete")}</MenuItem>
+                    <sockel::MenuItem node_ref={remove_anchor.clone()} danger=true testid="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))} icon={menu_icon("trash", removing, true)}>{self.l10n.text("library-remove")}</sockel::MenuItem>
+                    <sockel::MenuItem danger=true testid="library-delete" disabled={busy} title={self.l10n.text("library-delete-hint")} onclick={link.callback(move |_| Msg::ArmDelete(Some(id)))} icon={menu_icon("x-circle", false, true)}>{self.l10n.text("library-delete")}</sockel::MenuItem>
                 </menu-group>
             </ContextMenu>
         }

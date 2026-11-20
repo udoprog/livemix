@@ -22,7 +22,7 @@ use crate::components::Confirm;
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
 use crate::l10n::{Phrases, args};
-use crate::ui::{ContextMenu, Landing, MenuItem, walk_rows};
+use crate::ui::{ContextMenu, Landing, walk_rows};
 
 /// The part of an explorer that belongs to a session.  Folder contents are
 /// already the desk's state; this makes two views agree on where and how they
@@ -826,10 +826,14 @@ pub(crate) fn move_to_rows(
                     let onmove = onmove.clone();
                     let choice = AttrValue::from(folder.clone());
                     html! {
-                        <MenuItem test={AttrValue::from(test)} choice={choice} onclick={Callback::from(move |_: MouseEvent| onmove.emit(folder.clone()))}>
-                            <icon name="folder-arrow-down" class={class::MENU_GLYPH} aria-hidden="true" />
+                        <sockel::MenuItem
+                            testid={AttrValue::from(test)}
+                            onclick={Callback::from(move |_: MouseEvent| onmove.emit(folder.clone()))}
+                            data={vec![("data-choice", choice)]}
+                            icon={html! { <icon name="folder-arrow-down" class={class::MENU_GLYPH} aria-hidden="true" /> }}
+                        >
                             {l10n.msg("folder-move-to", &args([("folder", label.to_string())]))}
-                        </MenuItem>
+                        </sockel::MenuItem>
                     }
                 })}
             </menu-group>
@@ -912,16 +916,38 @@ pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
     html! {
         <>
             <ContextMenu icon="folder" restore_focus=true at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
-                <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} title={l10n.text("folder-rename-hint")} onclick={onrename}>
-                    <icon name="pencil" class={class::MENU_GLYPH} aria-hidden="true" />{l10n.text("folder-rename")}
-                </MenuItem>
-                <MenuItem node_ref={remove_anchor.clone()} danger=true opens=true disabled={!removable} test={AttrValue::from(format!("{test}-remove-folder"))} title={remove_hint} onclick={arm(Confirming::Remove)}>
-                    <icon name="folder-minus" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{l10n.text("folder-remove")}
-                </MenuItem>
+                <sockel::MenuItem
+                    testid={AttrValue::from(format!("{test}-rename-folder"))}
+                    title={l10n.text("folder-rename-hint")}
+                    onclick={onrename}
+                    icon={html! { <icon name="pencil" class={class::MENU_GLYPH} aria-hidden="true" /> }}
+                >
+                    {l10n.text("folder-rename")}
+                </sockel::MenuItem>
+                <sockel::MenuItem
+                    node_ref={remove_anchor.clone()}
+                    danger=true
+                    haspopup="menu"
+                    disabled={!removable}
+                    testid={AttrValue::from(format!("{test}-remove-folder"))}
+                    title={remove_hint}
+                    onclick={arm(Confirming::Remove)}
+                    icon={html! { <icon name="folder-minus" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" /> }}
+                >
+                    {l10n.text("folder-remove")}
+                </sockel::MenuItem>
                 if props.delete.is_some() {
-                    <MenuItem node_ref={delete_anchor.clone()} danger=true opens=true test={AttrValue::from(format!("{test}-delete-folder"))} title={l10n.text("folder-delete-hint")} onclick={arm(Confirming::Delete)}>
-                        <icon name="x-circle" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{l10n.text("folder-delete")}
-                    </MenuItem>
+                    <sockel::MenuItem
+                        node_ref={delete_anchor.clone()}
+                        danger=true
+                        haspopup="menu"
+                        testid={AttrValue::from(format!("{test}-delete-folder"))}
+                        title={l10n.text("folder-delete-hint")}
+                        onclick={arm(Confirming::Delete)}
+                        icon={html! { <icon name="x-circle" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" /> }}
+                    >
+                        {l10n.text("folder-delete")}
+                    </sockel::MenuItem>
                 }
             </ContextMenu>
             if *confirming == Some(Confirming::Remove) && removable {

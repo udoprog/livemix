@@ -34,8 +34,8 @@ use crate::file_io;
 use crate::l10n::{Phrases, Value, args};
 use crate::state::Change;
 use crate::ui::{
-    ContextMenu, Landing, MenuItem, ProblemMark, at_item, focused_item, follow_item, is_typing,
-    land, walk_rows,
+    ContextMenu, Landing, ProblemMark, at_item, focused_item, follow_item, is_typing, land,
+    walk_rows,
 };
 
 /// The kind of drag a project row starts, carrying the project's id, which
@@ -631,12 +631,23 @@ impl Projects {
         html! {
             <ContextMenu icon="rectangle-stack" restore_focus=true {at} anchor={menu_anchor} prompt={prompt} on_close={link.callback(|()| Msg::Menu(None))}>
                 <menu-group>
-                    <MenuItem test="project-menu-open" disabled={open_blocked} title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}>
-                        <icon name="arrow-up-tray" class={class::MENU_GLYPH} aria-hidden="true" />{self.l10n.text("project-open")}
-                    </MenuItem>
-                    <MenuItem test="project-menu-rename" disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>
-                        <icon name="pencil-square" class={class::MENU_GLYPH} aria-hidden="true" />{self.l10n.text("project-menu-rename")}
-                    </MenuItem>
+                    <sockel::MenuItem
+                        testid="project-menu-open"
+                        disabled={open_blocked}
+                        title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })}
+                        onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}
+                        icon={html! { <icon name="arrow-up-tray" class={class::MENU_GLYPH} aria-hidden="true" /> }}
+                    >
+                        {self.l10n.text("project-open")}
+                    </sockel::MenuItem>
+                    <sockel::MenuItem
+                        testid="project-menu-rename"
+                        disabled={busy}
+                        onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}
+                        icon={html! { <icon name="pencil-square" class={class::MENU_GLYPH} aria-hidden="true" /> }}
+                    >
+                        {self.l10n.text("project-menu-rename")}
+                    </sockel::MenuItem>
                 </menu-group>
 
                 {move_to_rows(
@@ -653,9 +664,15 @@ impl Projects {
                 <separator />
 
                 <menu-group>
-                    <MenuItem test="project-menu-remove" danger=true disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmRemove(Some(id))])}>
-                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />{self.l10n.text("project-remove-action")}
-                    </MenuItem>
+                    <sockel::MenuItem
+                        testid="project-menu-remove"
+                        danger=true
+                        disabled={busy}
+                        onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmRemove(Some(id))])}
+                        icon={html! { <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" /> }}
+                    >
+                        {self.l10n.text("project-remove-action")}
+                    </sockel::MenuItem>
                 </menu-group>
             </ContextMenu>
         }

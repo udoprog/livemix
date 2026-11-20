@@ -336,22 +336,26 @@ impl Component for LibraryActivity {
                     <menu-group>
                         {for rows}
                         if import_count > 0 {
-                            <MenuItem test="library-import-failures" danger=true onclick={link.callback(move |_: MouseEvent| Msg::Report(Report::Imports(import_keys.clone())))}>
-                                <icon name="exclamation-triangle" class={class::MENU_GLYPH} />
-                                <span>{self.l10n.msg("library-import-failures", &args([("count", import_count)]))}</span>
-                            </MenuItem>
+                            <sockel::MenuItem
+                                testid="library-import-failures"
+                                danger=true
+                                onclick={link.callback(move |_: MouseEvent| Msg::Report(Report::Imports(import_keys.clone())))}
+                                icon={html! { <icon name="exclamation-triangle" class={class::MENU_GLYPH} /> }}
+                            >
+                                {self.l10n.msg("library-import-failures", &args([("count", import_count)]))}
+                            </sockel::MenuItem>
                         }
                     </menu-group>
                     if finished {
                         <separator />
-                        <MenuItem
-                            test="library-activity-dismiss"
+                        <sockel::MenuItem
+                            testid="library-activity-dismiss"
                             title={self.l10n.text("library-activity-clear-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Dismiss)}
+                            icon={html! { <icon name="check" class={class::MENU_GLYPH} aria-hidden="true" /> }}
                         >
-                            <icon name="check" class={class::MENU_GLYPH} aria-hidden="true" />
-                            <span>{self.l10n.text("library-activity-clear")}</span>
-                        </MenuItem>
+                            {self.l10n.text("library-activity-clear")}
+                        </sockel::MenuItem>
                     }
                 </ContextMenu>
             }

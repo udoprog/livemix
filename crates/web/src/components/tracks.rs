@@ -3843,12 +3843,12 @@ impl Tracks {
 
         let detached = html! {
             <menu-group>
-                <MenuItem
-                    test="track-pick-none"
+                <sockel::MenuItem
+                    testid="track-pick-none"
                     onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
                 >
                     {self.l10n.text("tracks-source-none")}
-                </MenuItem>
+                </sockel::MenuItem>
             </menu-group>
         };
 

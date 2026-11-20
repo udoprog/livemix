@@ -593,14 +593,14 @@ impl Tracks {
             let key = label.clone();
 
             html! {
-                <MenuItem
+                <sockel::MenuItem
                     {key}
-                    active={on}
-                    test="zoom-stop"
+                    class={classes!(on.then_some(class::ACTIVE))}
+                    testid="zoom-stop"
                     onclick={link.callback(move |_: MouseEvent| Msg::SetSpan(span))}
                 >
                     {label}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         });
 
@@ -613,15 +613,15 @@ impl Tracks {
             };
 
             html! {
-                <MenuItem
+                <sockel::MenuItem
                     key={key}
-                    active={on}
-                    test="zoom-focus"
-                    choice={key}
+                    class={classes!(on.then_some(class::ACTIVE))}
+                    testid="zoom-focus"
+                    data={vec![("data-choice", AttrValue::from(key))]}
                     onclick={link.callback(move |_: MouseEvent| Msg::SetZoomFocus(choice))}
                 >
                     {self.l10n.text(key)}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         });
 
@@ -636,12 +636,12 @@ impl Tracks {
                 <menu-group>
                     {for stops}
 
-                    <MenuItem
-                        test="zoom-fit"
+                    <sockel::MenuItem
+                        testid="zoom-fit"
                         onclick={link.callback(|_: MouseEvent| Msg::ZoomToFit)}
                     >
                         {self.l10n.text("tracks-zoom-fit")}
-                    </MenuItem>
+                    </sockel::MenuItem>
                 </menu-group>
 
                 <menu-label>{self.l10n.text("tracks-zoom-focus")}</menu-label>

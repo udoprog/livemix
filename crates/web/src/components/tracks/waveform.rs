@@ -370,18 +370,18 @@ impl Tracks {
             let on = held == Some(shape);
 
             html! {
-                <MenuItem
+                <sockel::MenuItem
                     key={shape.key()}
-                    active={on}
+                    class={classes!(on.then_some(class::ACTIVE))}
                     pressed={on}
-                    test="crossing-shape"
-                    shape={shape.key()}
+                    testid="crossing-shape"
+                    data={vec![("data-shape", AttrValue::from(shape.key()))]}
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::SetShape(snippet_id, part, shape, false)
                     })}
                 >
                     {self.l10n.text(shape_key(shape))}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         });
 
@@ -421,18 +421,18 @@ impl Tracks {
             let on = shape == choice;
 
             html! {
-                <MenuItem
+                <sockel::MenuItem
                     key={choice.key()}
-                    active={on}
+                    class={classes!(on.then_some(class::ACTIVE))}
                     pressed={on}
-                    test="fade-shape"
-                    shape={choice.key()}
+                    testid="fade-shape"
+                    data={vec![("data-shape", AttrValue::from(choice.key()))]}
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::SetShape(snippet_id, part, choice, true)
                     })}
                 >
                     {self.l10n.text(shape_key(choice))}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         });
 
@@ -447,14 +447,14 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::FadeMenu(None))}
             >
                 <menu-group>
-                    <MenuItem
-                        test="fade-reset"
+                    <sockel::MenuItem
+                        testid="fade-reset"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::ResetFade(snippet_id, part, tail)
                         })}
                     >
                         {self.l10n.text("tracks-fade-reset")}
-                    </MenuItem>
+                    </sockel::MenuItem>
                 </menu-group>
 
                 <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
