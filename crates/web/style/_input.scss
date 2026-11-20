@@ -331,7 +331,8 @@ block-row.livemix-choice-track {
 .livemix-form-field > toggle.sockel-button {
     @include soft-field;
 
-    gap: $padding + $padding-xs;
+    --button-gap: #{$padding + $padding-xs};
+    gap: var(--button-gap);
     padding: 0 $padding-lg + $padding-xs;
     font-size: $font-size-menu;
     font-weight: 500;

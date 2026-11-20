@@ -59,7 +59,7 @@
     }
 }
 
-:where(.sockel-button, toggle) > icon {
+:where(.sockel-button, .sockel-button-icon, toggle) > icon {
     flex: 0 0 auto;
     height: 1em;
 }
@@ -141,6 +141,10 @@ toggle.livemix-quiet {
 .sockel-button.sockel-quiet {
     flex: none;
     border-radius: $border-radius-lg;
+}
+
+.sockel-button.livemix-start {
+    justify-content: flex-start;
 }
 
 .sockel-button.sockel-quiet.livemix-row-press {

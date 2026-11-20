@@ -3,6 +3,7 @@
 //! component under the workspace.
 
 use api::SessionId;
+use sockel::{Button, ButtonVariant};
 use yew::prelude::*;
 
 use crate::class;
@@ -744,35 +745,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <span class={classes!(class::FILL, class::IDENTITY_NAME)}>{name}</span>
                 </MenuItem>
                 <span class={classes!(class::SEGMENTED, class::IDENTITY_ACTIONS)}>
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS)}
-                        data-test={words.configure_test}
+                    <Button
+                        class={class::IDENTITY_PRESS}
+                        icon={html! { <icon name="cog-6-tooth" /> }}
+                        testid={words.configure_test}
                         title={l10n.text(words.configure_hint)}
                         onclick={onconfigure}
-                    >
-                        <icon name="cog-6-tooth" />
-                    </button>
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS)}
-                        data-test={words.send_test}
+                    />
+                    <Button
+                        class={class::IDENTITY_PRESS}
+                        icon={html! { <icon name="arrow-right-on-rectangle" /> }}
+                        testid={words.send_test}
                         title={l10n.text(words.send_hint)}
-                        aria-haspopup="menu"
+                        haspopup="menu"
                         onclick={onsend}
-                    >
-                        <icon name="arrow-right-on-rectangle" />
-                    </button>
-                    <button
-                        ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, class::IDENTITY_PRESS)}
-                        data-test={words.forget_test}
+                    />
+                    <Button
+                        node_ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
+                        class={class::IDENTITY_PRESS}
+                        variant={ButtonVariant::Danger}
+                        icon={html! { <icon name="trash" /> }}
+                        testid={words.forget_test}
                         title={l10n.text(words.forget_hint)}
                         onclick={onforget}
-                    >
-                        <icon name="trash" />
-                    </button>
+                    />
                 </span>
             </menu-identity>
         }
@@ -1014,27 +1010,24 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                             <Swatch color={session.style.color} label={name.clone()} />
                             <span class={classes!(class::FILL, class::IDENTITY_NAME)}>{name.clone()}</span>
                         </span>
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS, dead, landed.then_some(sockel::class::PRIMARY))}
-                            data-test="session-copy-here"
+                        <Button
+                            class={classes!(class::IDENTITY_PRESS, dead)}
+                            variant={if landed { ButtonVariant::Primary } else { ButtonVariant::Secondary }}
+                            icon={html! { <icon name={if landed { "check" } else { "document-duplicate" }} /> }}
+                            testid="session-copy-here"
                             title={l10n.msg(
                                 if landed { "send-copied" } else { "send-copy" },
                                 &args([("session", name.to_string())]),
                             )}
                             onclick={onsend(true)}
-                        >
-                            <icon name={if landed { "check" } else { "document-duplicate" }} />
-                        </button>
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS, dead)}
-                            data-test="session-move-here"
+                        />
+                        <Button
+                            class={classes!(class::IDENTITY_PRESS, dead)}
+                            icon={html! { <icon name="arrow-right-on-rectangle" /> }}
+                            testid="session-move-here"
                             title={l10n.msg("send-move", &args([("session", name.to_string())]))}
                             onclick={onsend(false)}
-                        >
-                            <icon name="arrow-right-on-rectangle" />
-                        </button>
+                        />
                     </menu-identity>
                 }
             })

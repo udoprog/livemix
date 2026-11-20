@@ -1634,18 +1634,19 @@ impl Settings {
                     Some(html! { <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} /> }),
                     html! {
                         <>
-                            <button
-                                ref={self.sizes_anchor.clone()}
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
-                                aria-haspopup="menu"
-                                aria-expanded={sizes_open.to_string()}
-                                data-test="clock-size"
+                            <sockel::Button
+                                class={classes!(class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
+                                icon={html! { <icon name="chevron-down" /> }}
+                                trailing=true
+                                spread=true
+                                node_ref={self.sizes_anchor.clone()}
+                                haspopup="menu"
+                                expanded={sizes_open}
+                                testid="clock-size"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
                             >
-                                <span class={class::FILL}>{size_label}</span>
-                                <icon name="chevron-down" />
-                            </button>
+                                {size_label}
+                            </sockel::Button>
                             {sizes}
                         </>
                     },
@@ -1676,15 +1677,13 @@ impl Settings {
                 {enforce_why}
 
                 <div class={class::FORM_FIELD}>
-                    <button
-                        type="button"
-                        class={sockel::class::BUTTON}
+                    <sockel::Button
                         disabled={!can_apply}
                         title={self.l10n.text("clock-apply-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Force)}
                     >
                         {self.l10n.text("clock-apply")}
-                    </button>
+                    </sockel::Button>
 
                     {apply_why}
                 </div>
@@ -1882,16 +1881,14 @@ impl Settings {
             html! {
                 <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
                     <span class={class::FORM_READING} data-test="peers-own-key">{key.clone()}</span>
-                    <button
-                        type="button"
-                        class={sockel::class::BUTTON}
-                        data-test="peers-copy-key"
+                    <sockel::Button
+                        icon={html! { <icon name="clipboard-document" /> }}
+                        testid="peers-copy-key"
                         disabled={key.is_empty()}
                         onclick={link.callback(move |_: MouseEvent| Msg::CopyPeerKey)}
                     >
-                        <icon name="clipboard-document" aria-hidden="true" />
-                        <span>{self.l10n.text("peers-copy-key")}</span>
-                    </button>
+                        {self.l10n.text("peers-copy-key")}
+                    </sockel::Button>
                 </div>
             },
         );
@@ -1953,17 +1950,16 @@ impl Settings {
                 "peers-udp-host-hint",
                 html! {
                     <>
-                        <button
-                            ref={self.datagram_host_anchor.clone()}
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, class::FILL)}
-                            data-test="peers-udp-host"
+                        <sockel::Button
+                            class={classes!(class::FILL, class::START)}
+                            icon={html! { <icon name="globe-alt" /> }}
+                            node_ref={self.datagram_host_anchor.clone()}
+                            testid="peers-udp-host"
                             disabled={!udp_on}
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
                         >
-                            <icon name="globe-alt" aria-hidden="true" />
-                            <span class={classes!(class::FORM_READING, class::BTN_READING, class::FILL)}>{host}</span>
-                        </button>
+                            <span class={classes!(class::FORM_READING, class::BTN_READING)}>{host}</span>
+                        </sockel::Button>
                         {menu}
                     </>
                 },
@@ -1984,19 +1980,20 @@ impl Settings {
 
                 Callback::from(move |face: Face| {
                     html! {
-                        <button
-                            ref={face.anchor}
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
-                            aria-haspopup="menu"
-                            aria-expanded={face.open.to_string()}
-                            data-test="peers-jitter"
+                        <sockel::Button
+                            class={classes!(class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
+                            icon={html! { <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} /> }}
+                            trailing=true
+                            spread=true
+                            node_ref={face.anchor}
+                            haspopup="menu"
+                            expanded={face.open}
+                            testid="peers-jitter"
                             {disabled}
                             onclick={face.onclick}
                         >
-                            <span class={class::FILL}>{label.clone()}</span>
-                            <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} />
-                        </button>
+                            {label.clone()}
+                        </sockel::Button>
                     }
                 })
             };
@@ -2099,18 +2096,16 @@ impl Settings {
                         </div>
                     </div>
 
-                    <button
-                        ref={if armed { self.peer_anchor.clone() } else { Default::default() }}
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
-                        data-test="peer-remove"
+                    <sockel::Button
+                        class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                        icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                        node_ref={if armed { self.peer_anchor.clone() } else { Default::default() }}
+                        testid="peer-remove"
                         title={self.l10n.text("peers-remove")}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::ArmRemovePeer(Some(id))
                         })}
-                    >
-                        <icon name="trash" class={class::DANGER} />
-                    </button>
+                    />
 
                     {confirm}
                 </div>
@@ -2170,26 +2165,22 @@ impl Settings {
                             onchange={onkey}
                         />
 
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                            data-test="peer-add"
+                        <sockel::Button
+                            class={class::JOINED_PRESS}
+                            icon={html! { <icon name="check" class={classes!(ready.then_some(class::PRIMARY))} /> }}
+                            testid="peer-add"
                             disabled={!ready}
                             title={self.l10n.text("peers-add")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
-                        >
-                            <icon name="check" class={classes!(ready.then_some(class::PRIMARY))} />
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                            data-test="peer-add-cancel"
+                        <sockel::Button
+                            class={class::JOINED_PRESS}
+                            icon={html! { <icon name="x-mark" /> }}
+                            testid="peer-add-cancel"
                             title={self.l10n.text("peers-add-cancel")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(false))}
-                        >
-                            <icon name="x-mark" />
-                        </button>
+                        />
                     </span>
                 </div>
             }
@@ -2296,16 +2287,15 @@ impl Settings {
 
         let host_button = html! {
             <>
-                <button
-                    ref={self.host_anchor.clone()}
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, class::FILL)}
-                    data-test="server-host"
+                <sockel::Button
+                    class={classes!(class::FILL, class::START)}
+                    icon={html! { <icon name="globe-alt" /> }}
+                    node_ref={self.host_anchor.clone()}
+                    testid="server-host"
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
-                    <icon name="globe-alt" aria-hidden="true" />
-                    <span class={classes!(class::FORM_READING, class::BTN_READING, class::FILL)}>{bind.host.clone()}</span>
-                </button>
+                    <span class={classes!(class::FORM_READING, class::BTN_READING)}>{bind.host.clone()}</span>
+                </sockel::Button>
                 {host_menu}
             </>
         };
@@ -2393,15 +2383,14 @@ impl Settings {
             }),
             None if pending => Some(html! {
                 <>
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::PRIMARY)}
-                        data-test="server-apply"
+                    <sockel::Button
+                        variant={sockel::ButtonVariant::Primary}
+                        icon={html! { <icon name="arrow-path" /> }}
+                        testid="server-apply"
                         onclick={link.callback(|_: MouseEvent| Msg::ApplyRestart)}
                     >
-                        <icon name="arrow-path" aria-hidden="true" />
-                        <span>{self.l10n.text("server-apply")}</span>
-                    </button>
+                        {self.l10n.text("server-apply")}
+                    </sockel::Button>
                     <span class={class::FORM_HINT}>{self.follow_hint(ctx, &stored)}</span>
                 </>
             }),
@@ -2419,25 +2408,21 @@ impl Settings {
                 "server-logs-hint",
                 html! {
                     <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
-                        <button
-                            type="button"
-                            class={sockel::class::BUTTON}
-                            data-test="server-logs-copy"
+                        <sockel::Button
+                            icon={html! { <icon name="clipboard-document" /> }}
+                            testid="server-logs-copy"
                             title={path}
                             onclick={Callback::from(move |_: MouseEvent| crate::ui::copy(&copied))}
                         >
-                            <icon name="clipboard-document" aria-hidden="true" />
-                            <span>{self.l10n.text("server-logs-copy")}</span>
-                        </button>
-                        <button
-                            type="button"
-                            class={sockel::class::BUTTON}
-                            data-test="server-logs-open"
+                            {self.l10n.text("server-logs-copy")}
+                        </sockel::Button>
+                        <sockel::Button
+                            icon={html! { <icon name="folder-open" /> }}
+                            testid="server-logs-open"
                             onclick={link.callback(|_: MouseEvent| Msg::OpenLogs)}
                         >
-                            <icon name="folder-open" aria-hidden="true" />
-                            <span>{self.l10n.text("server-logs-open")}</span>
-                        </button>
+                            {self.l10n.text("server-logs-open")}
+                        </sockel::Button>
                     </div>
                 },
             )
@@ -2835,18 +2820,15 @@ impl Settings {
                     {onreset}
                     onchange={set.clone()}
                 >
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                        data-test={field.browse}
+                    <sockel::Button
+                        icon={html! { <icon name="folder-open" /> }}
+                        testid={field.browse}
                         title={self.l10n.text(field.browse)}
-                        aria-label={self.l10n.text(field.browse)}
-                        aria-haspopup="true"
-                        aria-expanded={field.browsing.to_string()}
+                        label={self.l10n.text(field.browse)}
+                        haspopup="true"
+                        expanded={field.browsing}
                         onclick={open}
-                    >
-                        <icon name="folder-open" />
-                    </button>
+                    />
                 </TextInput>
                 if field.browsing {
                     <FolderPicker
@@ -2938,31 +2920,27 @@ impl Settings {
                         placeholder={self.l10n.text("strip-template-untitled")}
                         onchange={link.callback(move |name| Msg::SetTemplateName(id, name))}
                     >
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, open.then_some(class::ACTIVE))}
-                            aria-pressed={open.to_string()}
-                            data-test="strip-template-open"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, open.then_some(class::ACTIVE))}
+                            icon={html! { <icon name="pencil-square" /> }}
+                            pressed={open}
+                            testid="strip-template-open"
                             title={self.l10n.text("strip-template-open")}
                             onclick={link.callback(move |_: MouseEvent| {
                                 Msg::OpenTemplate((!open).then_some(id))
                             })}
-                        >
-                            <icon name="pencil-square" />
-                        </button>
+                        />
 
-                        <button
-                            ref={if armed { self.template_anchor.clone() } else { Default::default() }}
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
-                            data-test="strip-template-remove"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                            icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                            node_ref={if armed { self.template_anchor.clone() } else { Default::default() }}
+                            testid="strip-template-remove"
                             title={self.l10n.text("strip-template-remove")}
                             onclick={link.callback(move |_: MouseEvent| {
                                 Msg::ArmRemoveTemplate(Some(id))
                             })}
-                        >
-                            <icon name="trash" class={class::DANGER} />
-                        </button>
+                        />
                     </TextInput>
 
                     {confirm}
@@ -3587,18 +3565,19 @@ impl Settings {
                     }),
                     html! {
                         <>
-                            <button
-                                ref={self.device_sizes_anchor.clone()}
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
-                                aria-haspopup="menu"
-                                aria-expanded={open.to_string()}
-                                data-test="clock-device-size"
+                            <sockel::Button
+                                class={classes!(class::VALUE_SELECT, class::FILL, class::SOFT_FIELD)}
+                                icon={html! { <icon name="chevron-down" /> }}
+                                trailing=true
+                                spread=true
+                                node_ref={self.device_sizes_anchor.clone()}
+                                haspopup="menu"
+                                expanded={open}
+                                testid="clock-device-size"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
                             >
-                                <span class={class::FILL}>{size_label}</span>
-                                <icon name="chevron-down" />
-                            </button>
+                                {size_label}
+                            </sockel::Button>
                             {menu}
                         </>
                     },

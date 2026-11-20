@@ -103,6 +103,7 @@ fn main() {
         .with("switch-thumb-inset", "3px")
         .with("button-radius", "3px")
         .with("button-gap", "0.5em")
+        .with("button-content-gap", "var(--button-gap, 0.5em)")
         .with("button-press-shade", "var(--press-color)")
         .with("button-transition", "(background-color 80ms ease, color 80ms ease)")
         .with("button-line-height", "inherit")
