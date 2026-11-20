@@ -146,14 +146,13 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
         )}
 
         if narrowed {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, class::FORM_WIDE)}
-                data-test="midi-range-whole"
+            <sockel::Button
+                class={class::FORM_WIDE}
+                testid="midi-range-whole"
                 onclick={on_whole}
             >
                 {l10n.text("midi-config-range-whole")}
-            </button>
+            </sockel::Button>
         }
         </>
     }

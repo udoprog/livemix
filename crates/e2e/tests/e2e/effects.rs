@@ -52,7 +52,7 @@ fn reading(key: &str) -> String {
 
 /// What one choice row reads.
 fn choice(key: &str) -> String {
-    format!("{} [data-test='{key}'] .livemix-fill", row(key))
+    format!("{} [data-test='{key}'] .sockel-button-label", row(key))
 }
 
 /// Type `typed` into a numeric row and wait for it to read `expect`.

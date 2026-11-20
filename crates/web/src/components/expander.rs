@@ -44,23 +44,24 @@ pub(crate) fn Expander(props: &Props) -> Html {
     let help = props.help.clone().map(|text| html! { <Help {text} /> });
 
     let toggle = html! {
-        <button
-            type="button"
-            class={classes!(sockel::class::BUTTON, class::EXPANDER_TOGGLE, sockel::class::QUIET)}
-            aria-expanded={props.open.to_string()}
-            data-test={toggle_test}
+        <sockel::Button
+            class={class::EXPANDER_TOGGLE}
+            variant={sockel::ButtonVariant::Quiet}
+            icon={html! {
+                <icon
+                    name={if props.open { "chevron-down" } else { "chevron-right" }}
+                    class={class::EXPANDER_TOGGLE_ICON}
+                />
+            }}
+            expanded={props.open}
+            testid={toggle_test}
             title={l10n.text(if props.open {
                 "expander-close"
             } else {
                 "expander-open"
             })}
             {onclick}
-        >
-            <icon
-                name={if props.open { "chevron-down" } else { "chevron-right" }}
-                class={class::EXPANDER_TOGGLE_ICON}
-            />
-        </button>
+        />
     };
 
     let head = SectionHead {

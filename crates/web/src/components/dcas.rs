@@ -161,15 +161,13 @@ impl Dcas {
                     <span class={class::DCA_CELL_NAME}>{name.clone()}</span>
                 </div>
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
-                    data-test="dca-unlink"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    icon={html! { <icon name="x-mark" class={class::DANGER} /> }}
+                    testid="dca-unlink"
                     title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                     {onclick}
-                >
-                    <icon name="x-mark" class={class::DANGER} />
-                </button>
+                />
             </div>
         }
     }

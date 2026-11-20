@@ -920,17 +920,14 @@ impl MidiMonitor {
                         <controllers::ControllerMeters controller={id} />
                     }
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                        data-test="midi-source-clear"
+                    <sockel::Button
+                        icon={html! { <icon name="trash" /> }}
+                        testid="midi-source-clear"
                         title={self.l10n.text("midi-monitor-clear-state-hint")}
                         onclick={ctx.link().callback(move |_: MouseEvent| {
                             Msg::ClearState(device)
                         })}
-                    >
-                        <icon name="trash" />
-                    </button>
+                    />
                 </div>
 
                 <div class={classes!(stack(Gap::Tight), class::MIDI_CONTROLS)}>{controls}</div>
@@ -991,18 +988,15 @@ impl MidiMonitor {
 
                 let detach = watched.then(|| {
                     html! {
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                            data-test="midi-devices-detach"
-                            data-port={id.to_string()}
+                        <sockel::Button
+                            icon={html! { <icon name="x-mark" /> }}
+                            testid="midi-devices-detach"
+                            data={vec![("data-port", AttrValue::from(id.to_string()))]}
                             title={self.l10n.text("midi-devices-detach-hint")}
                             onclick={ctx.link().callback(move |_: MouseEvent| {
                                 Msg::Detach(api::MidiWatchTarget::Port { id })
                             })}
-                        >
-                            <icon name="x-mark" />
-                        </button>
+                        />
                     }
                 });
 
@@ -1098,18 +1092,15 @@ impl MidiMonitor {
                             <span class={classes!(class::FORM_HINT, class::FILL)}>
                                 {self.l10n.text("midi-devices-listening")}
                             </span>
-                            <button
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                                data-test="midi-devices-detach"
-                                data-bus={id.to_string()}
+                            <sockel::Button
+                                icon={html! { <icon name="x-mark" /> }}
+                                testid="midi-devices-detach"
+                                data={vec![("data-bus", AttrValue::from(id.to_string()))]}
                                 title={self.l10n.text("midi-devices-detach-hint")}
                                 onclick={ctx.link().callback(move |_: MouseEvent| {
                                     Msg::Detach(api::MidiWatchTarget::Bus { id })
                                 })}
-                            >
-                                <icon name="x-mark" />
-                            </button>
+                            />
                         </div>
                     </div>
                 }

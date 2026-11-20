@@ -38,15 +38,14 @@ pub(crate) fn problem_mark(props: &Props) -> Html {
     });
 
     html! {
-        <button
-            type="button"
-            class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, props.class.clone())}
-            data-test={props.test.clone()}
+        <sockel::Button
+            class={props.class.clone()}
+            variant={sockel::ButtonVariant::Danger}
+            icon={html! { <icon name="exclamation-triangle" /> }}
+            testid={props.test.clone()}
             title={props.message.clone()}
-            aria-label={l10n.text(if props.history { "problem-mark-view-history" } else { "problem-mark-view-log" })}
+            label={l10n.text(if props.history { "problem-mark-view-history" } else { "problem-mark-view-log" })}
             {onclick}
-        >
-            <icon name="exclamation-triangle" />
-        </button>
+        />
     }
 }

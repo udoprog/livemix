@@ -404,26 +404,20 @@ impl MidiMappingConfig {
                                test="midi-config-address"
                                onchange={link.callback(Msg::TypeAddress)}
                            >
-                               <button
-                                   type="button"
-                                   class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                                   data-test="midi-config-copy"
+                               <sockel::Button
+                                   icon={html! { <icon name="clipboard-document" /> }}
+                                   testid="midi-config-copy"
                                    title={self.l10n.text("control-copy-address")}
                                    onclick={link.callback(|_: MouseEvent| Msg::Copy)}
-                               >
-                                   <icon name="clipboard-document" />
-                               </button>
+                               />
 
                                if window_of(address).is_some() {
-                                   <button
-                                       type="button"
-                                       class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                                       data-test="midi-config-show"
+                                   <sockel::Button
+                                       icon={html! { <icon name="arrow-top-right-on-square" /> }}
+                                       testid="midi-config-show"
                                        title={self.l10n.text("midi-config-show-hint")}
                                        onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
-                                   >
-                                       <icon name="arrow-top-right-on-square" />
-                                   </button>
+                                   />
                                }
                            </AddressField>
                        },

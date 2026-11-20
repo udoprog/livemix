@@ -120,8 +120,8 @@ pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
             }
             <input ref={input} class={class::INPUT_TEXT} type="text" data-test={props.field.clone()} aria-label={props.label.clone()} {placeholder} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
             <span class={class::SEGMENTED}>
-                <button type="submit" class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::PRIMARY, (!props.valid).then_some(class::DISABLED))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
-                <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test={props.cancel.clone()} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
+                <sockel::Button submit=true class={classes!((!props.valid).then_some(class::DISABLED))} variant={sockel::ButtonVariant::Primary} icon={html! { <icon name="check" /> }} disabled={!props.valid} testid={props.save.clone()} label={props.save_label.clone()} title={props.save_label.clone()} />
+                <sockel::Button icon={html! { <icon name="x-mark" /> }} testid={props.cancel.clone()} label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel} />
             </span>
             if let Some(problem) = &props.problem {
                 <p class={class::NAME_EDITOR_PROBLEM} role="alert" data-test={format!("{}-problem", props.test)}>{problem.clone()}</p>

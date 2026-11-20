@@ -739,6 +739,13 @@ toggle.livemix-segmented-row {
     }
 }
 
+.livemix-value-select-face {
+    display: flex;
+    align-items: center;
+    gap: var(--button-content-gap);
+    min-width: 0;
+}
+
 .livemix-address-field {
     position: relative;
     display: flex;

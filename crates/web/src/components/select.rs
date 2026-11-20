@@ -187,26 +187,45 @@ where
             onclick,
             anchor: anchor.clone(),
         }),
-        None => html! {
-            <button
-                ref={anchor.clone()}
-                type="button"
-                class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, props.fill.then_some(class::FILL), props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
-                style={props.style.clone()}
-                aria-label={props.aria_label.clone()}
-                aria-haspopup="menu"
-                aria-expanded={open.to_string()}
-                disabled={props.disabled}
-                data-control={props.address.map(|a| a.to_string())}
-                data-test={props.test.clone()}
-                title={props.prompt.clone()}
-                {onclick}
-            >
-                {current.and_then(|choice| choice.glyph.clone())}
-                <span class={class::FILL}>{current_label}</span>
-                <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} />
-            </button>
-        },
+        None => {
+            let face = match current.and_then(|choice| choice.glyph.clone()) {
+                Some(glyph) => html! {
+                    <span class={class::VALUE_SELECT_FACE}>
+                        {glyph}
+                        <span class={class::TRUNCATE}>{for current_label}</span>
+                    </span>
+                },
+                None => html! { {for current_label} },
+            };
+
+            // sockel's Button has no `style`: the attribute list carries it.
+            let attributes = [
+                props.style.clone().map(|style| ("style", style)),
+                props
+                    .address
+                    .map(|a| ("data-control", AttrValue::from(a.to_string()))),
+            ];
+
+            html! {
+                <sockel::Button
+                    class={classes!(class::VALUE_SELECT, props.fill.then_some(class::FILL), props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
+                    icon={html! { <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} /> }}
+                    trailing=true
+                    spread={props.fill}
+                    node_ref={anchor.clone()}
+                    label={props.aria_label.clone()}
+                    haspopup="menu"
+                    expanded={*open}
+                    disabled={props.disabled}
+                    data={attributes.into_iter().flatten().collect::<Vec<_>>()}
+                    testid={props.test.clone()}
+                    title={props.prompt.clone()}
+                    {onclick}
+                >
+                    {face}
+                </sockel::Button>
+            }
+        }
     };
 
     html! {

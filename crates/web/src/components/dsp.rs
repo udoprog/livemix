@@ -1213,15 +1213,14 @@ impl Dsp {
             .callback(move |_: MouseEvent| Msg::Configure(device.clone()));
 
         html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::EXPANDER_ACTION, sockel::class::QUIET)}
-                data-test="dsp-device-configure"
+            <sockel::Button
+                class={class::EXPANDER_ACTION}
+                variant={sockel::ButtonVariant::Quiet}
+                icon={html! { <icon name={WindowKind::Settings.icon()} class={class::EXPANDER_ACTION_ICON} /> }}
+                testid="dsp-device-configure"
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}
-            >
-                <icon name={WindowKind::Settings.icon()} class={class::EXPANDER_ACTION_ICON} />
-            </button>
+            />
         }
     }
 

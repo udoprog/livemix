@@ -71,7 +71,8 @@ menu-group {
     height: $soft-control-height;
     margin-top: $padding-xs;
     padding: 0 ($padding + $padding-xs);
-    gap: $padding + $padding-xs;
+    --button-gap: #{$padding + $padding-xs};
+    gap: var(--button-gap);
     border-radius: $border-radius-md;
 }
 

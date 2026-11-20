@@ -33,8 +33,7 @@ const PRESSURE_FIELD: &str =
     ".livemix-plugin-param[data-control$='/pressure'] .livemix-value-field";
 const CHANNEL_PICK: &str =
     ".livemix-plugin-param[data-control$='/midi-channel'] [data-test='midi-channel']";
-const CHANNEL_READING: &str =
-    ".livemix-plugin-param[data-control$='/midi-channel'] [data-test='midi-channel'] .livemix-fill";
+const CHANNEL_READING: &str = ".livemix-plugin-param[data-control$='/midi-channel'] [data-test='midi-channel'] .sockel-button-label";
 
 async fn add_input(driver: &TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;

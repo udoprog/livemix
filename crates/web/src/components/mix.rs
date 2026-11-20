@@ -688,21 +688,19 @@ impl Mix {
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
                 <menu-group class={class::SEGMENTED}>
-                    <button
-                        class={sockel::class::BUTTON}
-                        data-test="add-signal-audio"
+                    <sockel::Button
+                        testid="add-signal-audio"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Audio))}
                     >
                         {self.l10n.text("mix-add-signal-audio")}
-                    </button>
+                    </sockel::Button>
 
-                    <button
-                        class={sockel::class::BUTTON}
-                        data-test="add-signal-midi"
+                    <sockel::Button
+                        testid="add-signal-midi"
                         onclick={link.callback(move |_: MouseEvent| what.message(Signal::Midi))}
                     >
                         {self.l10n.text("mix-add-signal-midi")}
-                    </button>
+                    </sockel::Button>
                 </menu-group>
             </ContextMenu>
         }

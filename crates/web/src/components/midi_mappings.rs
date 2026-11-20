@@ -455,18 +455,17 @@ impl Component for MidiMappings {
                                 </span>
 
                                 if let Some(why) = self.deaf(&mapping) {
-                                    <button
-                                        type="button"
-                                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::MIDI_DEAF)}
-                                        data-test="midi-deaf"
+                                    <sockel::Button
+                                        class={class::MIDI_DEAF}
+                                        variant={sockel::ButtonVariant::Quiet}
+                                        icon={html! { <icon name="exclamation-triangle" class={class::DANGER} /> }}
+                                        testid="midi-deaf"
                                         title={self.l10n.text(why)}
                                         onclick={link.callback(move |_: MouseEvent| match unchosen {
                                             true => Msg::Configure(id),
                                             false => Msg::ShowController,
                                         })}
-                                    >
-                                        <icon name="exclamation-triangle" class={class::DANGER} />
-                                    </button>
+                                    />
                                 }
 
                                 <span class={class::JOINED_FACT} data-test="midi-listens">
@@ -506,26 +505,22 @@ impl Component for MidiMappings {
                             on_change={link.callback(move |on| Msg::SetEnabled(id, on))} />
                     </div>
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
+                    <sockel::Button
+                        class={class::JOINED_PRESS}
+                        icon={html! { <icon name="cog-6-tooth" /> }}
                         title={self.l10n.text("midi-configure-hint")}
-                        data-test="midi-configure"
+                        testid="midi-configure"
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                    >
-                        <icon name="cog-6-tooth" />
-                    </button>
+                    />
 
-                    <button
-                        ref={if armed { self.clear_anchor.clone() } else { Default::default() }}
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    <sockel::Button
+                        class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                        icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                        node_ref={if armed { self.clear_anchor.clone() } else { Default::default() }}
                         title={self.l10n.text("midi-clear-hint")}
-                        data-test="midi-clear"
+                        testid="midi-clear"
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
-                    >
-                        <icon name="trash" class={class::DANGER} />
-                    </button>
+                    />
 
                     {confirm}
                 </div>

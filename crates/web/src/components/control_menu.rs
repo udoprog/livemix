@@ -600,47 +600,39 @@ impl ControlMenu {
                                     </MenuItem>
 
                                     <span class={classes!(class::SEGMENTED, class::IDENTITY_ACTIONS)}>
-                                        <button
-                                            type="button"
-                                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::IDENTITY_PRESS)}
-                                            data-test="control-midi-mapping-open"
+                                        <sockel::Button
+                                            class={class::IDENTITY_PRESS}
+                                            icon={html! { <icon name="cog-6-tooth" /> }}
+                                            testid="control-midi-mapping-open"
                                             title={self.l10n.text("control-midi-mapping-open-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
                                                 Msg::OpenMapping(id)
                                             })}
-                                        >
-                                            <icon name="cog-6-tooth" aria-hidden="true" />
-                                        </button>
+                                        />
 
                                         if ranged {
-                                            <button
-                                                type="button"
-                                                class={classes!(sockel::class::BUTTON, class::IDENTITY_PRESS)}
-                                                data-test="control-midi-range"
+                                            <sockel::Button
+                                                class={class::IDENTITY_PRESS}
+                                                icon={html! { <icon name="arrows-pointing-out" /> }}
+                                                testid="control-midi-range"
                                                 title={self.l10n.text("control-midi-range-hint")}
                                                 onclick={link.callback(move |_: MouseEvent| {
                                                     Msg::EditRange(Some(id))
                                                 })}
-                                            >
-                                                <icon
-                                                    name="arrows-pointing-out"
-                                                    aria-hidden="true"
-                                                />
-                                            </button>
+                                            />
                                         }
 
-                                        <button
-                                            ref={if self.arm_clear == Some(id) { self.clear_anchor.clone() } else { Default::default() }}
-                                            type="button"
-                                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, class::IDENTITY_PRESS)}
-                                            data-test="control-midi-mapping-clear"
+                                        <sockel::Button
+                                            class={class::IDENTITY_PRESS}
+                                            variant={sockel::ButtonVariant::Danger}
+                                            icon={html! { <icon name="trash" /> }}
+                                            node_ref={if self.arm_clear == Some(id) { self.clear_anchor.clone() } else { Default::default() }}
+                                            testid="control-midi-mapping-clear"
                                             title={self.l10n.text("control-midi-mapping-clear-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
                                                 Msg::ArmClear(Some(id))
                                             })}
-                                        >
-                                            <icon name="trash" aria-hidden="true" />
-                                        </button>
+                                        />
                                     </span>
                                 </menu-identity>
                             }

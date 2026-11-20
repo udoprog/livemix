@@ -83,15 +83,13 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
             <span class={class::ACTIONS}>
                 {props.actions.clone()}
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::FILTER_BAR_CLEAR)}
-                    data-test={props.clear_test.clone()}
+                <sockel::Button
+                    class={class::FILTER_BAR_CLEAR}
+                    icon={html! { <icon name="backspace" /> }}
+                    testid={props.clear_test.clone()}
                     title={l10n.text("window-clear-filter")}
                     {onclick}
-                >
-                    <icon name="backspace" aria-hidden="true" />
-                </button>
+                />
             </span>
         </div>
     }

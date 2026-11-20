@@ -1261,18 +1261,16 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 {onkeydown}
             />
 
-            <button
-                ref={anchor.clone()}
-                type="button"
-                class={sockel::class::BUTTON}
-                data-test="address-field-open"
+            <sockel::Button
+                icon={html! { <icon name="cursor-arrow-rays" /> }}
+                node_ref={anchor.clone()}
+                testid="address-field-open"
                 disabled={props.disabled}
                 title={l10n.text("address-field-pick")}
                 onclick={toggle}
             >
-                <icon name="cursor-arrow-rays" />
-                <span>{l10n.text("address-field-pick-label")}</span>
-            </button>
+                {l10n.text("address-field-pick-label")}
+            </sockel::Button>
 
             {props.children.clone()}
         </span>

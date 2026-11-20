@@ -2226,15 +2226,14 @@ impl Component for App {
                                         icon="exclamation-triangle"
                                         text={self.l10n.text("protocol-mismatch")}
                                     >
-                                        <button
-                                            type="button"
-                                            class={classes!(sockel::class::BUTTON, class::APP_NOTICE_ACTION)}
-                                            data-test="protocol-reload"
+                                        <sockel::Button
+                                            class={class::APP_NOTICE_ACTION}
+                                            icon={html! { <icon name="arrow-path" /> }}
+                                            testid="protocol-reload"
                                             onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
                                         >
-                                            <icon name="arrow-path" aria-hidden="true" />
-                                            <span>{self.l10n.text("protocol-reload")}</span>
-                                        </button>
+                                            {self.l10n.text("protocol-reload")}
+                                        </sockel::Button>
                                     </Banner>
                                 }
                             </div>

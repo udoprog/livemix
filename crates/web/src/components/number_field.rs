@@ -311,16 +311,14 @@ where
         let nudge = nudge.clone();
 
         html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, props.soft.then_some(class::SOFT_FIELD), disabled.then_some(class::DISABLED))}
+            <sockel::Button
+                class={classes!(props.soft.then_some(class::SOFT_FIELD), disabled.then_some(class::DISABLED))}
+                icon={html! { <icon name={icon} /> }}
                 title={l10n.text(title)}
-                data-test={test}
+                testid={test}
                 {disabled}
                 onclick={Callback::from(move |_: MouseEvent| nudge.emit(up))}
-            >
-                <icon name={icon} />
-            </button>
+            />
         }
     };
 
