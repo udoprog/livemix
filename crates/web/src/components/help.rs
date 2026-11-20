@@ -237,27 +237,23 @@ pub(crate) fn Help(props: &Props) -> Html {
             <span class={class::SEGMENTED}>
                 <span class={classes!(class::HELP_HITS, class::FILL)} data-test="help-hits">{reading}</span>
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, hits.is_empty().then_some(class::DISABLED))}
-                    data-test="help-previous"
+                <sockel::Button
+                    class={classes!(hits.is_empty().then_some(class::DISABLED))}
+                    icon={html! { <icon name="arrow-up" /> }}
+                    testid="help-previous"
                     disabled={hits.is_empty()}
                     onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
                     title={l10n.text("help-previous")}
-                >
-                    <icon name="arrow-up" />
-                </button>
+                />
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, hits.is_empty().then_some(class::DISABLED))}
-                    data-test="help-forward"
+                <sockel::Button
+                    class={classes!(hits.is_empty().then_some(class::DISABLED))}
+                    icon={html! { <icon name="arrow-down" /> }}
+                    testid="help-forward"
                     disabled={hits.is_empty()}
                     onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
                     title={l10n.text("help-forward")}
-                >
-                    <icon name="arrow-down" />
-                </button>
+                />
             </span>
         };
 
@@ -275,16 +271,14 @@ pub(crate) fn Help(props: &Props) -> Html {
                         {onkeydown}
                     />
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, empty.then_some(class::DISABLED))}
-                        data-test="help-search-clear"
+                    <sockel::Button
+                        class={classes!(empty.then_some(class::DISABLED))}
+                        icon={html! { <icon name="backspace" /> }}
+                        testid="help-search-clear"
                         disabled={empty}
                         onclick={onclear}
                         title={l10n.text("help-search-clear")}
-                    >
-                        <icon name="backspace" />
-                    </button>
+                    />
                 </span>
 
                 if !empty {
@@ -330,41 +324,36 @@ pub(crate) fn Help(props: &Props) -> Html {
     let pager = (!props.asked && pages.len() > 1).then(|| {
         html! {
             <span class={class::SEGMENTED}>
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (index == 0).then_some(class::DISABLED))}
-                    data-test="help-back"
+                <sockel::Button
+                    class={classes!((index == 0).then_some(class::DISABLED))}
+                    icon={html! { <icon name="arrow-left" /> }}
+                    testid="help-back"
                     disabled={index == 0}
                     onclick={turn(index.saturating_sub(1))}
                     title={l10n.text("help-back")}
-                >
-                    <icon name="arrow-left" />
-                </button>
+                />
 
                 <span class={class::HELP_POSITION} data-test="help-position">
                     {format!("{}/{}", index + 1, pages.len())}
                 </span>
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (index + 1 == pages.len()).then_some(class::DISABLED))}
-                    data-test="help-next"
+                <sockel::Button
+                    class={classes!((index + 1 == pages.len()).then_some(class::DISABLED))}
+                    icon={html! { <icon name="arrow-right" /> }}
+                    testid="help-next"
                     disabled={index + 1 == pages.len()}
                     onclick={turn(index + 1)}
                     title={l10n.text("help-next")}
-                >
-                    <icon name="arrow-right" />
-                </button>
+                />
             </span>
         }
     });
 
     let done = (!props.asked).then(|| {
         html! {
-            <button type="button" class={sockel::class::BUTTON} data-test="help-done" onclick={ondone}>
-                <icon name="check" />
-                <span>{l10n.text("help-done")}</span>
-            </button>
+            <sockel::Button icon={html! { <icon name="check" /> }} testid="help-done" onclick={ondone}>
+                {l10n.text("help-done")}
+            </sockel::Button>
         }
     });
 
@@ -385,15 +374,12 @@ pub(crate) fn Help(props: &Props) -> Html {
                         <p class={class::HELP_KIND}>{l10n.text(page.kind.key())}</p>
                     </div>
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
-                        data-test="help-close"
+                    <sockel::Button
+                        icon={html! { <icon name="x-mark" /> }}
+                        testid="help-close"
                         onclick={onclose.clone()}
                         title={l10n.text("dismiss")}
-                    >
-                        <icon name="x-mark" />
-                    </button>
+                    />
                 </div>
 
                 <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::HELP_CONTENT, (!standing).then_some(class::FOLDED))}>
@@ -416,14 +402,14 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     {done}
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::PRIMARY, class::SOFT_FIELD)}
-                        data-test="help-later"
+                    <sockel::Button
+                        class={class::SOFT_FIELD}
+                        variant={sockel::ButtonVariant::Primary}
+                        testid="help-later"
                         onclick={onclose}
                     >
-                        <span>{l10n.text("help-later")}</span>
-                    </button>
+                        {l10n.text("help-later")}
+                    </sockel::Button>
                 </div>
             </div>
         </help-overlay>

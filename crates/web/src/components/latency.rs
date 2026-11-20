@@ -458,23 +458,21 @@ impl LatencyList {
                     test="latency-auto-delay" onclick={link.callback(move |_: MouseEvent| Msg::SetAutoDelay(id, !auto))}>
                     <icon name="clock" />
                 </InlineToggle>
-                <button
-                    ref={anchor}
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                    data-test="latency-policy"
-                    data-policy={match port.report_latency {
+                <sockel::Button
+                    node_ref={anchor}
+                    class={classes!(class::JOINED_PRESS)}
+                    icon={html! { <icon name={policy_icon(port.report_latency)} /> }}
+                    testid="latency-policy"
+                    data={vec![("data-policy", AttrValue::from(match port.report_latency {
                         None => "follow",
                         Some(true) => "on",
                         Some(false) => "off",
-                    }}
+                    }))]}
                     title={policy}
-                    aria-haspopup="menu"
-                    aria-expanded={open.to_string()}
+                    haspopup="menu"
+                    expanded={open}
                     onclick={link.callback(move |_: MouseEvent| Msg::Policy((!open).then_some(id)))}
-                >
-                    <icon name={policy_icon(port.report_latency)} />
-                </button>
+                />
                 {self.settings_press(id)}
             </div>
         }
@@ -565,17 +563,15 @@ impl LatencyList {
         let open_windows = self.open_windows.clone();
 
         html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                data-test="latency-settings"
+            <sockel::Button
+                class={classes!(class::JOINED_PRESS)}
+                icon={html! { <icon name="cog-6-tooth" /> }}
+                testid="latency-settings"
                 title={self.l10n.text("latency-settings-hint")}
                 onclick={Callback::from(move |_: MouseEvent| {
                     open_windows.edit(ConfigTarget::Port(id));
                 })}
-            >
-                <icon name="cog-6-tooth" />
-            </button>
+            />
         }
     }
 

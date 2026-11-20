@@ -563,15 +563,13 @@ pub(super) fn scalar(
 /// The press that leaves `what` holding nothing.
 pub(super) fn clear_press(l10n: &Phrases, what: String, onclick: Callback<MouseEvent>) -> Html {
     html! {
-        <button
-            type="button"
-            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-            data-test="raw-clear"
+        <sockel::Button
+            class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+            icon={html! { <icon name="backspace" /> }}
+            testid="raw-clear"
             title={l10n.msg("raw-clear-hint", &args([("key", what)]))}
             {onclick}
-        >
-            <icon name="backspace" />
-        </button>
+        />
     }
 }
 
@@ -667,35 +665,29 @@ impl Form<'_> {
 
                     let presses = html! {
                         <>
-                            <button
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-                                data-test="raw-form-up"
+                            <sockel::Button
+                                class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+                                icon={html! { <icon name="arrow-up" /> }}
+                                testid="raw-form-up"
                                 disabled={at == 0}
                                 title={self.l10n.text("raw-form-up-hint")}
                                 onclick={self.send(path, Edit::Swap(at.saturating_sub(1)))}
-                            >
-                                <icon name="arrow-up" />
-                            </button>
-                            <button
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-                                data-test="raw-form-down"
+                            />
+                            <sockel::Button
+                                class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+                                icon={html! { <icon name="arrow-down" /> }}
+                                testid="raw-form-down"
                                 disabled={at + 1 >= count}
                                 title={self.l10n.text("raw-form-down-hint")}
                                 onclick={self.send(path, Edit::Swap(at))}
-                            >
-                                <icon name="arrow-down" />
-                            </button>
-                            <button
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS)}
-                                data-test="raw-form-remove"
+                            />
+                            <sockel::Button
+                                class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS)}
+                                icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                                testid="raw-form-remove"
                                 title={self.l10n.text("raw-form-remove-hint")}
                                 onclick={self.send(path, Edit::Remove(at))}
-                            >
-                                <icon name="trash" class={class::DANGER} />
-                            </button>
+                            />
                         </>
                     };
 

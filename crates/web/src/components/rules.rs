@@ -735,15 +735,15 @@ impl Rules {
                         <span class={class::RULES_WIRE_DEVICE}>{name}</span>
                         <span class={classes!(class::RULES_WIRE_TEXT, class::FILL)} data-test="rule-wire-text">{text}</span>
                         if !wired.is_empty() {
-                            <button
-                                type="button"
-                                class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::RULES_REMAP)}
+                            <sockel::Button
+                                class={class::RULES_REMAP}
+                                variant={sockel::ButtonVariant::Quiet}
                                 title={self.l10n.text("rules-remap-hint")}
-                                data-test="rule-remap"
+                                testid="rule-remap"
                                 onclick={onremap}
                             >
                                 {self.l10n.text("rules-remap")}
-                            </button>
+                            </sockel::Button>
                         }
                     </div>
                 }
@@ -1127,25 +1127,27 @@ impl Rules {
             };
 
             html! {
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::RULES_DETAIL, (count == Some(0)).then_some(class::NONE))}
-                    aria-expanded={open.to_string()}
+                <sockel::Button
+                    class={classes!(class::RULES_DETAIL, (count == Some(0)).then_some(class::NONE))}
+                    variant={sockel::ButtonVariant::Quiet}
+                    icon={html! {
+                        <icon
+                            name={if open { "chevron-down" } else { "chevron-right" }}
+                            class={class::RULES_DETAIL_ICON}
+                        />
+                    }}
+                    trailing=true
+                    expanded={open}
                     disabled={count.is_none()}
                     {title}
-                    data-test="rule-detail"
-                    data-count={count.map(|count| count.to_string())}
+                    testid="rule-detail"
+                    data={count.map(|count| ("data-count", AttrValue::from(count.to_string()))).into_iter().collect::<Vec<_>>()}
                     onclick={ontoggle}
                 >
                     if let Some(count) = count {
-                        <span>{count}</span>
+                        {count}
                     }
-                    <icon
-                        name={if open { "chevron-down" } else { "chevron-right" }}
-                        class={class::RULES_DETAIL_ICON}
-                        aria-hidden="true"
-                    />
-                </button>
+                </sockel::Button>
             }
         };
 
@@ -1189,27 +1191,25 @@ impl Rules {
         };
 
         let reapply = html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, (enabled && failed).then_some(class::WANTED))}
+            <sockel::Button
+                class={classes!(class::ROW_PRESS, class::RULES_ACTION, (enabled && failed).then_some(class::WANTED))}
+                variant={sockel::ButtonVariant::Quiet}
+                icon={html! { <icon name="arrow-path" /> }}
                 title={self.l10n.text("rules-reapply-hint")}
-                data-test="rule-reapply"
+                testid="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
-            >
-                <icon name="arrow-path" />
-            </button>
+            />
         };
 
         let remove = html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER, sockel::class::QUIET, class::ROW_PRESS, class::RULES_ACTION, links_itself.then_some(class::WANTED))}
+            <sockel::Button
+                class={classes!(sockel::class::DANGER, class::ROW_PRESS, class::RULES_ACTION, links_itself.then_some(class::WANTED))}
+                variant={sockel::ButtonVariant::Quiet}
+                icon={html! { <icon name="trash" /> }}
                 title={self.l10n.text("rules-remove-hint")}
-                data-test="rule-remove"
+                testid="rule-remove"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
-            >
-                <icon name="trash" />
-            </button>
+            />
         };
 
         html! {

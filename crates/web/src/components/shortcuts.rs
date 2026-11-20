@@ -787,16 +787,14 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
                     {oninput}
                 />
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, empty.then_some(class::DISABLED))}
-                    data-test="shortcuts-search-clear"
+                <sockel::Button
+                    class={classes!(empty.then_some(class::DISABLED))}
+                    icon={html! { <icon name="backspace" /> }}
+                    testid="shortcuts-search-clear"
                     disabled={empty}
                     title={l10n.text("shortcuts-search-clear")}
                     onclick={onclear}
-                >
-                    <icon name="backspace" />
-                </button>
+                />
             </span>
 
             <EntityTable

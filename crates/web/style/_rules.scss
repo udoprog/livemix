@@ -107,7 +107,7 @@
 }
 
 .sockel-button.sockel-quiet.livemix-rules-detail {
-    gap: $padding-xs;
+    --button-gap: #{$padding-xs};
     height: $row-press-height;
     min-height: $row-press-height;
     min-width: $row-press-height;

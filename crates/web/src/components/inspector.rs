@@ -413,17 +413,14 @@ impl Inspector {
                         data-test="inspector-filter"
                         {oninput} />
 
-                    <button
-                        ref={self.wire.clone()}
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON)}
+                    <sockel::Button
+                        node_ref={self.wire.clone()}
+                        icon={html! { <icon name="link" /> }}
                         disabled={!armed}
                         title={self.l10n.text("inspector-wire")}
-                        data-test="inspector-wire"
+                        testid="inspector-wire"
                         onclick={onwire}
-                    >
-                        <icon name="link" />
-                    </button>
+                    />
                 </div>
             },
             None,

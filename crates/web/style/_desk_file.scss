@@ -28,7 +28,7 @@
 .sockel-button.livemix-desk-file-undo {
     @include soft-field;
 
-    gap: $padding;
+    --button-gap: #{$padding};
     padding: 0 $padding-lg;
     font-size: $font-size-menu;
     font-weight: 500;

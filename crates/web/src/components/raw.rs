@@ -673,17 +673,15 @@ impl Raw {
             let disabled = json && !shape.typeable;
 
             html! {
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS, json.then_some(class::ACTIVE), disabled.then_some(class::DISABLED))}
-                    aria-pressed={json.to_string()}
-                    data-test="raw-mode"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS, class::RAW_PRESS, json.then_some(class::ACTIVE), disabled.then_some(class::DISABLED))}
+                    icon={html! { <icon name="code-bracket" /> }}
+                    pressed={json}
+                    testid="raw-mode"
                     {disabled}
                     title={self.l10n.text(if json { "raw-typed-hint" } else { "raw-json-hint" })}
                     onclick={link.callback(move |_: MouseEvent| Msg::Mode(key))}
-                >
-                    <icon name="code-bracket" />
-                </button>
+                />
             }
         });
 
@@ -717,67 +715,55 @@ impl Raw {
                     {mode}
 
                     if shape.is_none() || (json && structured.is_some()) {
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, class::JOINED_PRESS, class::RAW_PRESS, expanded.then_some(class::ACTIVE))}
-                            aria-pressed={expanded.to_string()}
-                            data-test="raw-expand"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, class::RAW_PRESS, expanded.then_some(class::ACTIVE))}
+                            icon={html! { <icon name={if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }} /> }}
+                            pressed={expanded}
+                            testid="raw-expand"
                             title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
-                        >
-                            <icon
-                                name={if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }}
-                            />
-                        </button>
+                        />
                     }
 
                     if conflict {
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-                            data-test="raw-accept"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+                            icon={html! { <icon name="arrow-down-tray" /> }}
+                            testid="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
-                        >
-                            <icon name="arrow-down-tray" />
-                        </button>
+                        />
 
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-                            data-test="raw-override"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+                            icon={html! { <icon name="arrow-up-tray" /> }}
+                            testid="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
-                        >
-                            <icon name="arrow-up-tray" />
-                        </button>
+                        />
                     }
 
                     if settable {
-                        <button
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::RAW_PRESS)}
-                            data-test="raw-save"
+                        <sockel::Button
+                            class={classes!(class::JOINED_PRESS, class::RAW_PRESS)}
+                            icon={html! { <icon name="check" class={classes!(savable.then_some(class::PRIMARY))} /> }}
+                            testid="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Save(key))}
-                        >
-                            <icon name="check" class={classes!(savable.then_some(class::PRIMARY))} />
-                        </button>
+                        />
                     }
 
                     if let Some(removal) = removal {
-                        <button
-                            ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
-                            type="button"
-                            class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS, armed.then_some(class::ACTIVE))}
-                            aria-pressed={armed.to_string()}
-                            data-test="raw-remove"
+                        <sockel::Button
+                            node_ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
+                            class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER, class::RAW_PRESS, armed.then_some(class::ACTIVE))}
+                            icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                            pressed={armed}
+                            testid="raw-remove"
                             title={self.l10n.msg(removal_hint(removal), &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(key)))}
-                        >
-                            <icon name="trash" class={class::DANGER} />
-                        </button>
+                        />
                     }
                 </div>
 

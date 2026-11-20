@@ -12,15 +12,13 @@ pub(crate) fn reset_button(
     onclick: Callback<MouseEvent>,
 ) -> Html {
     html! {
-        <button
-            type="button"
-            class={classes!(sockel::class::BUTTON, sockel::class::ICON, empty.then_some(class::DISABLED))}
-            aria-disabled={empty.then_some("true")}
-            data-test={test}
+        <sockel::Button
+            class={classes!(empty.then_some(class::DISABLED))}
+            icon={html! { <icon name="backspace" /> }}
+            unavailable={empty}
+            testid={test}
             {title}
             {onclick}
-        >
-            <icon name="backspace" />
-        </button>
+        />
     }
 }

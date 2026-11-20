@@ -120,14 +120,13 @@ fn error_card(
         <div class={classes!(class::ERROR_CARD, class::DESK_FILE_ERROR)} role="alert" data-test={format!("{test}-error")}>
             <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
             <span class={class::ERROR_CARD_TEXT} title={message.clone()}>{message}</span>
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, class::ERROR_CARD_ACTION)}
-                data-test={format!("{test}-error-action")}
+            <sockel::Button
+                class={classes!(class::ERROR_CARD_ACTION)}
+                testid={format!("{test}-error-action")}
                 {onclick}
             >
                 {action}
-            </button>
+            </sockel::Button>
         </div>
     }
 }
@@ -250,17 +249,16 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                     {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
                 <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
-                        data-test="desk-export-save"
+                    <sockel::Button
+                        class={classes!(class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
+                        icon={html! { <icon name="arrow-down-tray" /> }}
+                        testid="desk-export-save"
                         title={l10n.text("desk-export-save-hint")}
                         {disabled}
                         onclick={export}
                     >
-                        <icon name="arrow-down-tray" aria-hidden="true" />
-                        <span>{l10n.text("desk-export-save")}</span>
-                    </button>
+                        {l10n.text("desk-export-save")}
+                    </sockel::Button>
                 </div>
             </>
         }
@@ -355,26 +353,24 @@ fn undo_body(
                 </span>
             </div>
             <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
-                    data-test="desk-import-undo"
+                <sockel::Button
+                    class={classes!(class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
+                    icon={html! { <icon name="arrow-uturn-left" /> }}
+                    testid="desk-import-undo"
                     title={l10n.text("desk-import-undo-hint")}
                     {disabled}
                     onclick={onundo}
                 >
-                    <icon name="arrow-uturn-left" aria-hidden="true" />
-                    <span>{l10n.text("desk-import-undo")}</span>
-                </button>
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, class::DESK_FILE_GO)}
-                    data-test="desk-import-finish"
+                    {l10n.text("desk-import-undo")}
+                </sockel::Button>
+                <sockel::Button
+                    class={classes!(class::DESK_FILE_GO)}
+                    icon={html! { <icon name="check" /> }}
+                    testid="desk-import-finish"
                     onclick={ondone}
                 >
-                    <icon name="check" aria-hidden="true" />
-                    <span>{l10n.text("desk-import-finish")}</span>
-                </button>
+                    {l10n.text("desk-import-finish")}
+                </sockel::Button>
             </div>
         </>
     }
@@ -508,14 +504,13 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
         let from_mixer = props.mixer.is_some();
 
         let replace = html! {
-            <button
-                type="button"
+            <sockel::Button
                 class={classes!(
-                    sockel::class::BUTTON,
                     if from_mixer { class::DESK_FILE_GO } else { class::DESK_FILE_REPLACE },
                     disabled.then_some(class::DISABLED),
                 )}
-                data-test="desk-import-replace"
+                icon={html! { <icon name="arrow-path" /> }}
+                testid="desk-import-replace"
                 title={l10n.text(if from_mixer {
                     "mix-import-replace-hint"
                 } else {
@@ -524,27 +519,24 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                 {disabled}
                 onclick={import(DeskImportMode::Replace)}
             >
-                <icon name="arrow-path" aria-hidden="true" />
-                <span>{l10n.text("desk-import-replace")}</span>
-            </button>
+                {l10n.text("desk-import-replace")}
+            </sockel::Button>
         };
 
         let add = html! {
-            <button
-                type="button"
+            <sockel::Button
                 class={classes!(
-                    sockel::class::BUTTON,
                     if from_mixer { class::DESK_FILE_ADD } else { class::DESK_FILE_GO },
                     disabled.then_some(class::DISABLED),
                 )}
-                data-test="desk-import-add"
+                icon={html! { <icon name="plus" /> }}
+                testid="desk-import-add"
                 title={l10n.text("desk-import-add-hint")}
                 {disabled}
                 onclick={import(DeskImportMode::Add)}
             >
-                <icon name="plus" aria-hidden="true" />
-                <span>{l10n.text("desk-import-add")}</span>
-            </button>
+                {l10n.text("desk-import-add")}
+            </sockel::Button>
         };
 
         let (first, last) = if from_mixer {

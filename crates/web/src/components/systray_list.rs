@@ -73,37 +73,31 @@ pub(crate) fn SystrayList() -> Html {
                     }
                 </div>
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                    data-test="systray-up"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS)}
+                    icon={html! { <icon name="chevron-up" /> }}
+                    testid="systray-up"
                     disabled={at == 0}
                     title={l10n.text("systray-up")}
                     onclick={shift(-1)}
-                >
-                    <icon name="chevron-up" />
-                </button>
+                />
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                    data-test="systray-down"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS)}
+                    icon={html! { <icon name="chevron-down" /> }}
+                    testid="systray-down"
                     disabled={at == last}
                     title={l10n.text("systray-down")}
                     onclick={shift(1)}
-                >
-                    <icon name="chevron-down" />
-                </button>
+                />
 
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
-                    data-test="systray-remove"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    icon={html! { <icon name="x-mark" class={class::DANGER} /> }}
+                    testid="systray-remove"
                     title={l10n.msg("systray-remove", &args([("name", name.to_string())]))}
                     onclick={onremove}
-                >
-                    <icon name="x-mark" class={class::DANGER} />
-                </button>
+                />
             </div>
         }
     });
@@ -145,26 +139,22 @@ pub(crate) fn SystrayList() -> Html {
                     test="systray-address"
                     onchange={ontype}
                 >
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                        data-test="systray-pin"
+                    <sockel::Button
+                        class={classes!(class::JOINED_PRESS)}
+                        icon={html! { <icon name="check" class={classes!(ready.then_some(class::PRIMARY))} /> }}
+                        testid="systray-pin"
                         disabled={!ready}
                         title={l10n.text("systray-pin")}
                         onclick={onpin}
-                    >
-                        <icon name="check" class={classes!(ready.then_some(class::PRIMARY))} />
-                    </button>
+                    />
 
-                    <button
-                        type="button"
-                        class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                        data-test="systray-pin-cancel"
+                    <sockel::Button
+                        class={classes!(class::JOINED_PRESS)}
+                        icon={html! { <icon name="x-mark" /> }}
+                        testid="systray-pin-cancel"
                         title={l10n.text("systray-pin-cancel")}
                         onclick={oncancel}
-                    >
-                        <icon name="x-mark" />
-                    </button>
+                    />
                 </AddressField>
             </div>
         }

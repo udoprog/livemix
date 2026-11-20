@@ -735,10 +735,10 @@ impl Controllers {
         let open_windows = self.open_windows.clone();
 
         Some(html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                data-test={test}
+            <sockel::Button
+                class={classes!(class::JOINED_PRESS)}
+                icon={html! { <icon name="exclamation-triangle" class={class::DANGER} /> }}
+                testid={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
                     open_windows.show_routing(RoutingFilter::wiring(
@@ -749,9 +749,7 @@ impl Controllers {
                         Some(RoutingSignal::Midi),
                     ));
                 })}
-            >
-                <icon name="exclamation-triangle" class={class::DANGER} />
-            </button>
+            />
         })
     }
 
@@ -870,10 +868,10 @@ impl Controllers {
                         "controller-wire-out",
                     )}
                 }
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                    data-test="controller-mappings"
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS)}
+                    icon={html! { <icon name="link" /> }}
+                    testid="controller-mappings"
                     title={self.l10n.text("controllers-mappings-hint")}
                     onclick={
                         let open_windows = self.open_windows.clone();
@@ -882,28 +880,22 @@ impl Controllers {
                             open_windows.show(WindowKind::Midi(Some(id)));
                         })
                     }
-                >
-                    <icon name="link" />
-                </button>
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS)}
-                    data-test="controller-config"
+                />
+                <sockel::Button
+                    class={classes!(class::JOINED_PRESS)}
+                    icon={html! { <icon name="cog-6-tooth" /> }}
+                    testid="controller-config"
                     title={self.l10n.text("controllers-config-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                >
-                    <icon name="cog-6-tooth" />
-                </button>
-                <button
-                    ref={anchor}
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
-                    data-test="controller-remove"
+                />
+                <sockel::Button
+                    node_ref={anchor}
+                    class={classes!(class::JOINED_PRESS, class::JOINED_PRESS_DANGER)}
+                    icon={html! { <icon name="trash" class={class::DANGER} /> }}
+                    testid="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
-                >
-                    <icon name="trash" class={class::DANGER} />
-                </button>
+                />
 
                 {confirm}
             </div>
