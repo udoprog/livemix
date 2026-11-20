@@ -1522,7 +1522,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 
     // A danger row's glyph waits for the hand before it turns red.
     let glyph = driver
-        .find_one_by("[data-test='config-remove'] > icon.livemix-menu-glyph.livemix-danger")
+        .find_one_by("[data-test='config-remove'] icon.livemix-menu-glyph.livemix-danger")
         .await?;
     let ink = driver.computed(&glyph, "", "--icon-color").await?;
     let hint = driver.computed(&glyph, "", "--hint-color").await?;
@@ -1540,7 +1540,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
             async || {
                 let glyph = driver
                     .find_one_by(
-                        "[data-test='config-remove'] > icon.livemix-menu-glyph.livemix-danger",
+                        "[data-test='config-remove'] icon.livemix-menu-glyph.livemix-danger",
                     )
                     .await?;
                 let ink = driver.computed(&glyph, "", "--icon-color").await?;
