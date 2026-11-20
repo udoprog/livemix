@@ -431,6 +431,7 @@ impl WindowManager {
                     stack(Gap::None),
                     class::WINDOW_MAXIMIZED,
                     dragging.then_some(class::WINDOW_DRAGGING),
+                    self.narrowed_behind(&ui).then_some(class::WINDOW_BEHIND),
                 ),
                 None,
             )

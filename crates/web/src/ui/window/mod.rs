@@ -1629,6 +1629,18 @@ impl WindowManager {
         !ui.floating && !ui.maximized && ui.dock.width_index().is_some() && self.narrowed()
     }
 
+    /// Whether a side window drawn over the centre for a narrow workspace is
+    /// put away, because a window in the centre was brought forward after it,
+    /// as opening one from the window menu does.
+    fn narrowed_behind(&self, ui: &WinUi) -> bool {
+        self.shown_narrowed(ui)
+            && self
+                .docked_stacks(DockSide::Center, None)
+                .iter()
+                .flatten()
+                .any(|id| self.ui(*id).z > ui.z)
+    }
+
     /// The window showing in a stack, which is whichever of them was last
     /// brought forward.
     fn front_of(&self, stack: &[api::WindowId]) -> Option<api::WindowId> {

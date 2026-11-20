@@ -373,6 +373,7 @@ impl Keyboard {
 
                 <NumberSelect
                     soft=false
+                    fill=false
                     current={usize::from(self.voices.channel()) + FIRST_CHANNEL}
                     options={CHANNELS.to_vec()}
                     min={FIRST_CHANNEL}
@@ -385,6 +386,7 @@ impl Keyboard {
 
                 <NumberSelect
                     soft=false
+                    fill=false
                     current={self.velocity}
                     options={VELOCITIES.to_vec()}
                     min={1}

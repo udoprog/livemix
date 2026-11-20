@@ -27,6 +27,9 @@ pub(crate) struct Props {
     /// Draw the button as a soft field. See [`Select`].
     #[prop_or(true)]
     pub(crate) soft: bool,
+    /// Grow into the room beside it. See [`Select`].
+    #[prop_or(true)]
+    pub(crate) fill: bool,
 }
 
 #[function_component]
@@ -59,6 +62,7 @@ pub(crate) fn NumberSelect(props: &Props) -> Html {
             test={props.test.clone()}
             menu_headed={props.menu_headed}
             soft={props.soft}
+            fill={props.fill}
             custom={Some(custom)}
         />
     }

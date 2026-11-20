@@ -378,6 +378,7 @@ e2e::harness! {
         the_toolbar_shows_what_the_appearance_page_says,
         the_toolbar_fits_a_phone_narrow_page,
         a_side_window_opens_maximized_on_a_phone_narrow_page,
+        a_centre_window_opened_on_a_phone_narrow_page_comes_to_the_front,
         the_settings_pages_stand_open_when_there_is_room,
         the_rail_offers_exactly_the_pages_the_suite_presses,
         an_opened_window_lands_in_the_centre_or_on_the_right,

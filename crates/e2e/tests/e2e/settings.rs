@@ -2105,6 +2105,58 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
     Ok(())
 }
 
+/// **On a phone-narrow page a window opened from the menu comes to the
+/// front**, even when it lives in the centre under a side window drawn
+/// maximized over it: the side window is put away, and choosing it from the
+/// menu again brings it back.
+#[tracing::instrument(skip_all)]
+pub async fn a_centre_window_opened_on_a_phone_narrow_page_comes_to_the_front(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WINDOW: &str = "[data-window='settings']";
+    const TRACKS: &str = "[data-window='tracks']";
+    const TRACKS_ENTRY: &str = "toolbar-tracks";
+
+    driver.wait_page("page-mix").await?;
+
+    let page = driver.find_one_by("html").await?;
+    driver
+        .set_style(&page, "width", &format!("{PHONE}px"))
+        .await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver
+        .wait_count(&format!("{WINDOW}.livemix-window-maximized"), 1)
+        .await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(TRACKS, 1).await?;
+    driver
+        .wait_count(&format!("{WINDOW}.livemix-window-behind"), 1)
+        .await?;
+
+    let tracks = driver.find_one_by(TRACKS).await?.rect().await?;
+
+    ensure!(
+        tracks.width > 0.0 && tracks.height > 0.0,
+        "the tracks window came out {}x{}",
+        tracks.width,
+        tracks.height
+    );
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver
+        .wait_count(&format!("{WINDOW}.livemix-window-behind"), 0)
+        .await?;
+    driver
+        .wait_count(&format!("{WINDOW}.livemix-window-maximized"), 1)
+        .await?;
+
+    driver.set_style(&page, "width", "").await?;
+    Ok(())
+}
+
 /// The catalogue of keys and gestures: the whole list, one search field, and
 /// the line that stands where nothing matches.
 pub(crate) const SHORTCUTS_PAGE: &str = "shortcuts";

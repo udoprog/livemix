@@ -1078,7 +1078,7 @@ fn ruler_ticks(width: f64) -> usize {
         return MAX_TICKS;
     }
 
-    ((width / PER_TICK) as usize).clamp(2, MAX_TICKS)
+    ((width / PER_TICK) as usize).clamp(1, MAX_TICKS)
 }
 
 /// The most readings a ruler is ever given.
@@ -4521,7 +4521,8 @@ mod tests {
         assert_eq!(ruler_ticks(0.0), MAX_TICKS, "unmeasured draws the full set");
         assert_eq!(ruler_ticks(-1.0), MAX_TICKS, "and so does nonsense");
 
-        assert_eq!(ruler_ticks(60.0), 2, "never fewer than two");
+        assert_eq!(ruler_ticks(60.0), 1, "one stretch where two would overlap");
+        assert_eq!(ruler_ticks(200.0), 2);
         assert_eq!(ruler_ticks(400.0), 4);
         assert_eq!(ruler_ticks(4_000.0), MAX_TICKS, "never more than ten");
 

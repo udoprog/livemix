@@ -119,6 +119,10 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     /// menu or a bar rather than a form.
     #[prop_or(true)]
     pub(crate) soft: bool,
+    /// Grow the button into the room beside it; off where it should keep the
+    /// width of its answer, as in a bar with a spacer.
+    #[prop_or(true)]
+    pub(crate) fill: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
     /// Custom properties for the field, such as the colour of what it holds.
@@ -187,7 +191,7 @@ where
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, class::FILL, props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
+                class={classes!(sockel::class::BUTTON, class::VALUE_SELECT, props.fill.then_some(class::FILL), props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
                 style={props.style.clone()}
                 aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"

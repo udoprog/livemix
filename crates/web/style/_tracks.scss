@@ -5,7 +5,7 @@
 
 @layer components {
 @mixin tracks-head-columns {
-    grid-template-columns: minmax(0, var(--head-width, $tracks-head-width)) 1fr;
+    grid-template-columns: minmax(0, min(var(--head-width, #{$tracks-head-width}), #{$tracks-head-share})) 1fr;
 }
 
 .livemix-tracks {
