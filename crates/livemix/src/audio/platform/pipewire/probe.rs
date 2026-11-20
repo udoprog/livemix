@@ -1945,7 +1945,9 @@ fn clicks(dump: &Dump, through: (&str, &str)) -> Result<Heard> {
 
     let bytes = std::fs::read(&recorded)?;
     let frames = bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|frame| {
             let left = f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
             let right = f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]);

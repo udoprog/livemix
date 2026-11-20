@@ -2123,7 +2123,9 @@ mod tests {
         let (source, listener) = (PluginId::new(1), PluginId::new(2));
         let feed = 1u8;
 
-        let cases: &[((usize, usize), &[(usize, usize)])] = &[
+        type Case<'a> = ((usize, usize), &'a [(usize, usize)]);
+
+        let cases: &[Case] = &[
             ((1, 2), &[(0, 1)]),
             ((1, 2), &[(0, 0)]),
             ((1, 2), &[(0, 0), (0, 1)]),

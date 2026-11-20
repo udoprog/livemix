@@ -279,8 +279,8 @@ mod tests {
             ),
             None
         );
-        assert!(state.remove_session(missing) == false);
-        assert!(state.remove_session(api::SessionId::DEFAULT) == false);
+        assert!(!state.remove_session(missing));
+        assert!(!state.remove_session(api::SessionId::DEFAULT));
         assert!(state.remove_session(session));
     }
 }

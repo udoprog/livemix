@@ -6467,6 +6467,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::needless_borrows_for_generic_args,
+        reason = "decoding through `&mut cursor` advances it past the payload, which the test asserts; passing the slice by value would copy it"
+    )]
     fn a_json_cursor_decodes_a_tagged_sample_target() {
         let expected = SampleTarget::Port { id: PortId::new(7) };
         let next = SampleTarget::Bus { id: BusId::new(8) };
@@ -6493,6 +6497,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::needless_borrows_for_generic_args,
+        reason = "decoding through `&mut cursor` advances it past the payload, which the test asserts; passing the slice by value would copy it"
+    )]
     fn a_json_cursor_decodes_a_tagged_realtime_state() {
         let expected = Realtime::Rtkit;
         let next = Realtime::Normal;

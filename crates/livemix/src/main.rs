@@ -154,50 +154,6 @@ fn wait_restart_parent(reader: &mut impl Read) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod restart_tests {
-    use super::wait_restart_parent;
-    use std::io;
-    use std::sync::mpsc;
-    use std::thread;
-
-    struct Gate(mpsc::Receiver<()>);
-    impl io::Read for Gate {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            match self.0.recv() {
-                Ok(()) if !buffer.is_empty() => {
-                    buffer[0] = 0;
-                    Ok(1)
-                }
-                Ok(()) | Err(_) => Ok(0),
-            }
-        }
-    }
-
-    #[test]
-    fn restart_wait_gate_blocks_until_parent_closes() {
-        let (gate_tx, gate_rx) = mpsc::channel();
-        let (done_tx, done_rx) = mpsc::channel();
-        let join = thread::spawn(move || {
-            let result = wait_restart_parent(&mut Gate(gate_rx));
-            done_tx.send(result).unwrap();
-        });
-        assert!(
-            done_rx
-                .recv_timeout(std::time::Duration::from_millis(20))
-                .is_err()
-        );
-        drop(gate_tx);
-        assert!(
-            done_rx
-                .recv_timeout(std::time::Duration::from_secs(1))
-                .unwrap()
-                .is_ok()
-        );
-        join.join().unwrap();
-    }
-}
-
 /// Replace this process with a fresh copy of the executable.
 #[cfg(unix)]
 fn restart(exe: &Path) -> Result<()> {
@@ -475,5 +431,49 @@ fn web_url(addr: SocketAddr) -> String {
         ip if ip.is_unspecified() => format!("http://localhost:{port}"),
         IpAddr::V4(ip) => format!("http://{ip}:{port}"),
         IpAddr::V6(ip) => format!("http://[{ip}]:{port}"),
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::wait_restart_parent;
+    use std::io;
+    use std::sync::mpsc;
+    use std::thread;
+
+    struct Gate(mpsc::Receiver<()>);
+    impl io::Read for Gate {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.0.recv() {
+                Ok(()) if !buffer.is_empty() => {
+                    buffer[0] = 0;
+                    Ok(1)
+                }
+                Ok(()) | Err(_) => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn restart_wait_gate_blocks_until_parent_closes() {
+        let (gate_tx, gate_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let join = thread::spawn(move || {
+            let result = wait_restart_parent(&mut Gate(gate_rx));
+            done_tx.send(result).unwrap();
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(20))
+                .is_err()
+        );
+        drop(gate_tx);
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .is_ok()
+        );
+        join.join().unwrap();
     }
 }

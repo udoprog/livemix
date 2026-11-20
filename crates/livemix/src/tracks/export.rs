@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn an_absolute_override_is_not_within_it() {
         let dir = Path::new("/tracks");
-        assert!(!within(dir, &dir.join("/etc/passwd")));
+        assert!(!within(dir, Path::new("/etc/passwd")));
     }
 
     /// **A file-backed render leaves nothing behind when there is nothing to

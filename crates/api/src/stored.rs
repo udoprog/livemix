@@ -302,12 +302,7 @@ mod tests {
         }
 
         fn survives(what: &str, original: Address) {
-            survives_a_column(
-                what,
-                original,
-                |value| crate::value_of(value),
-                |value| value.decode(),
-            );
+            survives_a_column(what, original, crate::value_of, |value| value.decode());
         }
 
         survives(
@@ -391,12 +386,7 @@ mod tests {
         ];
 
         for (what, address) in cases {
-            survives_a_column(
-                what,
-                address,
-                |value| crate::value_of(value),
-                |value| value.decode(),
-            );
+            survives_a_column(what, address, crate::value_of, |value| value.decode());
         }
     }
 }

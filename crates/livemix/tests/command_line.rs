@@ -31,7 +31,7 @@ fn seed_empty_session(path: &Path, session_id: u64) {
         .open(path)
         .expect("a desk to add a session to");
 
-    db.execute(&format!("INSERT INTO sessions (id) VALUES ({session_id})"))
+    db.execute(format!("INSERT INTO sessions (id) VALUES ({session_id})"))
         .expect("adding a session that holds nothing");
 }
 

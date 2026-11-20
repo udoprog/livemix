@@ -1577,6 +1577,15 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
         });
 }
 
+/// A task that is stopped when the run that started it ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1864,14 +1873,5 @@ mod tests {
             Some(AudioRestart::FIRST * 2),
             "a backend that fell over immediately carries on where it left off"
         );
-    }
-}
-
-/// A task that is stopped when the run that started it ends.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }

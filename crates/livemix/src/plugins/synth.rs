@@ -1174,8 +1174,6 @@ mod tests {
             &mut Levels::default(),
         );
 
-        drop(blocks);
-
         left
     }
 
@@ -1229,7 +1227,9 @@ mod tests {
 
     #[test]
     fn the_hoisted_render_is_bit_identical_to_stepping_every_voice_each_frame() {
-        let script: [(usize, &[(usize, &[u8])]); 6] = [
+        type Step<'a> = (usize, &'a [(usize, &'a [u8])]);
+
+        let script: [Step; 6] = [
             (
                 512,
                 &[
@@ -1645,8 +1645,6 @@ mod tests {
             &mut Levels::default(),
         );
 
-        drop(blocks);
-
         let before = left[..384].iter().fold(0.0f32, |p, s| p.max(s.abs()));
         let after = left[384..].iter().fold(0.0f32, |p, s| p.max(s.abs()));
 
@@ -1674,8 +1672,6 @@ mod tests {
             &ctx,
             &mut Levels::default(),
         );
-
-        drop(blocks);
 
         assert!(
             left.iter().all(|&s| s == 0.5),

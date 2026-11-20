@@ -142,7 +142,7 @@ impl Rig {
         for _ in 0..blocks {
             self.notes.begin();
 
-            if self.phase % 400 == 0 {
+            if self.phase.is_multiple_of(400) {
                 for note in [60u8, 64, 67] {
                     self.notes.push(Event {
                         offset: 0,

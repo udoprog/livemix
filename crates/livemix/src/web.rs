@@ -6552,8 +6552,7 @@ mod tests {
             "/definitely/missing/livemix",
             std::iter::empty::<std::ffi::OsString>(),
         )
-        .err()
-        .expect("missing executable must refuse");
+        .expect_err("missing executable must refuse");
         assert!(!error.to_string().is_empty());
     }
 
@@ -7208,19 +7207,20 @@ mod tests {
             "and the take reads as removed, not as playing"
         );
 
-        let tracks = state.tracks().lock();
-        let still_there = tracks
-            .get(&track_id)
-            .expect("the lane")
-            .snippets
-            .get(&snippet_id)
-            .expect("the take is untouched by a removal, not retired off its lane");
-        assert_eq!(
-            still_there.recording_id(),
-            recording_id,
-            "the take still names the removed recording"
-        );
-        drop(tracks);
+        {
+            let tracks = state.tracks().lock();
+            let still_there = tracks
+                .get(&track_id)
+                .expect("the lane")
+                .snippets
+                .get(&snippet_id)
+                .expect("the take is untouched by a removal, not retired off its lane");
+            assert_eq!(
+                still_there.recording_id(),
+                recording_id,
+                "the take still names the removed recording"
+            );
+        }
 
         let listed = crate::tracks::retired::list(
             &*memory,
@@ -7264,20 +7264,21 @@ mod tests {
             "restored, so no longer retired"
         );
 
-        let tracks = state.tracks().lock();
-        assert_eq!(tracks.len(), 1);
-        assert_eq!(
-            tracks
-                .get(&track_id)
-                .expect("the lane")
-                .snippets
-                .get(&snippet_id)
-                .expect("still the same take")
-                .recording_id(),
-            recording_id,
-            "the restore fixed the existing take rather than making a new one"
-        );
-        drop(tracks);
+        {
+            let tracks = state.tracks().lock();
+            assert_eq!(tracks.len(), 1);
+            assert_eq!(
+                tracks
+                    .get(&track_id)
+                    .expect("the lane")
+                    .snippets
+                    .get(&snippet_id)
+                    .expect("still the same take")
+                    .recording_id(),
+                recording_id,
+                "the restore fixed the existing take rather than making a new one"
+            );
+        }
 
         // A startup retirement of a file this desk holds no row for is
         // restored onto a fresh recording id.  The history entry must follow

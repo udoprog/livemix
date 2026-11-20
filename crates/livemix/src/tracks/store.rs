@@ -3241,7 +3241,7 @@ mod tests {
             .live_peaks(snippet, file::PEAK_BUCKET, 0, 4)
             .expect("live peaks while recording");
         assert!(
-            max.iter().any(|&peak| peak == 0.25),
+            max.contains(&0.25),
             "the waveform grows while it records: {max:?}"
         );
 

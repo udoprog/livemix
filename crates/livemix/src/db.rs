@@ -7721,7 +7721,7 @@ mod tests {
             c.execute("DELETE FROM snippet_config WHERE key = 'parts'")?;
             c.execute("INSERT INTO snippet_config SELECT id, 'offset', '64' FROM snippets")?;
             c.execute("INSERT INTO snippet_config SELECT id, 'len', '4800' FROM snippets")?;
-            c.execute(&format!("INSERT INTO snippet_config SELECT id, 'part[0].recording', '\"{recording_id}\"' FROM snippets"))?;
+            c.execute(format!("INSERT INTO snippet_config SELECT id, 'part[0].recording', '\"{recording_id}\"' FROM snippets"))?;
             c.execute("INSERT INTO snippet_config SELECT id, 'part[0].len', '4800' FROM snippets")?;
         }
         assert!(db.load().await?.tracks[&track_id].snippets.is_empty());

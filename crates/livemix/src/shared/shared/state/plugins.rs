@@ -1180,8 +1180,8 @@ mod tests {
             .iter()
             .map(|plugin| (plugin.id, plugin.staged.take().is_some()))
             .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(moved[&delay], true, "across the fader");
-        assert_eq!(moved[&eq], false, "left where it was");
+        assert!(moved[&delay], "across the fader");
+        assert!(!moved[&eq], "left where it was");
     }
 
     #[test]

@@ -7561,7 +7561,7 @@ mod tests {
             let split = state.history_blob().unwrap();
             storage.fail_write(&path);
             assert!(!history_press(&state, redo).await);
-            assert_eq!(storage.writes(), [path.clone()]);
+            assert_eq!(storage.writes(), std::slice::from_ref(&path));
             assert_eq!(state.history_blob().unwrap(), split);
             assert!(
                 history_press(&state, redo).await,

@@ -1622,7 +1622,9 @@ fn a_strip_key_between_widths_renders_the_drawn_channels() {
         _ => Kind::Stereo,
     };
 
-    let cases: &[((usize, usize), &[(usize, usize)])] = &[
+    type Case<'a> = ((usize, usize), &'a [(usize, usize)]);
+
+    let cases: &[Case] = &[
         ((1, 2), &[(0, 1)]),
         ((1, 2), &[(0, 0)]),
         ((1, 2), &[(0, 0), (0, 1)]),
@@ -2486,10 +2488,10 @@ fn soloed_sends_use_their_map_and_actual_fader_balance_stage() {
                     } else {
                         mapped
                     };
-                    for channel in 0..2 {
+                    for (channel, level) in expected.into_iter().enumerate() {
                         assert_eq!(
                             rig.published(1, channel),
-                            &[expected[channel]; 64],
+                            &[level; 64],
                             "{map:?}/{insertion:?}/disabled={disabled}/muted={source_muted}"
                         );
                         if insertion.is_post_fader() {
@@ -9210,8 +9212,8 @@ fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
 /// **This asks every plugin at rest, and the synthesizer is the one whose
 /// answer moves with what it is doing rather than with how it is set.** What it
 /// owes is the release of whatever it is holding, so with nothing played it
-/// owes nothing and belongs below with the plugins that shape rather than hold
-/// - see `a_synthesizer_rings_out_when_the_keyboard_that_fed_it_goes` for the
+/// owes nothing and belongs below with the plugins that shape rather than hold;
+/// see `a_synthesizer_rings_out_when_the_keyboard_that_fed_it_goes` for the
 /// other half.
 #[test]
 fn only_a_delay_line_holds_audio_worth_ringing_out() {

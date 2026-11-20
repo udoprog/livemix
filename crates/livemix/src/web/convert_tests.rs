@@ -209,15 +209,17 @@ async fn a_conversion_reports_progress_up_to_its_total() {
     .0;
     assert!(response.converted, "{:?}", response.refusal);
 
-    let seen = seen.lock();
-    assert!(seen.len() > 4, "{seen:?}");
-    assert!(seen.iter().all(|&(_, total)| total == 40_000), "{seen:?}");
-    assert!(
-        seen.windows(2).all(|pair| pair[0].0 <= pair[1].0),
-        "{seen:?}"
-    );
-    assert!(seen.iter().any(|&(done, _)| done == 20_000), "{seen:?}");
-    assert_eq!(seen.last(), Some(&(40_000, 40_000)));
+    {
+        let seen = seen.lock();
+        assert!(seen.len() > 4, "{seen:?}");
+        assert!(seen.iter().all(|&(_, total)| total == 40_000), "{seen:?}");
+        assert!(
+            seen.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+            "{seen:?}"
+        );
+        assert!(seen.iter().any(|&(done, _)| done == 20_000), "{seen:?}");
+        assert_eq!(seen.last(), Some(&(40_000, 40_000)));
+    }
 
     let (shared, _memory, id, _) = desk(20_000);
     let cache = crate::tracks::peaks::Cache::default();

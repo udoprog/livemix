@@ -238,7 +238,12 @@ fn live_take_player_preserves_channels_across_ring_wraps() {
                 finished: false
             }
         );
-        assert!(out.chunks_exact(2).all(|frame| frame == [level, -level]));
+        assert!(
+            out.as_chunks::<2>()
+                .0
+                .iter()
+                .all(|frame| *frame == [level, -level])
+        );
     }
 }
 

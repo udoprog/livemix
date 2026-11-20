@@ -31,6 +31,9 @@ const MIDI_CONTROL: u32 = 2;
 /// A builtin's stored parameters, as `StoredPlugin` holds them.
 type Settings = BTreeMap<ConfigKey, Value>;
 
+/// A plugin of a chain: its kind, settings, keys, ports and whether it is engaged.
+type ChainPlugin = (PluginKind, Settings, Vec<PluginKey>, ChainPorts, bool);
+
 /// Parse descriptor keys into the map a stored plugin carries.
 // Invalid fixture keys must fail the test/benchmark instead of changing its inputs.
 pub(crate) fn values(settings: &[(&str, Value)]) -> Settings {
@@ -1261,17 +1264,7 @@ impl Rig {
     /// keys, ports and whether it is engaged, in the order they run. The
     /// plugins are numbered from 9 000 in that order, which is what a key off
     /// one of them names.
-    pub fn attach_chain(
-        &mut self,
-        target: Target,
-        plugins: Vec<(
-            PluginKind,
-            BTreeMap<ConfigKey, Value>,
-            Vec<PluginKey>,
-            ChainPorts,
-            bool,
-        )>,
-    ) {
+    pub fn attach_chain(&mut self, target: Target, plugins: Vec<ChainPlugin>) {
         let chain = plugins
             .into_iter()
             .enumerate()
@@ -2142,10 +2135,10 @@ impl Builder {
                 format,
             );
 
-            if self.midi_outputs.contains(&index) {
-                if let Some(c) = mixer.outputs[slot].channels.get_mut(kind.channels()) {
-                    c.format = Some(Format::Midi);
-                }
+            if self.midi_outputs.contains(&index)
+                && let Some(c) = mixer.outputs[slot].channels.get_mut(kind.channels())
+            {
+                c.format = Some(Format::Midi);
             }
 
             for channel in 0..channels {

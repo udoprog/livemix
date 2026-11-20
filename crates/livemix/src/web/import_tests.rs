@@ -13,10 +13,10 @@ impl Stream for Chunks {
 
     fn poll_next(mut self: Pin<&mut Self>, _: &mut PollContext<'_>) -> Poll<Option<Self::Item>> {
         let chunk = self.chunks.pop_front();
-        if chunk.is_none() {
-            if let Some(f) = self.before_end.take() {
-                f();
-            }
+        if chunk.is_none()
+            && let Some(f) = self.before_end.take()
+        {
+            f();
         }
         Poll::Ready(chunk)
     }
