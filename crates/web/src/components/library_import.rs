@@ -234,9 +234,7 @@ impl Component for LibraryImport {
         html! {
             <div class={stack(Gap::Snug)} data-test="library-import-from-view">
                 <div class={class::BROWSE_HEAD}>
-                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS)} data-test="library-import-from-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)}>
-                        <icon name="arrow-left" />
-                    </button>
+                    <sockel::Button class={class::ROW_PRESS} variant={sockel::ButtonVariant::Quiet} icon={html! { <icon name="arrow-left" /> }} testid="library-import-from-back" title={self.l10n.text("library-removed-back")} label={self.l10n.text("library-removed-back")} onclick={link.callback(|_: MouseEvent| Msg::Back)} />
                     <icon name="arrow-down-on-square" class={class::ROW_GLYPH} aria-hidden="true" />
                     <strong class={class::BROWSE_HEAD_TITLE}>{title}</strong>
                 </div>

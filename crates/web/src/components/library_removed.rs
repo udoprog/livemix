@@ -444,12 +444,8 @@ impl Component for LibraryRemoved {
                             copy_test="library-removed-copy-path"
                             reveal_test="library-removed-reveal"
                         />
-                        <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
-                            <icon name="arrow-uturn-left" />
-                        </button>
-                        <button type="button" tabindex="0" ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::DANGER)} data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
-                            <icon name="x-circle" />
-                        </button>
+                        <sockel::Button icon={html! { <icon name="arrow-uturn-left" /> }} testid="library-removed-restore" title={restore_label.clone()} label={restore_label} onclick={restore} />
+                        <sockel::Button tabindex="0" node_ref={self.row_anchors.get(&key).cloned().unwrap_or_default()} variant={sockel::ButtonVariant::Danger} icon={html! { <icon name="x-circle" /> }} testid="library-removed-delete" data={vec![("data-file", AttrValue::from(file.clone()))]} title={self.l10n.text("retired-remove-action")} label={self.l10n.text("retired-remove-action")} onclick={delete} />
                     </span>
                 </div>
             }
@@ -458,17 +454,14 @@ impl Component for LibraryRemoved {
         html! {
             <div class={classes!(stack(Gap::Snug), class::LIBRARY_REMOVED)} data-test="library-removed">
                 <div class={classes!(class::BROWSE_HEAD, class::TRAILING)}>
-                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, sockel::class::QUIET, class::ROW_PRESS)} data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
-                        <icon name="arrow-left" />
-                    </button>
+                    <sockel::Button class={class::ROW_PRESS} variant={sockel::ButtonVariant::Quiet} icon={html! { <icon name="arrow-left" /> }} testid="library-removed-back" title={self.l10n.text("library-removed-back")} label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())} />
                     <icon name="trash" class={class::LIBRARY_REMOVED_GLYPH} aria-hidden="true" />
                     <strong class={class::LIBRARY_REMOVED_TITLE}>{self.l10n.text("library-removed")}</strong>
                     <span class={class::FOLDER_COUNT}>{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" tabindex="0" ref={self.anchor.clone()} class={classes!(sockel::class::BUTTON, sockel::class::QUIET, sockel::class::DANGER, class::BAR_ACTION)} data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
-                            <icon name="x-circle" />
-                            <span>{self.l10n.text("library-removed-empty")}</span>
-                        </button>
+                        <sockel::Button tabindex="0" node_ref={self.anchor.clone()} class={classes!(sockel::class::QUIET, class::BAR_ACTION)} variant={sockel::ButtonVariant::Danger} icon={html! { <icon name="x-circle" /> }} testid="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                            {self.l10n.text("library-removed-empty")}
+                        </sockel::Button>
                     }
                 </div>
                 <p class={class::LIBRARY_REMOVED_HINT}>{self.l10n.text("library-removed-hint")}</p>

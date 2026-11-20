@@ -266,7 +266,8 @@ menu.livemix-page-menu.livemix-folder-picker-places {
     @include soft-field;
     @include soft-lit;
 
-    gap: $padding;
+    --button-gap: #{$padding};
+    gap: var(--button-gap);
     max-width: 100%;
     padding: 0 $padding-lg;
     font-size: $font-size-menu;

@@ -219,17 +219,16 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             </div>
             </div>
             <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)}>
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, class::FOLDER_PICKER_CHOOSE, path.is_none().then_some(class::DISABLED))}
-                data-test={format!("{test}-choose")}
+            <sockel::Button
+                class={classes!(class::FOLDER_PICKER_CHOOSE, path.is_none().then_some(class::DISABLED))}
+                icon={html! { <icon name="check" /> }}
+                testid={format!("{test}-choose")}
                 disabled={path.is_none()}
                 title={path.clone()}
                 onclick={onchoose}
             >
-                <icon name="check" />
                 <span class={class::FOLDER_PICKER_CHOOSE_NAME}>{l10n.msg("folder-picker-choose", &args([("name", if folder.is_empty() { "/" } else { folder_leaf(&folder) })]))}</span>
-            </button>
+            </sockel::Button>
             </div>
         </Dialog>
     }

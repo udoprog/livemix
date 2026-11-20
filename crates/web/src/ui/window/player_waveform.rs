@@ -802,17 +802,15 @@ impl WindowManager {
                       msg: fn() -> WaveMsg| {
             let label = self.l10n.text(label);
             html! {
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (!on).then_some(class::DISABLED))}
+                <sockel::Button
+                    class={classes!((!on).then_some(class::DISABLED))}
+                    icon={html! { <icon {name} /> }}
                     disabled={!on}
                     title={label.clone()}
-                    aria-label={label}
-                    data-test={test}
+                    label={label}
+                    testid={test}
                     onclick={ctx.link().callback(move |_: web_sys::MouseEvent| Msg::PlayerWave(msg()))}
-                >
-                    <icon {name} />
-                </button>
+                />
             }
         };
 
@@ -823,18 +821,16 @@ impl WindowManager {
                 {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
                 {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, sockel::class::ICON, (!ready).then_some(class::DISABLED))}
+                <sockel::Button
+                    class={classes!((!ready).then_some(class::DISABLED))}
+                    icon={html! { <icon name="viewfinder-circle" /> }}
                     disabled={!ready}
-                    aria-pressed={waveform.follow.to_string()}
+                    pressed={waveform.follow}
                     title={follow.clone()}
-                    aria-label={follow}
-                    data-test="take-player-follow"
+                    label={follow}
+                    testid="take-player-follow"
                     onclick={ctx.link().callback(|_: web_sys::MouseEvent| Msg::PlayerWave(WaveMsg::ToggleFollow))}
-                >
-                    <icon name="viewfinder-circle" />
-                </button>
+                />
             </div>
         }
     }

@@ -1008,9 +1008,7 @@ impl WindowManager {
             let off = to.is_none() || loading;
             let label = self.l10n.text(key);
             html! {
-                <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, off.then_some(class::DISABLED))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
-                    {player_icon(icon, false)}
-                </button>
+                <sockel::Button class={classes!(off.then_some(class::DISABLED))} icon={player_icon(icon, false)} disabled={off} testid={test} title={label.clone()} label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))} />
             }
         };
         let onkeydown = link.batch_callback(move |e: KeyboardEvent| {

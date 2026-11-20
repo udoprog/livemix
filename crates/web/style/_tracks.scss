@@ -280,7 +280,8 @@
 
 .sockel-button.livemix-lane-silent {
     flex: none;
-    gap: $text-gap-sm;
+    --button-gap: #{$text-gap-sm};
+    gap: var(--button-gap);
     height: $compact-press-height;
     min-height: $compact-press-height;
     padding: 0 $padding-xs;

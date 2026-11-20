@@ -592,9 +592,7 @@ impl Projects {
                         }
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_MODIFIED)} data-test="project-modified" title={when(project.saved, self.l10n.text("library-when-unknown"))}>{when_short(project.saved, &self.l10n)}</span>
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="project-lanes" title={detail}>{project.tracks}</span>
-                        <button ref={open_anchor.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::QUIET, class::ROW_PRESS, class::REVEAL, open_blocked.then_some(class::DISABLED))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
-                            {busy_icon("arrow-up-tray", busy)}
-                        </button>
+                        <sockel::Button node_ref={open_anchor.clone()} class={classes!(class::ROW_PRESS, class::REVEAL, open_blocked.then_some(class::DISABLED))} variant={sockel::ButtonVariant::Quiet} icon={busy_icon("arrow-up-tray", busy)} disabled={open_blocked} testid="project-open" title={open_label.clone()} label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))} />
                     }
                 </div>
                 {open_confirm}
@@ -923,14 +921,13 @@ impl Projects {
             <div class={classes!(class::ERROR_CARD, class::PROJECTS_IMPORT_PROBLEM)} role="alert" data-test="projects-import-problem">
                 <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
                 <span class={class::ERROR_CARD_TEXT} title={problem.clone()}>{problem}</span>
-                <button
-                    type="button"
-                    class={classes!(sockel::class::BUTTON, class::ERROR_CARD_ACTION)}
-                    data-test="projects-import-again"
+                <sockel::Button
+                    class={class::ERROR_CARD_ACTION}
+                    testid="projects-import-again"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::ChooseImport)}
                 >
                     {self.l10n.text("projects-import-again")}
-                </button>
+                </sockel::Button>
             </div>
         }
     }
@@ -1470,9 +1467,7 @@ impl Component for Projects {
                     <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, self.importing.then_some(class::DISABLED))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
                         {busy_icon("document-arrow-up", self.importing)}
                     </button>
-                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
-                        <icon name="folder-plus" />
-                    </button>
+                    <sockel::Button icon={html! { <icon name="folder-plus" /> }} testid="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)} />
                     </>
                 }}
                 on_close={ctx.props().on_close.clone()}
@@ -1510,9 +1505,9 @@ impl Component for Projects {
                             label={self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}
                             inset=true
                             onkeydown={onlistkey}>
-                            <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
-                            </button>
+                            <sockel::Button node_ref={self.selection_remove.clone()} class={classes!(class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} variant={sockel::ButtonVariant::Danger} icon={html! { <icon name="trash" /> }} testid="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                {self.l10n.text("projects-delete-selected")}
+                            </sockel::Button>
                         </sockel::SelectionBar>
                     }
             </Dialog>

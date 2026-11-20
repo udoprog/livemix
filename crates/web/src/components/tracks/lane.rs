@@ -579,19 +579,18 @@ impl Tracks {
         let track_id = track.id;
 
         html! {
-            <button
-                type="button"
-                class={classes!(sockel::class::BUTTON, class::LANE_SILENT)}
-                data-test="lane-silent"
+            <sockel::Button
+                class={class::LANE_SILENT}
+                icon={html! { <icon name="exclamation-triangle" class={classes!(class::LANE_SILENT_ICON, class::WARNING)} /> }}
+                testid="lane-silent"
                 {title}
                 onclick={ctx.link().callback(move |event: MouseEvent| {
                     event.stop_propagation();
                     Msg::FixSilent(track_id, first)
                 })}
             >
-                <icon name="exclamation-triangle" class={classes!(class::LANE_SILENT_ICON, class::WARNING)} aria-hidden="true" />
-                <span>{label}</span>
-            </button>
+                {label}
+            </sockel::Button>
         }
     }
 

@@ -1169,7 +1169,7 @@ impl Library {
                         {operation_icon("link", relink.busy && relink.length.is_none())}
                         <span>{self.l10n.text("library-relink-save")}</span>
                     </button>
-                    <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="library-relink-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRelink(None))}><icon name="x-mark" /></button>
+                    <sockel::Button icon={html! { <icon name="x-mark" /> }} testid="library-relink-cancel" label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRelink(None))} />
                 </div>
                 if let Some(problem) = relink.problem.clone() {
                     <p class={class::LIBRARY_RELINK_PROBLEM} data-test="library-relink-problem" role="alert">{problem}</p>
@@ -1705,9 +1705,7 @@ impl Library {
                 title={recording_name(&self.l10n, recording)}
                 {onkeydown}
                 actions={html! {
-                    <button ref={self.details_menu.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="library-details-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" aria-expanded={menu_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Menu(Some((id, (0.0, 0.0)))))}>
-                        <icon name="ellipsis-horizontal" />
-                    </button>
+                    <sockel::Button node_ref={self.details_menu.clone()} icon={html! { <icon name="ellipsis-horizontal" /> }} testid="library-details-menu" title={self.l10n.text("library-menu")} label={self.l10n.text("library-menu")} haspopup="menu" expanded={menu_open} onclick={link.callback(move |_: MouseEvent| Msg::Menu(Some((id, (0.0, 0.0)))))} />
                 }}
                 on_close={link.callback(|()| Msg::Details(false))}
             >
@@ -1783,13 +1781,9 @@ impl Library {
                                 {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
                                 if history_pages > 1 {
                                     <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_HISTORY_PAGINATION)} data-test="library-history-pagination">
-                                        <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::LIBRARY_HISTORY_PREV)} data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
-                                            <icon name="chevron-left" aria-hidden="true" />
-                                        </button>
+                                        <sockel::Button class={class::LIBRARY_HISTORY_PREV} icon={html! { <icon name="chevron-left" /> }} testid="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))} />
                                         <span class={class::LIBRARY_HISTORY_RANGE} data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
-                                        <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::LIBRARY_HISTORY_NEXT)} data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
-                                            <icon name="chevron-right" aria-hidden="true" />
-                                        </button>
+                                        <sockel::Button class={class::LIBRARY_HISTORY_NEXT} icon={html! { <icon name="chevron-right" /> }} testid="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))} />
                                     </div>
                                 }
                             } else if !history_loading {
@@ -2465,9 +2459,7 @@ impl Library {
                 </button>
                 if let Some(problem) = failed {
                         <ProblemMark message={problem} test="library-pending-problem" />
-                        <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON)} data-test="library-import-dismiss" title={self.l10n.text("dismiss")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::DismissImport(token))}>
-                            <icon name="x-mark" />
-                        </button>
+                        <sockel::Button icon={html! { <icon name="x-mark" /> }} testid="library-import-dismiss" title={self.l10n.text("dismiss")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::DismissImport(token))} />
                 }
             </article>
         }
@@ -3898,12 +3890,12 @@ impl Component for Library {
                         count={self.picked_total()}
                         label={self.l10n.msg("selection-count", &args([("count", self.picked_total())]))}
                         onkeydown={onlistkey}>
-                        <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                            <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
-                        </button>
-                        <button ref={self.selection_delete.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
-                            <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
-                        </button>
+                        <sockel::Button node_ref={self.selection_remove.clone()} class={classes!(class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} variant={sockel::ButtonVariant::Danger} icon={html! { <icon name="trash" /> }} testid="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                            {self.l10n.text("library-remove")}
+                        </sockel::Button>
+                        <sockel::Button node_ref={self.selection_delete.clone()} class={classes!(class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} variant={sockel::ButtonVariant::Danger} icon={html! { <icon name="x-circle" /> }} testid="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                            {self.l10n.text("library-delete")}
+                        </sockel::Button>
                     </sockel::SelectionBar>
                 }
                 {self.card_menu(ctx)}

@@ -85,7 +85,8 @@ block-row.livemix-segmented.livemix-band-part {
     width: auto;
     height: $menu-row-height;
     min-height: $menu-row-height;
-    gap: $padding;
+    --button-gap: #{$padding};
+    gap: var(--button-gap);
     padding: 0 $padding-lg;
     border-radius: $border-radius-lg;
     background: transparent;

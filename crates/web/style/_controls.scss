@@ -329,7 +329,8 @@ fader-thumb {
 
 .sockel-button.livemix-error-card-action {
     flex: none;
-    gap: $padding;
+    --button-gap: #{$padding};
+    gap: var(--button-gap);
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding-lg;
