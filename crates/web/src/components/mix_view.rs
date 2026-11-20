@@ -524,14 +524,54 @@ impl MixConfigs {
     }
 
     /// The id a new view takes.
+    ///
+    /// A mixer without a chosen colour is drawn in the one its id gives it, so
+    /// the id is picked among a handful of random ones for the colour furthest
+    /// from every mixer already there: two new mixers do not land on the same
+    /// colour by chance.
     pub(crate) fn new_id(&self) -> MixViewId {
-        loop {
-            let id = MixId::new(crate::ui::random_u64());
+        const CANDIDATES: usize = 32;
 
-            if !id.is_empty() && !self.views.contains_key(&id) {
-                return id;
+        let ids = (0..CANDIDATES)
+            .map(|_| crate::ui::random_u64())
+            .collect::<Vec<_>>();
+
+        self.pick_id(&ids).unwrap_or_else(|| {
+            let mut next = MixId::new(crate::ui::random_u64());
+
+            while next.is_empty() || self.views.contains_key(&next) {
+                next = MixId::new(crate::ui::random_u64());
             }
-        }
+
+            next
+        })
+    }
+
+    /// The candidate whose colour is furthest from the colour of every view
+    /// there is, or `None` if no candidate is free to take.
+    fn pick_id(&self, candidates: &[u64]) -> Option<MixViewId> {
+        let taken = self
+            .views
+            .iter()
+            .map(|(id, config)| match config.color {
+                api::Color::EMPTY => api::Style::seeded(id.get()).color,
+                color => color,
+            })
+            .collect::<Vec<_>>();
+
+        let distance = |a: api::Color, b: api::Color| {
+            let d = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+            d(a.red(), b.red()) + d(a.green(), b.green()) + d(a.blue(), b.blue())
+        };
+
+        candidates
+            .iter()
+            .map(|&raw| MixId::new(raw))
+            .filter(|id| !id.is_empty() && !self.views.contains_key(id))
+            .max_by_key(|id| {
+                let color = api::Style::seeded(id.get()).color;
+                taken.iter().map(|&t| distance(color, t)).min()
+            })
     }
 
     pub(crate) fn with(&self, id: MixViewId, config: MixConfig) -> Self {
@@ -1303,6 +1343,39 @@ mod tests {
             api::Style::seeded(FIRST_VIEW.get()).color,
             api::Style::seeded(MixId::new(0x20).get()).color
         );
+    }
+
+    /// **A new mixer does not take a colour another one already has.**
+    #[test]
+    fn a_new_mixer_takes_a_colour_nobody_has() {
+        let mut configs = MixConfigs::default();
+
+        for raw in 1..=6u64 {
+            let taken = configs
+                .views
+                .keys()
+                .map(|id| api::Style::seeded(id.get()).color)
+                .collect::<Vec<_>>();
+
+            let candidates = (1..=64u64).map(|n| n * 0x1_0001).collect::<Vec<_>>();
+            let id = configs.pick_id(&candidates).expect("a free candidate");
+
+            assert!(
+                !taken.contains(&api::Style::seeded(id.get()).color),
+                "mixer {raw} took a colour that was in use"
+            );
+
+            configs = configs.with(id, MixConfig::default());
+        }
+    }
+
+    /// With nothing free the pick is still an id, and a taken one is never it.
+    #[test]
+    fn a_taken_id_is_never_picked() {
+        let configs = MixConfigs::default().with(MixId::new(7), MixConfig::default());
+
+        assert_eq!(configs.pick_id(&[7]), None);
+        assert_eq!(configs.pick_id(&[0, 7, 9]), Some(MixId::new(9)));
     }
 
     /// A colour somebody *did* choose survives the round trip.
