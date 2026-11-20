@@ -195,7 +195,8 @@ where
                         <span class={class::TRUNCATE}>{for current_label}</span>
                     </span>
                 },
-                None => html! { {for current_label} },
+                // An empty label would make sockel draw an icon-only square.
+                None => html! { {current_label.unwrap_or_else(|| AttrValue::from("\u{a0}"))} },
             };
 
             // sockel's Button has no `style`: the attribute list carries it.
@@ -211,6 +212,7 @@ where
                     class={classes!(class::VALUE_SELECT, props.fill.then_some(class::FILL), props.soft.then_some(class::SOFT_FIELD), props.class.clone(), props.disabled.then_some(class::DISABLED))}
                     icon={html! { <icon name="chevron-down" class={class::VALUE_SELECT_GLYPH} /> }}
                     trailing=true
+                    spread=true
                     node_ref={anchor.clone()}
                     label={props.aria_label.clone()}
                     haspopup="menu"

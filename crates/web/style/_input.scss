@@ -726,22 +726,14 @@ toggle.livemix-segmented-row {
 .sockel-button.livemix-value-select {
     --body-tap: 1.5em;
 
-    justify-content: space-between;
-
     background-color: $input-background-color;
     color: $text-color;
     cursor: pointer;
 
-    > .livemix-fill {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    &.livemix-fill > .sockel-button-content {
-        flex: 1 1 auto;
-        justify-content: space-between;
-    }
+    // `spread` puts the answer and the chevron at the two ends but also spans
+    // the container; a select takes the width of its answer, and grows into
+    // the room beside it only where `.livemix-fill` says so.
+    width: auto;
 }
 
 .livemix-value-select-face {

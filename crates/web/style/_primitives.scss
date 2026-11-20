@@ -82,6 +82,8 @@ block-row.livemix-segmented.livemix-band-part {
 }
 
 .sockel-button.sockel-danger.livemix-bar-action {
+    // The bar must not squeeze the label into sockel's ellipsis.
+    flex: none;
     width: auto;
     height: $menu-row-height;
     min-height: $menu-row-height;
@@ -96,11 +98,6 @@ block-row.livemix-segmented.livemix-band-part {
     font-weight: 500;
 
     --icon-color: #{$hint-color};
-
-    .sockel-button-label {
-        overflow: visible;
-        text-overflow: clip;
-    }
 
     &:not(.livemix-disabled):hover {
         background: theme.alpha($danger-color, 18%);
