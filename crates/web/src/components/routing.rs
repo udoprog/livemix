@@ -24,9 +24,8 @@ use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
-    ContextMenu, MenuItem, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind,
-    graph_end_name, press,
+    ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
+    RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind, graph_end_name, press,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -3156,10 +3155,7 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::CellMenu(None))}
             >
-                <MenuItem test="routing-cell-rules" {onclick}>
-                    <icon name={window.icon()} class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text("routing-cell-rules")}</span>
-                </MenuItem>
+                <sockel::MenuItem icon={html! { <icon name={window.icon()} /> }} testid="routing-cell-rules" {onclick}>{self.l10n.text("routing-cell-rules")}</sockel::MenuItem>
             </ContextMenu>
         }
     }
@@ -3348,63 +3344,42 @@ impl Routing {
                 on_close={link.callback(|()| Msg::LineMenu(None))}
             >
                 if let Some(onclick) = only_effect {
-                    <MenuItem test="routing-only-effect" {onclick}>
-                        <icon name="funnel" class={class::MENU_GLYPH} aria-hidden="true" />
-                        <span>{self.l10n.text("routing-only-effect")}</span>
-                    </MenuItem>
+                    <sockel::MenuItem icon={html! { <icon name="funnel" /> }} testid="routing-only-effect" {onclick}>{self.l10n.text("routing-only-effect")}</sockel::MenuItem>
                 }
 
-                <MenuItem test="routing-line-config" onclick={settings}>
-                    <icon name="cog-6-tooth" class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text("routing-line-config")}</span>
-                </MenuItem>
+                <sockel::MenuItem icon={html! { <icon name="cog-6-tooth" /> }} testid="routing-line-config" onclick={settings}>{self.l10n.text("routing-line-config")}</sockel::MenuItem>
                 if let Some((onclick, label, icon)) = rules {
-                    <MenuItem test="routing-line-rules" {onclick}>
-                        <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
-                        <span>{label}</span>
-                    </MenuItem>
+                    <sockel::MenuItem icon={html! { <icon name={icon} /> }} testid="routing-line-rules" {onclick}>{label}</sockel::MenuItem>
                 }
                 if let Some((onclick, watched)) = watch {
-                    <MenuItem
-                        test="routing-watch-midi"
+                    <sockel::MenuItem
+                        testid="routing-watch-midi"
                         title={self.l10n.text("routing-watch-midi")}
                         pressed={watched}
                         {onclick}
-                    >
-                        <icon
-                            name={WindowKind::MidiMonitor(None).icon()} class={class::MENU_GLYPH}
-                            aria-hidden="true"
-                        />
-                        <span>{self.l10n.text(match watched {
+                        icon={html! { <icon name={WindowKind::MidiMonitor(None).icon()} /> }}
+                    >{self.l10n.text(match watched {
                             true => "routing-watch-midi-off",
                             false => "routing-watch-midi-on",
-                        })}</span>
-                    </MenuItem>
+                        })}</sockel::MenuItem>
                 }
                 if let Some(onclick) = inspect {
-                    <MenuItem
-                        test="routing-inspect"
+                    <sockel::MenuItem
+                        testid="routing-inspect"
                         title={self.l10n.text("graph-inspect")}
                         {onclick}
-                    >
-                        <icon
-                            name={WindowKind::Inspector.icon()} class={class::MENU_GLYPH}
-                            aria-hidden="true"
-                        />
-                        <span>{self.l10n.text("routing-line-inspect")}</span>
-                    </MenuItem>
+                        icon={html! { <icon name={WindowKind::Inspector.icon()} /> }}
+                    >{self.l10n.text("routing-line-inspect")}</sockel::MenuItem>
                 }
 
                 if removable {
-                    <MenuItem
+                    <sockel::MenuItem
                         danger=true
-                        test="routing-line-remove"
+                        testid="routing-line-remove"
                         node_ref={self.remove_anchor.clone()}
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                    >
-                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} aria-hidden="true" />
-                        <span>{self.l10n.text("routing-line-remove")}</span>
-                    </MenuItem>
+                        icon={html! { <icon name="trash" /> }}
+                    >{self.l10n.text("routing-line-remove")}</sockel::MenuItem>
                 }
                 if self.arm_remove {
                     <Confirm
@@ -3890,42 +3865,34 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <MenuItem
-                    test="routing-add-port"
+                <sockel::MenuItem
+                    testid="routing-add-port"
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::AddPort(direction, api::Signal::Audio)
                     })}
-                >
-                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{port}</span>
-                </MenuItem>
-                <MenuItem
-                    test="routing-add-midi"
+                    icon={html! { <icon name="plus" /> }}
+                >{port}</sockel::MenuItem>
+                <sockel::MenuItem
+                    testid="routing-add-midi"
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::AddPort(direction, api::Signal::Midi)
                     })}
-                >
-                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text("routing-add-midi")}</span>
-                </MenuItem>
-                <MenuItem
-                    test="routing-add-bus"
+                    icon={html! { <icon name="plus" /> }}
+                >{self.l10n.text("routing-add-midi")}</sockel::MenuItem>
+                <sockel::MenuItem
+                    testid="routing-add-bus"
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::AddBus(api::Signal::Audio)
                     })}
-                >
-                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text("routing-add-bus")}</span>
-                </MenuItem>
-                <MenuItem
-                    test="routing-add-midi-bus"
+                    icon={html! { <icon name="plus" /> }}
+                >{self.l10n.text("routing-add-bus")}</sockel::MenuItem>
+                <sockel::MenuItem
+                    testid="routing-add-midi-bus"
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::AddBus(api::Signal::Midi)
                     })}
-                >
-                    <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text("routing-add-midi-bus")}</span>
-                </MenuItem>
+                    icon={html! { <icon name="plus" /> }}
+                >{self.l10n.text("routing-add-midi-bus")}</sockel::MenuItem>
             </ContextMenu>
         }
     }

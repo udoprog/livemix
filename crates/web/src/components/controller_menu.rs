@@ -19,12 +19,11 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::class;
 use crate::components::{ConfigTarget, controllers};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     PortsChanged,
@@ -149,10 +148,7 @@ impl Component for ControllerMenu {
                    label: &'static str,
                    on: Callback<MouseEvent>| {
             html! {
-                <MenuItem {test} onclick={on}>
-                    <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
-                    <span>{self.l10n.text(label)}</span>
-                </MenuItem>
+                <sockel::MenuItem icon={html! { <icon name={icon} /> }} testid={test} onclick={on}>{self.l10n.text(label)}</sockel::MenuItem>
             }
         };
 

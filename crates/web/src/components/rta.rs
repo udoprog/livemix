@@ -24,7 +24,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -1612,21 +1612,17 @@ impl Rta {
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleReading(reading));
 
             html! {
-                <MenuItem
-                    test={format!("rta-view-{}", reading.test_name())}
-                    active={showing}
+                <sockel::MenuItem
+                    testid={format!("rta-view-{}", reading.test_name())}
+                    class={classes!(showing.then_some(class::ACTIVE))}
                     pressed={Some(showing)}
                     disabled={only}
                     title={only.then(|| self.l10n.text("rta-view-only"))}
                     {onclick}
+                    icon={html! { <icon name={if showing { "eye" } else { "eye-slash" }} /> }}
                 >
-                    <icon
-                        name={if showing { "eye" } else { "eye-slash" }}
-                        class={class::MENU_GLYPH}
-                        aria-hidden="true"
-                    />
-                    <span>{self.l10n.text(reading.label())}</span>
-                </MenuItem>
+                    {self.l10n.text(reading.label())}
+                </sockel::MenuItem>
             }
         });
 

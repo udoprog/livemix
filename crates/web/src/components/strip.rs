@@ -24,8 +24,8 @@ use crate::knob::Knob;
 use crate::l10n::{Phrases, args};
 use crate::state::{self, BusInput, Change, Listener};
 use crate::ui::{
-    Carry, ContextMenu, Help, MenuItem, MenuRow, OpenWindows, Over, RoutingAxis, RoutingEnd,
-    RoutingFilter, RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
+    Carry, ContextMenu, Help, MenuRow, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
+    RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
 };
 use crate::wheel::Notch;
 
@@ -2852,10 +2852,7 @@ impl Component for Strip {
                     anchor={self.plugin_menu_anchor.clone()}
                     on_close={presses.close_plugin_menu.clone()}
                 >
-                    <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
-                        <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
-                        <span>{self.l10n.text("fx-remove")}</span>
-                    </MenuItem>
+                    <sockel::MenuItem icon={html! { <icon name="trash" /> }} danger=true testid="plugin-menu-remove" onclick={onremove}>{self.l10n.text("fx-remove")}</sockel::MenuItem>
                 </ContextMenu>
             }
         });

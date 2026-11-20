@@ -545,16 +545,14 @@ impl Inspector {
                 html! {
                     <>
                         <menu-group>
-                            <MenuItem
+                            <sockel::MenuItem
                                 title={self.l10n.text("inspector-wire-back")}
-                                test="inspector-wire-back"
+                                testid="inspector-wire-back"
                                 onclick={link.callback(|_: MouseEvent| {
                                     Msg::Pick(Some(Picking::Strip))
                                 })}
-                            >
-                                <icon name="arrow-left" class={class::MENU_GLYPH} />
-                                <span class={class::FILL}>{self.l10n.text("windows-back")}</span>
-                            </MenuItem>
+                                icon={html! { <icon name="arrow-left" /> }}
+                            >{self.l10n.text("windows-back")}</sockel::MenuItem>
                         </menu-group>
 
                         <separator />

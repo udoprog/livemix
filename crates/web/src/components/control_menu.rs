@@ -407,15 +407,15 @@ impl ControlMenu {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetWidget(Some(widget)));
 
             html! {
-                <MenuItem
-                    {active}
+                <sockel::MenuItem
+                    class={classes!(active.then_some(class::ACTIVE))}
                     pressed={active}
-                    test="control-widget"
-                    choice={widget.name()}
+                    testid="control-widget"
+                    data={vec![("data-choice", AttrValue::from(widget.name()))]}
                     {onclick}
                 >
-                    <span>{self.l10n.text(widget_key(widget))}</span>
-                </MenuItem>
+                    {self.l10n.text(widget_key(widget))}
+                </sockel::MenuItem>
             }
         });
 
@@ -453,18 +453,12 @@ impl ControlMenu {
                         )}</menu-note>
                     }
 
-                    <MenuItem
-                        test="control-midi-range-done"
+                    <sockel::MenuItem
+                        testid="control-midi-range-done"
                         title={self.l10n.text("control-midi-range-done-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
-                    >
-                        <icon
-                            name="arrows-pointing-out"
-                            class={class::MENU_GLYPH}
-                            aria-hidden="true"
-                        />
-                        <span>{self.l10n.text("control-midi-range-done")}</span>
-                    </MenuItem>
+                        icon={html! { <icon name="arrows-pointing-out" /> }}
+                    >{self.l10n.text("control-midi-range-done")}</sockel::MenuItem>
                 </ContextMenu>
             };
         }
@@ -484,32 +478,28 @@ impl ControlMenu {
                 <menu-group>
                     {for add}
 
-                    <MenuItem
-                        test="control-add-new"
+                    <sockel::MenuItem
+                        testid="control-add-new"
                         title={self.l10n.text("control-add-to-new-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
-                    >
-                        <icon name="squares-plus" class={class::MENU_GLYPH} aria-hidden="true" />
-                        <span>{self.l10n.text("control-add-to-new")}</span>
-                    </MenuItem>
+                        icon={html! { <icon name="squares-plus" /> }}
+                    >{self.l10n.text("control-add-to-new")}</sockel::MenuItem>
 
                     if reading.is_some() || pinned {
-                        <MenuItem
-                            test="control-systray"
+                        <sockel::MenuItem
+                            testid="control-systray"
                             title={self.l10n.text(if pinned {
                                 "control-systray-remove-hint"
                             } else {
                                 "control-systray-add-hint"
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Pin(!pinned))}
-                        >
-                            <icon name="map-pin" class={class::MENU_GLYPH} aria-hidden="true" />
-                            <span>{self.l10n.text(if pinned {
+                            icon={html! { <icon name="map-pin" /> }}
+                        >{self.l10n.text(if pinned {
                                 "control-systray-remove"
                             } else {
                                 "control-systray-add"
-                            })}</span>
-                        </MenuItem>
+                            })}</sockel::MenuItem>
                     }
 
                     {for remove}
@@ -523,12 +513,10 @@ impl ControlMenu {
                     <menu-group>
                         {for widgets}
 
-                        <MenuItem
-                            test="control-widget-default"
+                        <sockel::MenuItem
+                            testid="control-widget-default"
                             onclick={link.callback(|_: MouseEvent| Msg::SetWidget(None))}
-                        >
-                            <span>{self.l10n.text("control-widget-default")}</span>
-                        </MenuItem>
+                        >{self.l10n.text("control-widget-default")}</sockel::MenuItem>
                     </menu-group>
                 }
 
@@ -538,24 +526,24 @@ impl ControlMenu {
                     <menu-label>{self.l10n.text("control-midi")}</menu-label>
 
                     <menu-group>
-                        <MenuItem
-                            active={armed}
+                        <sockel::MenuItem
+                            class={classes!(armed.then_some(class::ACTIVE))}
                             pressed={armed}
-                            test="control-midi-learn"
+                            testid="control-midi-learn"
                             title={self.l10n.text(if armed {
                                 "control-midi-learn-cancel-hint"
                             } else {
                                 "control-midi-learn-hint"
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
+                            icon={html! { <icon name="signal" /> }}
                         >
-                            <icon name="signal" class={class::MENU_GLYPH} aria-hidden="true" />
-                            <span>{self.l10n.text(if armed {
+                            {self.l10n.text(if armed {
                                 "control-midi-learn-cancel"
                             } else {
                                 "control-midi-learn"
-                            })}</span>
-                        </MenuItem>
+                            })}
+                        </sockel::MenuItem>
                     </menu-group>
                 }
 
@@ -644,24 +632,20 @@ impl ControlMenu {
 
                 <menu-group>
                     if reading.is_some() {
-                        <MenuItem
-                            test="control-reset"
+                        <sockel::MenuItem
+                            testid="control-reset"
                             title={self.l10n.text("control-reset-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
-                        >
-                            <icon name="arrow-path" class={class::MENU_GLYPH} aria-hidden="true" />
-                            <span>{self.l10n.text("control-reset")}</span>
-                        </MenuItem>
+                            icon={html! { <icon name="arrow-path" /> }}
+                        >{self.l10n.text("control-reset")}</sockel::MenuItem>
                     }
 
-                    <MenuItem
+                    <sockel::MenuItem
                         title={address.to_string()}
-                        test="control-copy-address"
+                        testid="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
-                    >
-                        <icon name="clipboard-document" class={class::MENU_GLYPH} aria-hidden="true" />
-                        <span>{self.l10n.text("control-copy-address")}</span>
-                    </MenuItem>
+                        icon={html! { <icon name="clipboard-document" /> }}
+                    >{self.l10n.text("control-copy-address")}</sockel::MenuItem>
                 </menu-group>
 
                 if let Some(doomed) = arming {

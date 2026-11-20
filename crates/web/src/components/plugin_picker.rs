@@ -11,7 +11,7 @@ use crate::class;
 use crate::components::{Choice, ChoiceBar};
 use crate::l10n::{Phrases, args};
 use crate::state::Global;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 /// The icon standing for a kind of effect.
 pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
@@ -338,17 +338,17 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         let highlighted = n == at;
 
         rows.push(html! {
-            <MenuItem
+            <sockel::MenuItem
                 key={kind.short()}
                 node_ref={if highlighted { lit.clone() } else { NodeRef::default() }}
                 class={classes!(class::PLUGIN_PICK, highlighted.then_some(class::HIGHLIGHTED))}
-                test="plugin-pick"
-                kind={kind.short()}
+                testid="plugin-pick"
+                data={vec![("data-kind", AttrValue::from(kind.short()))]}
+                icon={html! { <icon name={plugin_icon(kind)} /> }}
                 {onclick}
             >
-                <icon name={plugin_icon(kind)} class={class::MENU_GLYPH} aria-hidden="true" />
-                <span>{l10n.text(kind.label())}</span>
-            </MenuItem>
+                {l10n.text(kind.label())}
+            </sockel::MenuItem>
         });
     }
 

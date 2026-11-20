@@ -17,7 +17,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::{ContextMenu, MenuItem, MenuRow, press};
+use crate::ui::{ContextMenu, MenuRow, press};
 use api::Style;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
@@ -1120,14 +1120,15 @@ impl Mix {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
-                <MenuItem {test} active={shown} pressed={shown} {onclick}>
-                    <icon
-                        name={if shown { "eye" } else { "eye-slash" }}
-                        class={class::MENU_GLYPH}
-                        aria-hidden="true"
-                    />
-                    <span>{self.l10n.text(label)}</span>
-                </MenuItem>
+                <sockel::MenuItem
+                    testid={test}
+                    class={classes!(shown.then_some(class::ACTIVE))}
+                    pressed={shown}
+                    {onclick}
+                    icon={html! { <icon name={if shown { "eye" } else { "eye-slash" }} /> }}
+                >
+                    {self.l10n.text(label)}
+                </sockel::MenuItem>
             }
         };
 

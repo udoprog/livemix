@@ -9,7 +9,7 @@ use crate::components::strip_layout::{MAX_COLUMNS, MAX_ROWS, StripLayout, StripW
 use crate::components::{Choice, Face, Select};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
-use crate::ui::{ContextMenu, MenuItem, press};
+use crate::ui::{ContextMenu, press};
 
 pub(crate) enum Msg {
     SetL10n(Phrases),
@@ -223,10 +223,7 @@ impl Component for LayoutEditor {
 
                     html! {
                         <menu-group>
-                            <MenuItem danger=true test="layout-remove-column" onclick={onremove}>
-                                <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
-                                <span>{remove_label.clone()}</span>
-                            </MenuItem>
+                            <sockel::MenuItem icon={html! { <icon name="trash" /> }} danger=true testid="layout-remove-column" onclick={onremove}>{remove_label.clone()}</sockel::MenuItem>
                         </menu-group>
                     }
                 });
@@ -336,36 +333,30 @@ impl Component for LayoutEditor {
                     on_close={link.callback(|()| Msg::RowMenu(None))}
                 >
                     <menu-group>
-                        <MenuItem
+                        <sockel::MenuItem
                             disabled={index == 0}
-                            test="layout-row-up"
+                            testid="layout-row-up"
                             onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, false))}
-                        >
-                            <icon name="arrow-up" class={class::MENU_GLYPH} />
-                            <span>{self.l10n.text("strip-layout-row-up")}</span>
-                        </MenuItem>
+                            icon={html! { <icon name="arrow-up" /> }}
+                        >{self.l10n.text("strip-layout-row-up")}</sockel::MenuItem>
 
-                        <MenuItem
+                        <sockel::MenuItem
                             disabled={last}
-                            test="layout-row-down"
+                            testid="layout-row-down"
                             onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, true))}
-                        >
-                            <icon name="arrow-down" class={class::MENU_GLYPH} />
-                            <span>{self.l10n.text("strip-layout-row-down")}</span>
-                        </MenuItem>
+                            icon={html! { <icon name="arrow-down" /> }}
+                        >{self.l10n.text("strip-layout-row-down")}</sockel::MenuItem>
                     </menu-group>
 
                     <separator />
 
                     <menu-group>
-                        <MenuItem
+                        <sockel::MenuItem
                             danger=true
-                            test="layout-row-remove"
+                            testid="layout-row-remove"
                             onclick={link.callback(move |_: MouseEvent| Msg::RemoveRow(index))}
-                        >
-                            <icon name="trash" class={classes!(class::MENU_GLYPH, class::DANGER)} />
-                            <span>{self.l10n.text("strip-layout-row-remove")}</span>
-                        </MenuItem>
+                            icon={html! { <icon name="trash" /> }}
+                        >{self.l10n.text("strip-layout-row-remove")}</sockel::MenuItem>
                     </menu-group>
                 </ContextMenu>
             }

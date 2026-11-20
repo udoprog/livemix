@@ -181,10 +181,9 @@ impl Dcas {
             .callback(move |_: MouseEvent| Msg::Assign(dca_id, true));
 
         html! {
-            <MenuItem test="dca-item" {onclick}>
-                <icon name="plus" class={class::MENU_GLYPH} aria-hidden="true" />
+            <sockel::MenuItem testid="dca-item" icon={html! { <icon name="plus" /> }} {onclick}>
                 <span class={classes!(class::MEMBER_TOKEN, class::DCA_TOKEN)} style={dca.style.port_style()}>{dca.name.clone()}</span>
-            </MenuItem>
+            </sockel::MenuItem>
         }
     }
 }
