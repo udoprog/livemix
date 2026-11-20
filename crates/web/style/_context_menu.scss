@@ -127,7 +127,11 @@ menu-group.livemix-segmented {
     @include segmented;
 }
 
-.sockel-menu-item.livemix-menu-offer {
+menu-item.livemix-menu-offer {
+    min-width: 0;
+
+    @include pressable;
+
     display: grid;
     grid-template-columns: subgrid;
     grid-column: span 2;
@@ -190,8 +194,6 @@ separator {
     }
 }
 
-// A row's own content: sockel puts it in its text and label spans, so the
-// glyph, the fill and a trailing mark need their own flex row.
 .livemix-menu-line {
     display: flex;
     align-items: center;

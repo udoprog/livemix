@@ -1,5 +1,7 @@
 //! A row in a menu: sockel's `MenuItem`, with the app's `data-*` attributes and
-//! row modifiers.
+//! row modifiers. sockel puts the children in its text and label spans, so
+//! they get a flex row of their own (`.livemix-menu-line`) for the glyph, the
+//! fill and a trailing mark.
 
 use yew::prelude::*;
 

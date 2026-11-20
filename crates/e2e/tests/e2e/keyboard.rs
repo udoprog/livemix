@@ -644,6 +644,30 @@ pub async fn the_instrument_is_named_on_a_channel_like_hardware(
 
     driver.snapshot("virtual-instrument-offered").await?;
 
+    let offered = driver.find_one_by(OFFERED).await?;
+    let group = driver
+        .find_one_by("[data-test='rule-hardware-menu'] menu-group")
+        .await?;
+    let columns = offered.css("grid-template-columns").await?;
+
+    ensure!(
+        offered.css("display").await? == "grid" && columns.starts_with("subgrid"),
+        "an offer stands on {columns:?} rather than the columns of its group"
+    );
+
+    driver
+        .wait_count(&format!("{OFFERED} > .livemix-menu-lead"), 1)
+        .await?;
+
+    let (row, all) = (offered.rect().await?, group.rect().await?);
+
+    ensure!(
+        (row.width - all.width).abs() < 1.0,
+        "an offer is {} wide in a group {} wide, so it spans fewer columns",
+        row.width,
+        all.width
+    );
+
     driver.press_nth(OFFERED, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 

@@ -9,7 +9,7 @@ use crate::Global;
 use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::{ContextMenu, press};
 
 /// Which offers no rule already names.
 pub(crate) fn unclaimed<'a>(offers: &'a [MidiOffer], rules: &[api::Rule]) -> Vec<&'a MidiOffer> {
@@ -626,16 +626,20 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 })
             });
 
+            let live = onclick.is_some();
+
             html! {
-                <MenuItem
-                    class={class::MENU_OFFER}
-                    disabled={onclick.is_none()}
-                    test={format!(
+                <menu-item
+                    class={classes!(sockel::class::MENU_ITEM, class::MENU_OFFER)}
+                    tabindex="0"
+                    aria-disabled={(!live).then_some(AttrValue::from("true"))}
+                    data-test={format!(
                         "{}-{}",
                         props.test,
                         if offer.device.is_some() { "port" } else { "row" },
                     )}
-                    onclick={onclick.unwrap_or_else(Callback::noop)}
+                    {onclick}
+                    onkeydown={live.then(press)}
                 >
                     <span class={classes!(
                         class::MENU_LEAD,
@@ -644,7 +648,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                     if let Some(device) = offer.device.clone() {
                         <menu-note>{device}</menu-note>
                     }
-                </MenuItem>
+                </menu-item>
             }
         };
 
