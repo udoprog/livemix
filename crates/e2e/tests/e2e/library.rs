@@ -2108,7 +2108,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         ] {
             let button = driver.find_one_by(selector).await?.rect().await?;
             let label = driver
-                .find_one_by(&format!("{selector} span"))
+                .find_one_by(&format!("{selector} .sockel-button-label"))
                 .await?
                 .rect()
                 .await?;

@@ -5332,7 +5332,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
             .rect()
             .await?;
         let label = driver
-            .find_one_by("[data-test='projects-delete-selected'] span")
+            .find_one_by("[data-test='projects-delete-selected'] .sockel-button-label")
             .await?
             .rect()
             .await?;
