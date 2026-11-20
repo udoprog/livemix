@@ -354,7 +354,7 @@ mod tests {
 
         assert_eq!(out.len(), TIMECODE_DIGITS * 3);
 
-        for (index, message) in out.chunks_exact(3).enumerate() {
+        for (index, message) in out.as_chunks::<3>().0.iter().enumerate() {
             assert_eq!(message[0], 0xb0);
             assert_eq!(message[1], TIMECODE_FIRST + index as u8);
         }
