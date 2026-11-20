@@ -729,7 +729,7 @@ const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
 /// fill is always drawn, and stands out past the page's edge by the row's own
 /// padding so that its icon is what lines up with the band. The fill is the
 /// only ink [`edges`] looks past; what the row holds is still measured.
-const SELECTION: &str = "menu.livemix-page-menu menu-item.livemix-active";
+const SELECTION: &str = "menu.livemix-page-menu .sockel-menu-item.livemix-active";
 
 /// How many rows are put back to the browser before a column is given up on.
 /// One is not enough: a window's rounded corner and its page's own content can
@@ -2033,7 +2033,7 @@ async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
 /// Every row a menu stands, whatever the menu: a plain action, a picker's
 /// answer, the lead of an entity row. Rows holding a typed field are left out,
 /// since the field keeps the page's own height to stay easy to aim at.
-const MENU_ROW: &str = "menu:not(.livemix-page-menu) menu-item:not(.livemix-menu-form)";
+const MENU_ROW: &str = "menu:not(.livemix-page-menu) .sockel-menu-item";
 
 /// Titlebar menus, strip context menus and pickers share band text and row
 /// height. Embedded controls retain page sizes for usable targets; section

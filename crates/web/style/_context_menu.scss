@@ -98,7 +98,7 @@ menu-group.livemix-segmented {
     gap: $padding-xs;
     padding: 0 $padding-xs;
 
-    > menu-item {
+    > .sockel-menu-item {
         flex: 1 1 0;
         justify-content: center;
         box-shadow: none;
@@ -127,7 +127,7 @@ menu-group.livemix-segmented {
     @include segmented;
 }
 
-menu-item.livemix-menu-offer {
+.sockel-menu-item.livemix-menu-offer {
     display: grid;
     grid-template-columns: subgrid;
     grid-column: span 2;
@@ -190,11 +190,7 @@ separator {
     }
 }
 
-menu-item {
-    min-width: 0;
-
-    @include pressable;
-
+.sockel-menu-item {
     &.livemix-active {
         color: $light-text-color;
         font-weight: bold;
@@ -202,16 +198,6 @@ menu-item {
 
     &.sockel-danger:hover {
         background: theme.fade($danger-color, 85%);
-    }
-
-    &.livemix-disabled {
-        color: $text-color;
-        opacity: 0.5;
-        cursor: default;
-
-        &:hover {
-            background: transparent;
-        }
     }
 }
 
@@ -223,17 +209,17 @@ menu-item {
     border-radius: $border-radius;
 }
 
-menu-item.livemix-menu-lead {
+.sockel-menu-item.livemix-menu-lead {
     flex: 1 1 auto;
 }
 
-menu-item.livemix-menu-choice {
+.sockel-menu-item.livemix-menu-choice {
     gap: $text-gap-sm;
 
     --menu-glyph: #{$bar-control - 2 * $bar-gap};
 }
 
-menu-item.livemix-menu-choice.livemix-page {
+.sockel-menu-item.livemix-menu-choice.livemix-page {
     min-height: $soft-control-height;
     padding-inline: $window-inset;
     border-radius: $border-radius-lg;
@@ -251,7 +237,7 @@ menu-item.livemix-menu-choice.livemix-page {
     }
 }
 
-menu-item.livemix-live {
+.sockel-menu-item.livemix-live {
     outline: 2px solid $meter-midi-color;
     outline-offset: -2px;
 }
@@ -320,6 +306,10 @@ bullet {
 }
 
 menu-item.livemix-menu-form {
+    min-width: 0;
+
+    @include pressable;
+
     flex-wrap: wrap;
     align-items: flex-end;
     gap: $padding;
@@ -341,16 +331,17 @@ menu-item.livemix-menu-form {
     gap: $text-gap-sm;
 }
 
-menu-item > .livemix-menu-switch {
-    margin-inline-start: auto;
+.livemix-menu-switch {
+    float: inline-end;
+    margin-inline-start: $padding;
     font-size: 0.9em;
 }
 
-menu-item.livemix-active.livemix-switched {
+.sockel-menu-item.livemix-active.livemix-switched {
     font-weight: normal;
 }
 
-menu-item.livemix-active > .livemix-menu-switch {
+.livemix-menu-switch.livemix-on {
     @include lit;
 
     --switch-edge: transparent;
@@ -363,7 +354,7 @@ menu-item.livemix-active > .livemix-menu-switch {
     --switch-edge: #{$hint-color};
 }
 
-menu-item.livemix-active > .livemix-menu-radio {
+.livemix-menu-radio.livemix-on {
     background: radial-gradient(circle, #{$primary-color} 0 30%, transparent 36%);
 
     --switch-edge: #{$primary-color};

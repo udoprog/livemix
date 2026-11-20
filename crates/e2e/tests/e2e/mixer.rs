@@ -2424,7 +2424,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver
         .wait_texts(
-            "menu menu-item",
+            "menu .sockel-menu-item",
             [
                 "Mixer",
                 "Surface",
@@ -2450,7 +2450,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
         .await?;
 
     driver
-        .wait_count("menu menu-item.livemix-active", 0)
+        .wait_count("menu .sockel-menu-item.livemix-active", 0)
         .await?;
 
     driver.press_nth("[data-test='toolbar-routing']", 0).await?;
@@ -2460,7 +2460,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.livemix-active", ["Routing"])
+        .wait_texts("menu .sockel-menu-item.livemix-active", ["Routing"])
         .await?;
 
     driver.press_nth("[data-test='toolbar-player']", 0).await?;
@@ -2470,7 +2470,10 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.livemix-active", ["Player", "Routing"])
+        .wait_texts(
+            "menu .sockel-menu-item.livemix-active",
+            ["Player", "Routing"],
+        )
         .await?;
 
     driver.press_nth("[data-test='toolbar-library']", 0).await?;
@@ -2481,7 +2484,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
         .wait_texts(
-            "menu menu-item.livemix-active",
+            "menu .sockel-menu-item.livemix-active",
             ["Player", "Library", "Routing"],
         )
         .await?;
@@ -2496,7 +2499,7 @@ pub async fn the_windows_menu_marks_only_the_open_windows(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MARKED: &str = "menu menu-item:has(.livemix-menu-open-mark)";
+    const MARKED: &str = "menu .sockel-menu-item:has(.livemix-menu-open-mark)";
     const MARK: &str = "menu .livemix-menu-open-mark";
 
     driver.wait_page("page-mix").await?;
@@ -3053,7 +3056,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     let glyphs = driver
         .find_all(By::Css(
-            "menu menu-group:not(.livemix-segmented) menu-item .livemix-menu-glyph",
+            "menu menu-group:not(.livemix-segmented) .sockel-menu-item .livemix-menu-glyph",
         ))
         .await?;
 
@@ -3309,7 +3312,7 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
 
 /// **Every block in the open menu is drawn as a button.**
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
-    let rows = driver.find_all(By::Css("menu menu-item")).await?;
+    let rows = driver.find_all(By::Css("menu .sockel-menu-item")).await?;
     ensure!(!rows.is_empty(), "the menu is not open");
 
     let blocks = driver.find_all(By::Css("menu block")).await?;

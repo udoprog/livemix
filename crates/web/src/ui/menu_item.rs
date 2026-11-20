@@ -1,11 +1,9 @@
-//! A row in a menu. It is a `<menu-item>` rather than a button so that its text
-//! sizes against the menu around it, which means the press, the focus stop and
-//! the keyboard activation a button gave for free are given here instead.
+//! A row in a menu: sockel's `MenuItem`, with the app's `data-*` attributes and
+//! row modifiers.
 
 use yew::prelude::*;
 
 use crate::class;
-use crate::ui::{press, said};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -13,6 +11,8 @@ pub(crate) struct Props {
     pub(crate) node_ref: NodeRef,
     #[prop_or_default]
     pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) icon: Option<Html>,
     #[prop_or_default]
     pub(crate) active: bool,
     #[prop_or_default]
@@ -32,10 +32,6 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
-    pub(crate) label: Option<AttrValue>,
-    #[prop_or_default]
-    pub(crate) style: Option<AttrValue>,
-    #[prop_or_default]
     pub(crate) kind: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) port: Option<AttrValue>,
@@ -52,36 +48,37 @@ pub(crate) struct Props {
 
 #[function_component(MenuItem)]
 pub(crate) fn menu_item(props: &Props) -> Html {
-    let live = !props.disabled;
+    let data = [
+        ("data-kind", &props.kind),
+        ("data-port", &props.port),
+        ("data-address", &props.address),
+        ("data-shape", &props.shape),
+        ("data-choice", &props.choice),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Some((name, value.clone()?)))
+    .collect::<Vec<_>>();
 
     html! {
-        <menu-item
-            ref={props.node_ref.clone()}
+        <sockel::MenuItem
+            node_ref={props.node_ref.clone()}
             class={classes!(
-                sockel::menu_item(props.danger),
                 props.class.clone(),
                 props.lead.then_some(class::MENU_LEAD),
                 props.active.then_some(class::ACTIVE),
-                props.disabled.then_some(class::DISABLED),
             )}
-            tabindex="0"
-            data-test={props.test.clone()}
-            data-kind={props.kind.clone()}
-            data-port={props.port.clone()}
-            data-address={props.address.clone()}
-            data-shape={props.shape.clone()}
-            data-choice={props.choice.clone()}
+            icon={props.icon.clone()}
+            testid={props.test.clone()}
             title={props.title.clone()}
-            aria-label={props.label.clone()}
-            style={props.style.clone()}
-            aria-pressed={props.pressed.map(said)}
-            aria-disabled={props.disabled.then_some(AttrValue::from("true"))}
-            aria-busy={props.busy.then_some(AttrValue::from("true"))}
-            aria-haspopup={props.opens.then_some(AttrValue::from("menu"))}
-            onclick={live.then(|| props.onclick.clone())}
-            onkeydown={live.then(press)}
+            danger={props.danger}
+            disabled={props.disabled}
+            busy={props.busy}
+            pressed={props.pressed}
+            haspopup={props.opens.then_some(AttrValue::from("menu"))}
+            {data}
+            onclick={props.onclick.clone()}
         >
             { props.children.clone() }
-        </menu-item>
+        </sockel::MenuItem>
     }
 }

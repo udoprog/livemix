@@ -1,6 +1,6 @@
 //! What a press is when the thing being pressed is an element of the page's own
-//! vocabulary rather than a `<button>`. `<menu-item>` and `<toggle>` both look
-//! like buttons and are not, so both borrow from here.
+//! vocabulary rather than a `<button>`. `<toggle>` and `<block>` look like
+//! buttons and are not, so they borrow from here.
 
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, KeyboardEvent};

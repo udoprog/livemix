@@ -85,7 +85,7 @@ const CLOCK_SAID: &str = "[data-test='clock-said']";
 /// behind it, and the field for one that is not among them.
 const CLOCK_SIZE: &str = "[data-test='clock-size']";
 const CLOCK_SIZE_CUSTOM: &str = "[data-test='clock-size-custom']";
-const CLOCK_OPTIONS: &str = ".livemix-clock-options menu-item";
+const CLOCK_OPTIONS: &str = ".livemix-clock-options .sockel-menu-item";
 const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 
 /// The sample rate, which is the same shape one row down: the answer, the list

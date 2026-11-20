@@ -154,22 +154,23 @@ impl MenuRow {
                 {test}
                 {title}
                 {onclick}
+                icon={html! {
+                    <icon
+                        name={icon} class={classes!(class::MENU_GLYPH, danger.then_some(class::DANGER), busy.then_some(class::LIBRARY_SPINNER))}
+                    />
+                }}
             >
-                <icon
-                    name={icon} class={classes!(class::MENU_GLYPH, danger.then_some(class::DANGER), busy.then_some(class::LIBRARY_SPINNER))}
-                    aria-hidden="true"
-                />
                 if let Some(label) = label {
-                    <span class={class::FILL}>{label}</span>
+                    {label}
                 }
                 if let Some(on) = pressed {
-                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH)} aria-hidden="true">
+                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH, on.then_some(class::ON))} aria-hidden="true">
                         if on {
                             <icon name="check" class={class::SWITCH_CHECK_ICON} />
                         }
                     </span>
-                } else if chosen.is_some() {
-                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH, class::MENU_RADIO)} aria-hidden="true" />
+                } else if let Some(on) = chosen {
+                    <span class={classes!(class::SWITCH_BOX, class::MENU_SWITCH, class::MENU_RADIO, on.then_some(class::ON))} aria-hidden="true" />
                 }
             </MenuItem>
         }

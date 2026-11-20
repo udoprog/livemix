@@ -20,7 +20,7 @@ pub async fn the_language_picker_lists_the_locales_livemix_ships(
 
     driver
         .wait_until("the picker to list its locales", async || {
-            let listed = driver.find_all_texts("menu-item").await?;
+            let listed = driver.find_all_texts(".sockel-menu-item").await?;
             Ok(listed.iter().any(|text| text.contains("English")))
         })
         .await?;

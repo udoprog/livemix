@@ -383,7 +383,9 @@ impl ContextMenu {
         };
 
         let Ok(found) =
-            menu.query_selector_all("button:not([disabled]), [tabindex]:not(.livemix-disabled)")
+            menu.query_selector_all(
+            "button:not([disabled]):not([aria-disabled='true']), [tabindex]:not(.livemix-disabled):not([aria-disabled='true'])",
+        )
         else {
             return;
         };

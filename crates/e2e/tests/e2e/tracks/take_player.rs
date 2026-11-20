@@ -2847,8 +2847,7 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
 /// without any handler of this page's own; once open, the arrows walk its
 /// rows through `ContextMenu`'s own document-level listener -- already
 /// proven at `a_menu_answers_the_keyboard` -- and Enter chooses the focused
-/// row through `crate::ui::press()`, the same wiring every `<menu-item>` in
-/// the app answers to.
+/// row, a native `<button>` like every menu row.
 #[tracing::instrument(skip_all)]
 pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     driver: &mut TestDriver,
