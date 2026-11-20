@@ -3774,6 +3774,20 @@ impl Component for WindowManager {
     }
 }
 
+/// Mark the band a window's menus stand in as `bare` while its page has put
+/// none there, so the stylesheet draws no band. The pages portal their menus
+/// into the host after the band is rendered, which only the host's own
+/// children can say.
+fn sync_bar(host: &web_sys::Element) {
+    let Some(bar) = host.parent_element() else {
+        return;
+    };
+
+    let _ = bar
+        .class_list()
+        .toggle_with_force(class::BARE, host.child_element_count() == 0);
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashMap};
@@ -5055,18 +5069,4 @@ mod tests {
         assert_eq!(resized.width, 1180.0);
         assert_eq!(resized.height, 640.0);
     }
-}
-
-/// Mark the band a window's menus stand in as `bare` while its page has put
-/// none there, so the stylesheet draws no band. The pages portal their menus
-/// into the host after the band is rendered, which only the host's own
-/// children can say.
-fn sync_bar(host: &web_sys::Element) {
-    let Some(bar) = host.parent_element() else {
-        return;
-    };
-
-    let _ = bar
-        .class_list()
-        .toggle_with_force(class::BARE, host.child_element_count() == 0);
 }

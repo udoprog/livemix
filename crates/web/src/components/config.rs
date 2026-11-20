@@ -2787,32 +2787,6 @@ impl Config {
     }
 }
 
-#[cfg(test)]
-mod import_feedback_tests {
-    use super::*;
-
-    #[test]
-    fn config_import_failure_is_retained_until_success() {
-        let mut problem = None;
-        assert!(set_import_problem(
-            &mut problem,
-            Some(AttrValue::from("Import failed"))
-        ));
-        assert_eq!(problem.as_deref(), Some("Import failed"));
-        assert!(set_import_problem(&mut problem, None));
-        assert!(problem.is_none());
-    }
-
-    #[test]
-    fn repeated_config_import_failure_does_not_duplicate_state() {
-        let mut problem = None;
-        let message = AttrValue::from("Import failed");
-        assert!(set_import_problem(&mut problem, Some(message.clone())));
-        assert!(!set_import_problem(&mut problem, Some(message)));
-        assert_eq!(problem.as_deref(), Some("Import failed"));
-    }
-}
-
 /// The settings the dialog shows for whatever it was opened on.
 ///
 /// `usable` is the same answer a strip greys on: whether the channel is set up
@@ -3129,4 +3103,30 @@ pub(crate) fn insertion_choices(
                 .key(insertion.short())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod import_feedback_tests {
+    use super::*;
+
+    #[test]
+    fn config_import_failure_is_retained_until_success() {
+        let mut problem = None;
+        assert!(set_import_problem(
+            &mut problem,
+            Some(AttrValue::from("Import failed"))
+        ));
+        assert_eq!(problem.as_deref(), Some("Import failed"));
+        assert!(set_import_problem(&mut problem, None));
+        assert!(problem.is_none());
+    }
+
+    #[test]
+    fn repeated_config_import_failure_does_not_duplicate_state() {
+        let mut problem = None;
+        let message = AttrValue::from("Import failed");
+        assert!(set_import_problem(&mut problem, Some(message.clone())));
+        assert!(!set_import_problem(&mut problem, Some(message)));
+        assert_eq!(problem.as_deref(), Some("Import failed"));
+    }
 }

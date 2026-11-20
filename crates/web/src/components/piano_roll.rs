@@ -737,10 +737,12 @@ mod tests {
         );
         assert!(one.low <= 60 && one.high() >= 60);
 
-        assert!(
-            FIT_SPAN > MIN_SPAN,
-            "a fit that lands on the zoom's floor leaves the wheel nothing to do"
-        );
+        const {
+            assert!(
+                FIT_SPAN > MIN_SPAN,
+                "a fit that lands on the zoom's floor leaves the wheel nothing to do"
+            )
+        };
 
         assert_eq!(Pitch::fitted([]), None, "nothing to fit to");
 

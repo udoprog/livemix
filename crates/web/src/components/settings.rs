@@ -3840,6 +3840,38 @@ struct FolderField<'a> {
     open: Callback<bool>,
 }
 
+/// The l10n key naming where a link stands. A `match` rather than a formatted
+/// key, so a state added later is a compile error here rather than a missing
+/// string — and there is one set of words for it, which is the whole point of
+/// there being one state.
+fn peer_state_key(state: api::PeerState) -> &'static str {
+    match state {
+        api::PeerState::Connecting => "peer-connecting",
+        api::PeerState::Connected => "peer-connected",
+        api::PeerState::Down => "peer-down",
+        api::PeerState::Refused => "peer-refused",
+    }
+}
+
+/// How much disk a set-aside take is holding, which is what somebody deciding
+/// whether to keep it is weighing.
+pub(crate) fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "kB", "MB", "GB"];
+
+    let mut value = bytes as f64;
+    let mut unit = 0;
+
+    while value >= 1000.0 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+
+    match unit {
+        0 => format!("{bytes} B"),
+        _ => format!("{value:.1} {}", UNITS[unit]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Settings, SettingsTab, device_running_hint, devices_of, remedies};
@@ -4227,37 +4259,5 @@ mod tests {
 
         assert_eq!(device_running_hint(4096, 480, Some(periods)), None);
         assert_eq!(device_running_hint(64, 128, Some(periods)), None);
-    }
-}
-
-/// The l10n key naming where a link stands. A `match` rather than a formatted
-/// key, so a state added later is a compile error here rather than a missing
-/// string — and there is one set of words for it, which is the whole point of
-/// there being one state.
-fn peer_state_key(state: api::PeerState) -> &'static str {
-    match state {
-        api::PeerState::Connecting => "peer-connecting",
-        api::PeerState::Connected => "peer-connected",
-        api::PeerState::Down => "peer-down",
-        api::PeerState::Refused => "peer-refused",
-    }
-}
-
-/// How much disk a set-aside take is holding, which is what somebody deciding
-/// whether to keep it is weighing.
-pub(crate) fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "kB", "MB", "GB"];
-
-    let mut value = bytes as f64;
-    let mut unit = 0;
-
-    while value >= 1000.0 && unit + 1 < UNITS.len() {
-        value /= 1000.0;
-        unit += 1;
-    }
-
-    match unit {
-        0 => format!("{bytes} B"),
-        _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }

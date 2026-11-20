@@ -112,6 +112,593 @@ where
     }
 }
 
+/// Cancel the peak requests out for takes `keep` turns down, along with when
+/// they went out.
+pub(super) fn forget_asking(
+    asking: &mut ws::KeyedRequests<(SnippetId, usize)>,
+    asking_since: &mut HashMap<(SnippetId, usize), f64>,
+    keep: impl Fn(&(SnippetId, usize)) -> bool,
+) {
+    asking_since.retain(|key, _| {
+        let kept = keep(key);
+
+        if !kept {
+            asking.remove(key);
+        }
+
+        kept
+    });
+}
+
+impl Tracks {
+    /// Where a take begins and what stretch of its recording it plays.
+    pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<Stretch> {
+        let tracks = self.global.tracks().borrow();
+
+        tracks
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .map(|s| Stretch {
+                at: s.at,
+                lead: s.lead(),
+                offset: s.offset(),
+                len: s.played(),
+            })
+    }
+
+    /// A part's fade length at one end, read fresh off the model.
+    pub(crate) fn fade_of(&self, snippet_id: SnippetId, part: usize, tail: bool) -> Option<u64> {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| match tail {
+                true => p.fade_out,
+                false => p.fade_in,
+            })
+    }
+
+    /// Where a part sits inside its take, read fresh off the model.
+    pub(crate) fn part_start(&self, snippet_id: SnippetId, part: usize) -> Option<u64> {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| p.start)
+    }
+
+    /// **What the level does across one seam**, drawn over the two parts it
+    /// joins: one line falling and one rising, which is the pair of levels the
+    /// mixer is about to read.
+    pub(crate) fn crossing(
+        &self,
+        ctx: &Context<Self>,
+        snippet: &Snippet,
+        at: usize,
+        from: u64,
+        to: u64,
+    ) -> Html {
+        let take = snippet.len().max(1) as f64;
+
+        let Some(part) = snippet.parts.get(at) else {
+            return Html::default();
+        };
+
+        let shape = part.shape;
+        let snippet_id = snippet.id;
+        let link = ctx.link();
+
+        const STEPS: usize = 24;
+
+        let line = |rising: bool| {
+            let mut points = String::new();
+
+            for step in 0..=STEPS {
+                let over = step as f32 / STEPS as f32;
+
+                let level = match rising {
+                    true => shape.level(over),
+                    false => shape.opposite(over),
+                };
+
+                use std::fmt::Write;
+                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
+            }
+
+            points
+        };
+
+        let left = from as f64 / take * 100.0;
+        let width = (to.saturating_sub(from)) as f64 / take * 100.0;
+
+        let ongrip = link.callback(move |e: PointerEvent| {
+            e.stop_propagation();
+
+            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                let _ = target.set_pointer_capture(e.pointer_id());
+            }
+
+            Msg::GrabSeam(snippet_id, at)
+        });
+
+        let onmenu = link.callback(move |e: MouseEvent| {
+            e.prevent_default();
+            e.stop_propagation();
+            Msg::SeamMenu(Some((
+                snippet_id,
+                at,
+                (f64::from(e.client_x()), f64::from(e.client_y())),
+            )))
+        });
+
+        html! {
+            <span
+                class={class::TRACKS_CROSSING}
+                data-test="crossing"
+                data-part={at.to_string()}
+                data-shape={shape.key()}
+                style={format!("left: {left:.4}%; width: {width:.4}%")}
+                oncontextmenu={onmenu}
+            >
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <polyline class={class::TRACKS_CROSSING_OUT} points={line(false)} />
+                    <polyline class={class::TRACKS_CROSSING_IN} points={line(true)} />
+                </svg>
+                <span
+                    class={class::TRACKS_SEAM_GRIP}
+                    data-test="take-seam"
+                    data-part={at.to_string()}
+                    onpointerdown={ongrip}
+                />
+            </span>
+        }
+    }
+
+    /// **The fade at one end of a take**: the level it travels, and the handle
+    /// that lengthens it. The handle sits at the boundary the fade is growing
+    /// towards, not at the take's own edge, so it moves as the fade is dragged
+    /// rather than sitting fixed at one end.
+    pub(crate) fn fade_handle(&self, ctx: &Context<Self>, snippet: &Snippet, tail: bool) -> Html {
+        let at = match tail {
+            true => snippet.parts.len().saturating_sub(1),
+            false => 0,
+        };
+
+        let Some(part) = snippet.parts.get(at) else {
+            return Html::default();
+        };
+
+        let frames = match tail {
+            true => part.fade_out,
+            false => part.fade_in,
+        };
+
+        let take = snippet.len().max(1) as f64;
+        let snippet_id = snippet.id;
+        let shape = part.fade_shape;
+
+        let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
+            e.stop_propagation();
+
+            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                let _ = target.set_pointer_capture(e.pointer_id());
+            }
+
+            Msg::GrabFade(snippet_id, at, tail)
+        });
+
+        let line = (frames > 0).then(|| {
+            const STEPS: usize = 16;
+            let mut points = String::new();
+
+            for step in 0..=STEPS {
+                let over = step as f32 / STEPS as f32;
+
+                let level = match tail {
+                    true => shape.opposite(over),
+                    false => shape.level(over),
+                };
+
+                use std::fmt::Write;
+                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
+            }
+
+            html! {
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <polyline class={class::TRACKS_FADE_LINE} points={points} />
+                </svg>
+            }
+        });
+
+        let width = frames as f64 / take * 100.0;
+
+        let style = match tail {
+            true => format!("right: 0; width: {width:.4}%"),
+            false => format!("left: 0; width: {width:.4}%"),
+        };
+
+        html! {
+            <span
+                class={classes!(class::TRACKS_FADE, tail.then_some(class::TRACKS_FADE_TAIL))}
+                data-test="take-fade"
+                data-tail={tail.to_string()}
+                style={style}
+                {onpointerdown}
+                oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation();
+
+                    Msg::FadeMenu(Some((
+                        snippet_id,
+                        at,
+                        tail,
+                        (f64::from(e.client_x()), f64::from(e.client_y())),
+                    )))
+                })}
+            >
+                {line}
+                <span class={class::TRACKS_FADE_GRIP} />
+            </span>
+        }
+    }
+
+    /// **The menu a crossfade opens on itself**, which is where its shape is
+    /// chosen. Opened by a right-click on the crossing rather than on the take,
+    /// so the two questions -- what this take is, and how this seam travels --
+    /// are asked of the thing each is about.
+    pub(crate) fn seam_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((snippet_id, part, at)) = self.seam_menu else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let held = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| p.shape);
+
+        let shapes = api::FadeShape::ALL.into_iter().map(|shape| {
+            let on = held == Some(shape);
+
+            html! {
+                <MenuItem
+                    key={shape.key()}
+                    active={on}
+                    pressed={on}
+                    test="crossing-shape"
+                    shape={shape.key()}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::SetShape(snippet_id, part, shape, false)
+                    })}
+                >
+                    {self.l10n.text(shape_key(shape))}
+                </MenuItem>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="arrows-right-left"
+                prompt={self.l10n.text("tracks-crossing")}
+                {at}
+                on_close={link.callback(|()| Msg::SeamMenu(None))}
+            >
+                <menu-label>{self.l10n.text("tracks-crossing-shape")}</menu-label>
+                {for shapes}
+            </ContextMenu>
+        }
+    }
+
+    /// **The menu one end fade opens on itself**, which is where it is taken
+    /// back to nothing and where its curve is chosen.
+    pub(crate) fn fade_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((snippet_id, part, tail, at)) = self.fade_menu else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let held = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part).map(|p| p.fade_shape));
+
+        let shape = held.unwrap_or_default();
+
+        let shapes = api::FadeShape::ALL.into_iter().map(|choice| {
+            let on = shape == choice;
+
+            html! {
+                <MenuItem
+                    key={choice.key()}
+                    active={on}
+                    pressed={on}
+                    test="fade-shape"
+                    shape={choice.key()}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::SetShape(snippet_id, part, choice, true)
+                    })}
+                >
+                    {self.l10n.text(shape_key(choice))}
+                </MenuItem>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="arrow-trending-up"
+                prompt={self.l10n.text(match tail {
+                    true => "tracks-fade-out",
+                    false => "tracks-fade-in",
+                })}
+                {at}
+                on_close={link.callback(|()| Msg::FadeMenu(None))}
+            >
+                <menu-group>
+                    <MenuItem
+                        test="fade-reset"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::ResetFade(snippet_id, part, tail)
+                        })}
+                    >
+                        {self.l10n.text("tracks-fade-reset")}
+                    </MenuItem>
+                </menu-group>
+
+                <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
+                <menu-group>{for shapes}</menu-group>
+            </ContextMenu>
+        }
+    }
+
+    /// **The viewport every [`Ask`] is built from**, as `(start, span,
+    /// ruler_width)`. See [`Tracks::asked_view`].
+    pub(crate) fn view_asked(&self) -> (f64, f64, f64) {
+        (self.start, self.span, self.ruler_width)
+    }
+
+    /// Whether the take's recording is being rebuilt, so a pass over it is
+    /// left to `RebuildTick`'s pace rather than chained off each reply.
+    pub(crate) fn take_rebuilding(&self, snippet_id: SnippetId) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .is_some_and(|snippet| {
+                self.rebuilding_peaks.contains(&snippet.recording_id())
+                    || self.global.recording_rebuilding(snippet.recording_id())
+            })
+    }
+
+    /// Hold `key` back after its `tries`-th failed ask in a row and keep the
+    /// clock running that asks again once the back-off runs out.
+    pub(crate) fn retry_later(&mut self, ctx: &Context<Self>, key: (SnippetId, usize), tries: u32) {
+        if self.retry.schedule(key, tries, now_ms()) && self.retry_ticker.is_none() {
+            self.retry_ticker = Some(Ticker::every(ctx, RETRY_POLL_MS, || Msg::RetryTick));
+        }
+    }
+
+    /// Ask for the part of every drawn take's waveform this copy has not got.
+    pub(crate) fn want_peaks(&mut self, ctx: &Context<Self>) {
+        self.asked_view = Some(self.view_asked());
+
+        let dragging = match self.pressed {
+            Some(Gesture::Edge { snippet, .. }) => Some(snippet),
+            _ => None,
+        };
+
+        let bucket = api::peak_bucket(self.want_bucket());
+        let mut wanted = Vec::new();
+
+        let live = {
+            let tracks = self.global.tracks().borrow();
+
+            tracks
+                .values()
+                .flat_map(|track| track.snippets.values())
+                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .collect::<std::collections::HashSet<_>>()
+        };
+
+        self.peaks.retain(|key, _| live.contains(key));
+        self.drawn.retain(|key, _| live.contains(key));
+        forget_asking(&mut self.asking, &mut self.asking_since, |key| {
+            live.contains(key)
+        });
+        self.retried.retain(|key, _| live.contains(key));
+        self.retry.retain(|key| live.contains(key));
+
+        {
+            let tracks = self.global.tracks().borrow();
+
+            for track in tracks.values() {
+                for snippet in track.snippets.values() {
+                    for (at, part) in snippet.parts.iter().enumerate() {
+                        let key = (snippet.id, at);
+
+                        if Some(snippet.id) == dragging || self.retry.waiting(&key, now_ms()) {
+                            continue;
+                        }
+
+                        if self.asking_since.contains_key(&key) {
+                            let since = self.asking_since.get(&key).copied().unwrap_or_else(now_ms);
+
+                            if now_ms() - since < ASKING_TIMEOUT_MS {
+                                continue;
+                            }
+
+                            // The request has outlived any plausible round
+                            // trip without its callback ever firing -- lost,
+                            // not merely slow. Dropping the handle here is
+                            // what actually gives it up: `ws::Request` cancels
+                            // on drop, and nothing else was ever going to
+                            // remove this key from `asking`. `drawn` has to go
+                            // with it: it was written optimistically when the
+                            // lost request went out, and for a take whose ask
+                            // never changes -- one that has stopped recording
+                            // -- the ask computed just below would still match
+                            // it, and the `continue` right after would skip
+                            // this key forever without ever asking again.
+                            self.asking.remove(&key);
+                            self.asking_since.remove(&key);
+                            self.drawn.remove(&key);
+                        }
+
+                        let ask = self.ask_for(snippet, part, bucket);
+
+                        // A finished take's own ask never changes just
+                        // because its summary is being rebuilt, so the drawn
+                        // check below would otherwise skip it for good the
+                        // moment it is first drawn. Asking again anyway is
+                        // what lets each pass pick up more of what the
+                        // rebuild has reached; `RebuildTick` is what drives a
+                        // pass to happen at all while nothing else about the
+                        // take is changing.
+                        let rebuilding = self.rebuilding_peaks.contains(&snippet.recording_id())
+                            || self.global.recording_rebuilding(snippet.recording_id());
+
+                        if !rebuilding && self.drawn.get(&key) == Some(&ask) {
+                            continue;
+                        }
+
+                        if ask.to <= ask.from {
+                            self.drawn.insert(key, ask);
+                            continue;
+                        }
+
+                        let held = self.peaks.get(&key);
+
+                        let carries_on = snippet.recording
+                            && self.drawn.get(&key).is_some_and(|was| continues(was, &ask));
+
+                        let from = match (carries_on, held) {
+                            (true, Some(held)) => continuation_from(held, &ask).unwrap_or(ask.from),
+                            _ => ask.from,
+                        };
+
+                        if from >= ask.to {
+                            self.drawn.insert(key, ask);
+                            continue;
+                        }
+
+                        wanted.push((key, ask, from));
+                    }
+                }
+            }
+        }
+
+        for (key, ask, from) in wanted {
+            let on_peaks = ctx.link().callback(move |tail| Msg::Peaks(key, tail));
+
+            let Some(request) = self.global.snippet_peaks(
+                key.0,
+                key.1,
+                ask.recording_id,
+                ask.offset,
+                ask.len,
+                from,
+                ask.to,
+                ask.bucket,
+                on_peaks,
+            ) else {
+                continue;
+            };
+
+            self.asking.insert(key, request);
+            self.asking_since.insert(key, now_ms());
+
+            self.drawn.insert(key, ask);
+        }
+    }
+
+    /// How many frames one drawn column of a waveform is worth at this zoom --
+    /// from the lane's own measured, device-pixel-ratio-aware width where that
+    /// has been measured, so a docked lane a few hundred pixels wide is not
+    /// fetched (or drawn) at the same resolution as one filling a wide
+    /// high-DPI monitor. `VIEW_COLUMNS` is only the fallback before the ruler
+    /// has ever reported its width.
+    fn want_bucket(&self) -> u32 {
+        let columns = match self.ruler_width {
+            width if width > 0.0 => width * crate::ui::device_pixel_ratio(),
+            _ => VIEW_COLUMNS,
+        };
+        let frames = self.span * self.rate() / columns.max(1.0);
+        frames.max(1.0).min(f64::from(u32::MAX)) as u32
+    }
+
+    /// What a take's waveform is wanted at: which stretch it plays, at what
+    /// resolution, and which window of it is on screen.
+    fn ask_for(&self, snippet: &Snippet, part: &crate::state::Part, bucket: u32) -> Ask {
+        let rate = self.rate();
+
+        let at = snippet.at.saturating_add(part.start) as f64 / rate;
+
+        let near = ((self.start - self.span * VIEW_MARGIN) - at).max(0.0) * rate;
+        let far = ((self.start + self.span * (1.0 + VIEW_MARGIN)) - at).max(0.0) * rate;
+
+        let stride = u64::from(bucket.max(1));
+
+        let len = part.len;
+
+        let from = (near as u64).min(len) / stride;
+        let to = (far as u64).min(len).div_ceil(stride);
+
+        Ask {
+            recording_id: part.recording_id,
+            offset: part.offset,
+            len,
+            bucket,
+            from: from.min(u64::from(u32::MAX)) as u32,
+            to: to.min(u64::from(u32::MAX)) as u32,
+        }
+    }
+
+    pub(crate) fn widths(&self, track: &Track, snippet: &Snippet) -> Option<(usize, usize)> {
+        let width = usize::from(track.audio_layout.channels());
+
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+        let recording = recordings.get(&snippet.recording_id())?;
+
+        if recording.signal.is_midi() {
+            return None;
+        }
+
+        let take = usize::from(recording.channels.max(1));
+
+        (take != width).then_some((take, width))
+    }
+
+    /// Whether a take can be played where its lane is heard.
+    pub(crate) fn fits(&self, track: &Track, snippet: &Snippet) -> bool {
+        self.widths(track, snippet)
+            .is_none_or(|(_, width)| width != 0 && track.fold != api::Fold::Refuse)
+    }
+
+    /// The two widths that do not agree, said as a sentence.
+    pub(crate) fn mismatch(&self, track: &Track, snippet: &Snippet) -> Option<String> {
+        let (take, width) = self.widths(track, snippet)?;
+
+        Some(self.l10n.msg(
+            "tracks-take-mismatch",
+            &args([("take", take.to_string()), ("track", width.to_string())]),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,592 +1579,5 @@ mod tests {
             b.covered() > 0,
             "lane B never recovered a waveform after its first request was lost"
         );
-    }
-}
-
-/// Cancel the peak requests out for takes `keep` turns down, along with when
-/// they went out.
-pub(super) fn forget_asking(
-    asking: &mut ws::KeyedRequests<(SnippetId, usize)>,
-    asking_since: &mut HashMap<(SnippetId, usize), f64>,
-    keep: impl Fn(&(SnippetId, usize)) -> bool,
-) {
-    asking_since.retain(|key, _| {
-        let kept = keep(key);
-
-        if !kept {
-            asking.remove(key);
-        }
-
-        kept
-    });
-}
-
-impl Tracks {
-    /// Where a take begins and what stretch of its recording it plays.
-    pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<Stretch> {
-        let tracks = self.global.tracks().borrow();
-
-        tracks
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .map(|s| Stretch {
-                at: s.at,
-                lead: s.lead(),
-                offset: s.offset(),
-                len: s.played(),
-            })
-    }
-
-    /// A part's fade length at one end, read fresh off the model.
-    pub(crate) fn fade_of(&self, snippet_id: SnippetId, part: usize, tail: bool) -> Option<u64> {
-        self.global
-            .tracks()
-            .borrow()
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .and_then(|s| s.parts.get(part))
-            .map(|p| match tail {
-                true => p.fade_out,
-                false => p.fade_in,
-            })
-    }
-
-    /// Where a part sits inside its take, read fresh off the model.
-    pub(crate) fn part_start(&self, snippet_id: SnippetId, part: usize) -> Option<u64> {
-        self.global
-            .tracks()
-            .borrow()
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .and_then(|s| s.parts.get(part))
-            .map(|p| p.start)
-    }
-
-    /// **What the level does across one seam**, drawn over the two parts it
-    /// joins: one line falling and one rising, which is the pair of levels the
-    /// mixer is about to read.
-    pub(crate) fn crossing(
-        &self,
-        ctx: &Context<Self>,
-        snippet: &Snippet,
-        at: usize,
-        from: u64,
-        to: u64,
-    ) -> Html {
-        let take = snippet.len().max(1) as f64;
-
-        let Some(part) = snippet.parts.get(at) else {
-            return Html::default();
-        };
-
-        let shape = part.shape;
-        let snippet_id = snippet.id;
-        let link = ctx.link();
-
-        const STEPS: usize = 24;
-
-        let line = |rising: bool| {
-            let mut points = String::new();
-
-            for step in 0..=STEPS {
-                let over = step as f32 / STEPS as f32;
-
-                let level = match rising {
-                    true => shape.level(over),
-                    false => shape.opposite(over),
-                };
-
-                use std::fmt::Write;
-                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
-            }
-
-            points
-        };
-
-        let left = from as f64 / take * 100.0;
-        let width = (to.saturating_sub(from)) as f64 / take * 100.0;
-
-        let ongrip = link.callback(move |e: PointerEvent| {
-            e.stop_propagation();
-
-            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                let _ = target.set_pointer_capture(e.pointer_id());
-            }
-
-            Msg::GrabSeam(snippet_id, at)
-        });
-
-        let onmenu = link.callback(move |e: MouseEvent| {
-            e.prevent_default();
-            e.stop_propagation();
-            Msg::SeamMenu(Some((
-                snippet_id,
-                at,
-                (f64::from(e.client_x()), f64::from(e.client_y())),
-            )))
-        });
-
-        html! {
-            <span
-                class={class::TRACKS_CROSSING}
-                data-test="crossing"
-                data-part={at.to_string()}
-                data-shape={shape.key()}
-                style={format!("left: {left:.4}%; width: {width:.4}%")}
-                oncontextmenu={onmenu}
-            >
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                    <polyline class={class::TRACKS_CROSSING_OUT} points={line(false)} />
-                    <polyline class={class::TRACKS_CROSSING_IN} points={line(true)} />
-                </svg>
-                <span
-                    class={class::TRACKS_SEAM_GRIP}
-                    data-test="take-seam"
-                    data-part={at.to_string()}
-                    onpointerdown={ongrip}
-                />
-            </span>
-        }
-    }
-
-    /// **The fade at one end of a take**: the level it travels, and the handle
-    /// that lengthens it. The handle sits at the boundary the fade is growing
-    /// towards, not at the take's own edge, so it moves as the fade is dragged
-    /// rather than sitting fixed at one end.
-    pub(crate) fn fade_handle(&self, ctx: &Context<Self>, snippet: &Snippet, tail: bool) -> Html {
-        let at = match tail {
-            true => snippet.parts.len().saturating_sub(1),
-            false => 0,
-        };
-
-        let Some(part) = snippet.parts.get(at) else {
-            return Html::default();
-        };
-
-        let frames = match tail {
-            true => part.fade_out,
-            false => part.fade_in,
-        };
-
-        let take = snippet.len().max(1) as f64;
-        let snippet_id = snippet.id;
-        let shape = part.fade_shape;
-
-        let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
-            e.stop_propagation();
-
-            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                let _ = target.set_pointer_capture(e.pointer_id());
-            }
-
-            Msg::GrabFade(snippet_id, at, tail)
-        });
-
-        let line = (frames > 0).then(|| {
-            const STEPS: usize = 16;
-            let mut points = String::new();
-
-            for step in 0..=STEPS {
-                let over = step as f32 / STEPS as f32;
-
-                let level = match tail {
-                    true => shape.opposite(over),
-                    false => shape.level(over),
-                };
-
-                use std::fmt::Write;
-                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
-            }
-
-            html! {
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                    <polyline class={class::TRACKS_FADE_LINE} points={points} />
-                </svg>
-            }
-        });
-
-        let width = frames as f64 / take * 100.0;
-
-        let style = match tail {
-            true => format!("right: 0; width: {width:.4}%"),
-            false => format!("left: 0; width: {width:.4}%"),
-        };
-
-        html! {
-            <span
-                class={classes!(class::TRACKS_FADE, tail.then_some(class::TRACKS_FADE_TAIL))}
-                data-test="take-fade"
-                data-tail={tail.to_string()}
-                style={style}
-                {onpointerdown}
-                oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
-                    e.prevent_default();
-                    e.stop_propagation();
-
-                    Msg::FadeMenu(Some((
-                        snippet_id,
-                        at,
-                        tail,
-                        (f64::from(e.client_x()), f64::from(e.client_y())),
-                    )))
-                })}
-            >
-                {line}
-                <span class={class::TRACKS_FADE_GRIP} />
-            </span>
-        }
-    }
-
-    /// **The menu a crossfade opens on itself**, which is where its shape is
-    /// chosen. Opened by a right-click on the crossing rather than on the take,
-    /// so the two questions -- what this take is, and how this seam travels --
-    /// are asked of the thing each is about.
-    pub(crate) fn seam_menu(&self, ctx: &Context<Self>) -> Html {
-        let Some((snippet_id, part, at)) = self.seam_menu else {
-            return Html::default();
-        };
-
-        let link = ctx.link();
-
-        let held = self
-            .global
-            .tracks()
-            .borrow()
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .and_then(|s| s.parts.get(part))
-            .map(|p| p.shape);
-
-        let shapes = api::FadeShape::ALL.into_iter().map(|shape| {
-            let on = held == Some(shape);
-
-            html! {
-                <MenuItem
-                    key={shape.key()}
-                    active={on}
-                    pressed={on}
-                    test="crossing-shape"
-                    shape={shape.key()}
-                    onclick={link.callback(move |_: MouseEvent| {
-                        Msg::SetShape(snippet_id, part, shape, false)
-                    })}
-                >
-                    {self.l10n.text(shape_key(shape))}
-                </MenuItem>
-            }
-        });
-
-        html! {
-            <ContextMenu
-                icon="arrows-right-left"
-                prompt={self.l10n.text("tracks-crossing")}
-                {at}
-                on_close={link.callback(|()| Msg::SeamMenu(None))}
-            >
-                <menu-label>{self.l10n.text("tracks-crossing-shape")}</menu-label>
-                {for shapes}
-            </ContextMenu>
-        }
-    }
-
-    /// **The menu one end fade opens on itself**, which is where it is taken
-    /// back to nothing and where its curve is chosen.
-    pub(crate) fn fade_menu(&self, ctx: &Context<Self>) -> Html {
-        let Some((snippet_id, part, tail, at)) = self.fade_menu else {
-            return Html::default();
-        };
-
-        let link = ctx.link();
-
-        let held = self
-            .global
-            .tracks()
-            .borrow()
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .and_then(|s| s.parts.get(part).map(|p| p.fade_shape));
-
-        let shape = held.unwrap_or_default();
-
-        let shapes = api::FadeShape::ALL.into_iter().map(|choice| {
-            let on = shape == choice;
-
-            html! {
-                <MenuItem
-                    key={choice.key()}
-                    active={on}
-                    pressed={on}
-                    test="fade-shape"
-                    shape={choice.key()}
-                    onclick={link.callback(move |_: MouseEvent| {
-                        Msg::SetShape(snippet_id, part, choice, true)
-                    })}
-                >
-                    {self.l10n.text(shape_key(choice))}
-                </MenuItem>
-            }
-        });
-
-        html! {
-            <ContextMenu
-                icon="arrow-trending-up"
-                prompt={self.l10n.text(match tail {
-                    true => "tracks-fade-out",
-                    false => "tracks-fade-in",
-                })}
-                {at}
-                on_close={link.callback(|()| Msg::FadeMenu(None))}
-            >
-                <menu-group>
-                    <MenuItem
-                        test="fade-reset"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::ResetFade(snippet_id, part, tail)
-                        })}
-                    >
-                        {self.l10n.text("tracks-fade-reset")}
-                    </MenuItem>
-                </menu-group>
-
-                <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
-                <menu-group>{for shapes}</menu-group>
-            </ContextMenu>
-        }
-    }
-
-    /// **The viewport every [`Ask`] is built from**, as `(start, span,
-    /// ruler_width)`. See [`Tracks::asked_view`].
-    pub(crate) fn view_asked(&self) -> (f64, f64, f64) {
-        (self.start, self.span, self.ruler_width)
-    }
-
-    /// Whether the take's recording is being rebuilt, so a pass over it is
-    /// left to `RebuildTick`'s pace rather than chained off each reply.
-    pub(crate) fn take_rebuilding(&self, snippet_id: SnippetId) -> bool {
-        self.global
-            .tracks()
-            .borrow()
-            .values()
-            .find_map(|t| t.snippets.get(&snippet_id))
-            .is_some_and(|snippet| {
-                self.rebuilding_peaks.contains(&snippet.recording_id())
-                    || self.global.recording_rebuilding(snippet.recording_id())
-            })
-    }
-
-    /// Hold `key` back after its `tries`-th failed ask in a row and keep the
-    /// clock running that asks again once the back-off runs out.
-    pub(crate) fn retry_later(&mut self, ctx: &Context<Self>, key: (SnippetId, usize), tries: u32) {
-        if self.retry.schedule(key, tries, now_ms()) && self.retry_ticker.is_none() {
-            self.retry_ticker = Some(Ticker::every(ctx, RETRY_POLL_MS, || Msg::RetryTick));
-        }
-    }
-
-    /// Ask for the part of every drawn take's waveform this copy has not got.
-    pub(crate) fn want_peaks(&mut self, ctx: &Context<Self>) {
-        self.asked_view = Some(self.view_asked());
-
-        let dragging = match self.pressed {
-            Some(Gesture::Edge { snippet, .. }) => Some(snippet),
-            _ => None,
-        };
-
-        let bucket = api::peak_bucket(self.want_bucket());
-        let mut wanted = Vec::new();
-
-        let live = {
-            let tracks = self.global.tracks().borrow();
-
-            tracks
-                .values()
-                .flat_map(|track| track.snippets.values())
-                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
-                .collect::<std::collections::HashSet<_>>()
-        };
-
-        self.peaks.retain(|key, _| live.contains(key));
-        self.drawn.retain(|key, _| live.contains(key));
-        forget_asking(&mut self.asking, &mut self.asking_since, |key| {
-            live.contains(key)
-        });
-        self.retried.retain(|key, _| live.contains(key));
-        self.retry.retain(|key| live.contains(key));
-
-        {
-            let tracks = self.global.tracks().borrow();
-
-            for track in tracks.values() {
-                for snippet in track.snippets.values() {
-                    for (at, part) in snippet.parts.iter().enumerate() {
-                        let key = (snippet.id, at);
-
-                        if Some(snippet.id) == dragging || self.retry.waiting(&key, now_ms()) {
-                            continue;
-                        }
-
-                        if self.asking_since.contains_key(&key) {
-                            let since = self.asking_since.get(&key).copied().unwrap_or_else(now_ms);
-
-                            if now_ms() - since < ASKING_TIMEOUT_MS {
-                                continue;
-                            }
-
-                            // The request has outlived any plausible round
-                            // trip without its callback ever firing -- lost,
-                            // not merely slow. Dropping the handle here is
-                            // what actually gives it up: `ws::Request` cancels
-                            // on drop, and nothing else was ever going to
-                            // remove this key from `asking`. `drawn` has to go
-                            // with it: it was written optimistically when the
-                            // lost request went out, and for a take whose ask
-                            // never changes -- one that has stopped recording
-                            // -- the ask computed just below would still match
-                            // it, and the `continue` right after would skip
-                            // this key forever without ever asking again.
-                            self.asking.remove(&key);
-                            self.asking_since.remove(&key);
-                            self.drawn.remove(&key);
-                        }
-
-                        let ask = self.ask_for(snippet, part, bucket);
-
-                        // A finished take's own ask never changes just
-                        // because its summary is being rebuilt, so the drawn
-                        // check below would otherwise skip it for good the
-                        // moment it is first drawn. Asking again anyway is
-                        // what lets each pass pick up more of what the
-                        // rebuild has reached; `RebuildTick` is what drives a
-                        // pass to happen at all while nothing else about the
-                        // take is changing.
-                        let rebuilding = self.rebuilding_peaks.contains(&snippet.recording_id())
-                            || self.global.recording_rebuilding(snippet.recording_id());
-
-                        if !rebuilding && self.drawn.get(&key) == Some(&ask) {
-                            continue;
-                        }
-
-                        if ask.to <= ask.from {
-                            self.drawn.insert(key, ask);
-                            continue;
-                        }
-
-                        let held = self.peaks.get(&key);
-
-                        let carries_on = snippet.recording
-                            && self.drawn.get(&key).is_some_and(|was| continues(was, &ask));
-
-                        let from = match (carries_on, held) {
-                            (true, Some(held)) => continuation_from(held, &ask).unwrap_or(ask.from),
-                            _ => ask.from,
-                        };
-
-                        if from >= ask.to {
-                            self.drawn.insert(key, ask);
-                            continue;
-                        }
-
-                        wanted.push((key, ask, from));
-                    }
-                }
-            }
-        }
-
-        for (key, ask, from) in wanted {
-            let on_peaks = ctx.link().callback(move |tail| Msg::Peaks(key, tail));
-
-            let Some(request) = self.global.snippet_peaks(
-                key.0,
-                key.1,
-                ask.recording_id,
-                ask.offset,
-                ask.len,
-                from,
-                ask.to,
-                ask.bucket,
-                on_peaks,
-            ) else {
-                continue;
-            };
-
-            self.asking.insert(key, request);
-            self.asking_since.insert(key, now_ms());
-
-            self.drawn.insert(key, ask);
-        }
-    }
-
-    /// How many frames one drawn column of a waveform is worth at this zoom --
-    /// from the lane's own measured, device-pixel-ratio-aware width where that
-    /// has been measured, so a docked lane a few hundred pixels wide is not
-    /// fetched (or drawn) at the same resolution as one filling a wide
-    /// high-DPI monitor. `VIEW_COLUMNS` is only the fallback before the ruler
-    /// has ever reported its width.
-    fn want_bucket(&self) -> u32 {
-        let columns = match self.ruler_width {
-            width if width > 0.0 => width * crate::ui::device_pixel_ratio(),
-            _ => VIEW_COLUMNS,
-        };
-        let frames = self.span * self.rate() / columns.max(1.0);
-        frames.max(1.0).min(f64::from(u32::MAX)) as u32
-    }
-
-    /// What a take's waveform is wanted at: which stretch it plays, at what
-    /// resolution, and which window of it is on screen.
-    fn ask_for(&self, snippet: &Snippet, part: &crate::state::Part, bucket: u32) -> Ask {
-        let rate = self.rate();
-
-        let at = snippet.at.saturating_add(part.start) as f64 / rate;
-
-        let near = ((self.start - self.span * VIEW_MARGIN) - at).max(0.0) * rate;
-        let far = ((self.start + self.span * (1.0 + VIEW_MARGIN)) - at).max(0.0) * rate;
-
-        let stride = u64::from(bucket.max(1));
-
-        let len = part.len;
-
-        let from = (near as u64).min(len) / stride;
-        let to = (far as u64).min(len).div_ceil(stride);
-
-        Ask {
-            recording_id: part.recording_id,
-            offset: part.offset,
-            len,
-            bucket,
-            from: from.min(u64::from(u32::MAX)) as u32,
-            to: to.min(u64::from(u32::MAX)) as u32,
-        }
-    }
-
-    pub(crate) fn widths(&self, track: &Track, snippet: &Snippet) -> Option<(usize, usize)> {
-        let width = usize::from(track.audio_layout.channels());
-
-        let recordings = self.global.recordings();
-        let recordings = recordings.borrow();
-        let recording = recordings.get(&snippet.recording_id())?;
-
-        if recording.signal.is_midi() {
-            return None;
-        }
-
-        let take = usize::from(recording.channels.max(1));
-
-        (take != width).then_some((take, width))
-    }
-
-    /// Whether a take can be played where its lane is heard.
-    pub(crate) fn fits(&self, track: &Track, snippet: &Snippet) -> bool {
-        self.widths(track, snippet)
-            .is_none_or(|(_, width)| width != 0 && track.fold != api::Fold::Refuse)
-    }
-
-    /// The two widths that do not agree, said as a sentence.
-    pub(crate) fn mismatch(&self, track: &Track, snippet: &Snippet) -> Option<String> {
-        let (take, width) = self.widths(track, snippet)?;
-
-        Some(self.l10n.msg(
-            "tracks-take-mismatch",
-            &args([("take", take.to_string()), ("track", width.to_string())]),
-        ))
     }
 }

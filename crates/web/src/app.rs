@@ -2398,7 +2398,7 @@ mod channel_retry_tests {
             if outcome == Outcome::Opened {
                 self.channel_open = true;
                 self.retrying = false;
-                self.drained.extend(self.queue.drain(..));
+                self.drained.append(&mut self.queue);
             }
         }
 

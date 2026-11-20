@@ -549,6 +549,20 @@ fn heat(level: f32) -> &'static str {
     }
 }
 
+/// Whether what livemix is waiting to learn is the control this is drawn for. A
+/// knob with no address is never it, there being nothing to compare.
+fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_learn().borrow() == address
+}
+
+/// Whether this control's range is the one open for editing, in which case the
+/// control itself does not take a gesture; see `components::range_strip`.
+fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some_and(|address| {
+        crate::components::range_strip::editing_of(global, address).is_some()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use yew::{AttrValue, Callback, Classes};
@@ -716,7 +730,8 @@ mod tests {
     /// title, the detent and the readout.
     #[test]
     fn every_field_a_knob_is_drawn_from_tells_two_apart() {
-        let moves: [(&str, fn(&mut Props)); 13] = [
+        type Move = (&'static str, fn(&mut Props));
+        let moves: [Move; 13] = [
             ("value", |p| p.value = 1),
             ("min", |p| p.min = -50),
             ("max", |p| p.max = 50),
@@ -754,18 +769,4 @@ mod tests {
         assert_eq!(Readout::TrimDb.text(0), "+0.0 dB");
         assert_eq!(Readout::TrimDb.text(-35), "-3.5 dB");
     }
-}
-
-/// Whether what livemix is waiting to learn is the control this is drawn for. A
-/// knob with no address is never it, there being nothing to compare.
-fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some() && *global.midi_learn().borrow() == address
-}
-
-/// Whether this control's range is the one open for editing, in which case the
-/// control itself does not take a gesture; see `components::range_strip`.
-fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some_and(|address| {
-        crate::components::range_strip::editing_of(global, address).is_some()
-    })
 }

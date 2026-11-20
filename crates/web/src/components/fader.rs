@@ -843,6 +843,20 @@ fn answers(msg: &Msg, disabled: bool, editing: bool) -> bool {
     }
 }
 
+/// Whether what livemix is waiting to learn is the control this is drawn for. A
+/// fader with no address is never it, there being nothing to compare.
+fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_learn().borrow() == address
+}
+
+/// Whether this control's range is the one open for editing, in which case the
+/// control itself does not take a gesture; see `components::range_strip`.
+fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some_and(|address| {
+        crate::components::range_strip::editing_of(global, address).is_some()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Drawn, MINOR_RANK, Msg, Press, Scale, answers, at_db, key_to};
@@ -1084,18 +1098,4 @@ mod tests {
             assert!(answers(&msg, true, true));
         }
     }
-}
-
-/// Whether what livemix is waiting to learn is the control this is drawn for. A
-/// fader with no address is never it, there being nothing to compare.
-fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some() && *global.midi_learn().borrow() == address
-}
-
-/// Whether this control's range is the one open for editing, in which case the
-/// control itself does not take a gesture; see `components::range_strip`.
-fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some_and(|address| {
-        crate::components::range_strip::editing_of(global, address).is_some()
-    })
 }

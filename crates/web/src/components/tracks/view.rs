@@ -190,7 +190,9 @@ mod tests {
     /// component rather than restated here.
     #[test]
     fn a_view_is_held_to_the_bounds_the_view_holds_itself_to() {
-        assert!(super::super::MIN_SPAN < super::super::DEFAULT_SPAN);
-        assert!(super::super::DEFAULT_SPAN < super::super::MAX_SPAN);
+        const {
+            assert!(super::super::MIN_SPAN < super::super::DEFAULT_SPAN);
+            assert!(super::super::DEFAULT_SPAN < super::super::MAX_SPAN);
+        };
     }
 }
