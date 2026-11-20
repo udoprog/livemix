@@ -6,7 +6,6 @@
 //! playback and operation failures share the desk's live feedback.
 
 use crate::class;
-use crate::components::SelectionBar;
 use crate::components::library_removal::Going;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -3893,22 +3892,19 @@ impl Component for Library {
                 </div>
                 {self.details_dialog(ctx)}
                 if !self.showing_removed && self.picked_total() > 0 {
-                    {SelectionBar {
-                        test: AttrValue::from("library-selection"),
-                        count_test: AttrValue::from("library-selection-count"),
-                        count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.picked_total())]))),
-                        inset: false,
-                        actions: html! {
-                            <>
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
-                                </button>
-                                <button ref={self.selection_delete.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
-                                    <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
-                                </button>
-                            </>
-                        },
-                    }.render(onlistkey)}
+                    <sockel::SelectionBar
+                        testid="library-selection"
+                        count_testid="library-selection-count"
+                        count={self.picked_total()}
+                        label={self.l10n.msg("selection-count", &args([("count", self.picked_total())]))}
+                        onkeydown={onlistkey}>
+                        <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                            <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
+                        </button>
+                        <button ref={self.selection_delete.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                            <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
+                        </button>
+                    </sockel::SelectionBar>
                 }
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}

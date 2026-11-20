@@ -1,5 +1,5 @@
-//! The shared structures above `<row>`/`<column>`: a section head, a
-//! selection bar and a well, each with its modifiers.
+//! The shared structures above `<row>`/`<column>`: a section head and a
+//! well, each with its modifiers.
 
 use crate::class;
 use yew::prelude::*;
@@ -45,28 +45,6 @@ impl SectionHead {
             <div class={classes!(class::SECTION_HEAD, self.inset.then_some(class::INSET))} data-test={self.test}>
                 <span class={title}>{self.title}</span>
                 {detail}
-                {self.actions}
-            </div>
-        }
-    }
-}
-
-/// The band under a list that acts on its picked rows: the count, then the
-/// presses (`.btn.bar-action`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct SelectionBar {
-    pub(crate) test: AttrValue,
-    pub(crate) count_test: AttrValue,
-    pub(crate) count: AttrValue,
-    pub(crate) inset: bool,
-    pub(crate) actions: Html,
-}
-
-impl SelectionBar {
-    pub(crate) fn render(self, onkeydown: Callback<KeyboardEvent>) -> Html {
-        html! {
-            <div class={sockel::selection_bar(false, self.inset, false)} data-test={self.test} {onkeydown}>
-                <span class={sockel::class::SELECTION_BAR_COUNT} data-test={self.count_test} role="status">{self.count}</span>
                 {self.actions}
             </div>
         }

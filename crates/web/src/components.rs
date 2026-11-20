@@ -46,7 +46,7 @@ mod block;
 pub(crate) use self::block::{Block, block_row, block_row_of, menu_row, menu_row_middle};
 
 mod primitives;
-pub(crate) use self::primitives::{SectionHead, SelectionBar, Well, band_part};
+pub(crate) use self::primitives::{SectionHead, Well, band_part};
 
 mod fader;
 pub(crate) use self::fader::{Fader, Scale};

@@ -27,9 +27,7 @@ use crate::components::folders::{
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
-use crate::components::{
-    Confirm, SelectionBar, Sort, SortHeader, SortLead, SortTrail, when, when_short,
-};
+use crate::components::{Confirm, Sort, SortHeader, SortLead, SortTrail, when, when_short};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::file_io;
@@ -1505,17 +1503,17 @@ impl Component for Projects {
                         }
                     </div>
                     if !self.selection.is_empty() {
-                        {SelectionBar {
-                            test: AttrValue::from("projects-selection"),
-                            count_test: AttrValue::from("projects-selection-count"),
-                            count: AttrValue::from(self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))),
-                            inset: true,
-                            actions: html! {
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
-                                </button>
-                            },
-                        }.render(onlistkey)}
+                        <sockel::SelectionBar
+                            testid="projects-selection"
+                            count_testid="projects-selection-count"
+                            count={self.selection.picked().len()}
+                            label={self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}
+                            inset=true
+                            onkeydown={onlistkey}>
+                            <button ref={self.selection_remove.clone()} type="button" class={classes!(sockel::class::BUTTON, sockel::class::DANGER, class::BAR_ACTION, selection_busy.then_some(class::DISABLED))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
+                            </button>
+                        </sockel::SelectionBar>
                     }
             </Dialog>
             {self.folder_menu(ctx)}
