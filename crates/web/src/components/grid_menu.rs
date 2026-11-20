@@ -11,7 +11,7 @@ use crate::components::{Choice, Number, NumberField, Select};
 use crate::ctx::link_ctx;
 use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 pub(crate) enum Msg {
     SetL10n(Phrases),
@@ -97,13 +97,13 @@ impl Component for GridMenu {
             <>
                 <menu-note>{self.l10n.text("tracks-grid-none-hint")}</menu-note>
                 <menu-group>
-                    <MenuItem
-                        active={!config.has_grid()}
-                        test="grid-off"
+                    <sockel::MenuItem
+                        class={classes!((!config.has_grid()).then_some(class::ACTIVE))}
+                        testid="grid-off"
                         onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
                     >
                         {self.l10n.text("tracks-grid-off")}
-                    </MenuItem>
+                    </sockel::MenuItem>
                 </menu-group>
             </>
         };
@@ -178,15 +178,15 @@ impl Component for GridMenu {
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
                 <menu-group>
-                    <MenuItem
-                        active={musical}
-                        test="grid-tempo"
+                    <sockel::MenuItem
+                        class={classes!(musical.then_some(class::ACTIVE))}
+                        testid="grid-tempo"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::SetTempo((!musical).then_some(tempo))
                         })}
                     >
                         {self.l10n.text("tracks-tempo-use")}
-                    </MenuItem>
+                    </sockel::MenuItem>
                 </menu-group>
 
                 <menu-item class={class::MENU_FORM}>

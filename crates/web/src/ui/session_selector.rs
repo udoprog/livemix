@@ -217,14 +217,14 @@ impl Component for SessionSelector {
                         <separator />
 
                         <menu-group>
-                            <MenuItem
+                            <sockel::MenuItem
+                                icon={html! { <icon name="plus" class={class::SESSION_ADD_GLYPH} /> }}
                                 title={self.l10n.text("session-add-hint")}
-                                test="session-add"
+                                testid="session-add"
                                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
                             >
-                                <icon name="plus" class={classes!(class::MENU_GLYPH, class::SESSION_ADD_GLYPH)} />
-                                <span>{self.l10n.text("session-add")}</span>
-                            </MenuItem>
+                                {self.l10n.text("session-add")}
+                            </sockel::MenuItem>
                         </menu-group>
                     </ContextMenu>
                 }

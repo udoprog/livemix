@@ -6,7 +6,7 @@ use crate::class;
 use crate::components::{ControlAddress, Number, NumberField};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 /// One answer a [`Select`] offers.
 #[derive(Clone, PartialEq)]
@@ -314,22 +314,24 @@ where
         let on_change = on_change.clone();
 
         html! {
-            <MenuItem
+            <sockel::MenuItem
                 class={classes!(
+                    active.then_some(class::ACTIVE),
                     choice.glyph.is_some().then_some(class::MENU_CHOICE),
                     (choice.glyph.is_some() && page).then_some(class::PAGE),
                     choice.live.then_some(class::LIVE),
                 )}
-                {active}
-                pressed={active}
-                test="select-option"
-                choice={choice.key.clone()}
+                pressed={Some(active)}
+                testid="select-option"
+                data={choice.key.clone().into_iter().map(|key| ("data-choice", key)).collect::<Vec<_>>()}
                 title={choice.hint.clone()}
                 onclick={Callback::from(move |_: MouseEvent| on_change.emit(value.clone()))}
             >
-                {choice.glyph.clone()}
-                <span>{choice.label.clone()}</span>
-            </MenuItem>
+                <span class={class::MENU_LINE}>
+                    {choice.glyph.clone()}
+                    <span>{choice.label.clone()}</span>
+                </span>
+            </sockel::MenuItem>
         }
     };
 

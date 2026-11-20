@@ -8,7 +8,7 @@ use yew::prelude::*;
 use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::{Locale, Phrases};
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -59,10 +59,15 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
                         let active = lang == current;
 
                         html! {
-                            <MenuItem {active} onclick={on_click}>
-                                <flag code={lang.flag()} class={class::MENU_GLYPH} />
-                                <span>{lang.label()}</span>
-                            </MenuItem>
+                            <sockel::MenuItem
+                                class={classes!(active.then_some(class::ACTIVE))}
+                                onclick={on_click}
+                            >
+                                <span class={class::MENU_LINE}>
+                                    <flag code={lang.flag()} class={class::MENU_GLYPH} />
+                                    <span>{lang.label()}</span>
+                                </span>
+                            </sockel::MenuItem>
                         }
                     }) }
                 </ContextMenu>

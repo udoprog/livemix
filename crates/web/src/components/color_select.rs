@@ -5,7 +5,7 @@ use crate::class;
 use crate::components::reset_button;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
-use crate::ui::{ContextMenu, MenuItem, random_u64};
+use crate::ui::{ContextMenu, random_u64};
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -215,23 +215,23 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                     <separator />
 
                     <menu-group>
-                        <MenuItem
-                            test="colour-roll"
+                        <sockel::MenuItem
+                            icon={html! { <icon name="dice" /> }}
+                            testid="colour-roll"
                             title={l10n.text("colour-random")}
                             onclick={onroll}
                         >
-                            <icon name="dice" class={class::MENU_GLYPH} />
-                            <span>{l10n.text("colour-random")}</span>
-                        </MenuItem>
+                            {l10n.text("colour-random")}
+                        </sockel::MenuItem>
 
-                        <MenuItem
-                            test="colour-clear-all"
+                        <sockel::MenuItem
+                            icon={html! { <icon name="backspace" /> }}
+                            testid="colour-clear-all"
                             title={l10n.text("colour-clear-all")}
                             onclick={onclearall}
                         >
-                            <icon name="backspace" class={class::MENU_GLYPH} />
-                            <span>{l10n.text("colour-clear-all")}</span>
-                        </MenuItem>
+                            {l10n.text("colour-clear-all")}
+                        </sockel::MenuItem>
                     </menu-group>
                 </ContextMenu>
             }

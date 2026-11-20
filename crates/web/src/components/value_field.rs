@@ -6,7 +6,7 @@ use yew::prelude::*;
 
 use crate::class;
 use crate::components::PressReadout;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 pub(crate) enum Msg {
     Press,
@@ -247,13 +247,13 @@ where
             let menu = self.menu_at.map(|at| {
                 html! {
                     <ContextMenu {at} on_close={link.callback(|()| Msg::Menu(None))}>
-                        <MenuItem
-                            test="value-field-open"
+                        <sockel::MenuItem
+                            icon={html! { <icon name="pencil-square" /> }}
+                            testid="value-field-open"
                             onclick={link.callback(|_: MouseEvent| Msg::Open)}
                         >
-                            <icon name="pencil-square" class={class::MENU_GLYPH} />
-                            <span>{row}</span>
-                        </MenuItem>
+                            {row}
+                        </sockel::MenuItem>
                     </ContextMenu>
                 }
             });

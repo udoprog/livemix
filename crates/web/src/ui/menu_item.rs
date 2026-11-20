@@ -1,7 +1,7 @@
-//! A row in a menu: sockel's `MenuItem`, with the app's `data-*` attributes and
-//! row modifiers. sockel puts the children in its text and label spans, so
-//! they get a flex row of their own (`.livemix-menu-line`) for the glyph, the
-//! fill and a trailing mark.
+//! A row in a menu for the rows `sockel::MenuItem` cannot hold yet: a leading
+//! swatch, a trailing mark or target, an `aria-label`, or a glyph without a
+//! label. sockel puts the children in its text and label spans, so they get a
+//! flex row of their own (`.livemix-menu-line`).
 
 use yew::prelude::*;
 
@@ -34,34 +34,12 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) label: Option<AttrValue>,
     #[prop_or_default]
-    pub(crate) kind: Option<AttrValue>,
-    #[prop_or_default]
-    pub(crate) port: Option<AttrValue>,
-    #[prop_or_default]
-    pub(crate) address: Option<AttrValue>,
-    #[prop_or_default]
-    pub(crate) shape: Option<AttrValue>,
-    #[prop_or_default]
-    pub(crate) choice: Option<AttrValue>,
-    #[prop_or_default]
     pub(crate) onclick: Callback<MouseEvent>,
     pub(crate) children: Html,
 }
 
 #[function_component(MenuItem)]
 pub(crate) fn menu_item(props: &Props) -> Html {
-    let attributes = [
-        ("aria-label", &props.label),
-        ("data-kind", &props.kind),
-        ("data-port", &props.port),
-        ("data-address", &props.address),
-        ("data-shape", &props.shape),
-        ("data-choice", &props.choice),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| Some((name, value.clone()?)))
-    .collect::<Vec<_>>();
-
     html! {
         <sockel::MenuItem
             node_ref={props.node_ref.clone()}
@@ -77,7 +55,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             busy={props.busy}
             pressed={props.pressed}
             haspopup={props.opens.then_some(AttrValue::from("menu"))}
-            data={attributes}
+            data={props.label.clone().map(|label| vec![("aria-label", label)]).unwrap_or_default()}
             onclick={props.onclick.clone()}
         >
             <span class={class::MENU_LINE}>{ props.children.clone() }</span>

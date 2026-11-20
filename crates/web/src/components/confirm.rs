@@ -3,7 +3,7 @@ use yew::prelude::*;
 use crate::class;
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -54,15 +54,15 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
             {props.children.clone()}
 
-            <MenuItem
+            <sockel::MenuItem
                 danger=true
-                test={props.test.clone()}
+                icon={html! { <icon name={props.icon.clone()} class={classes!(class::MENU_GLYPH, class::DANGER)} /> }}
+                testid={props.test.clone()}
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
             >
-                <icon name={props.icon.clone()} class={classes!(class::MENU_GLYPH, class::DANGER)} />
-                <span>{props.action.clone()}</span>
-            </MenuItem>
+                {props.action.clone()}
+            </sockel::MenuItem>
         </ContextMenu>
     }
 }

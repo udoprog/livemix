@@ -8,7 +8,7 @@ use crate::class;
 use crate::components::{ControlAddress, ControlAddressExt};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -1103,13 +1103,13 @@ pub(crate) fn AddressField(props: &Props) -> Html {
             let pick = offer.pick.clone();
 
             html! {
-                <MenuItem
-                    test="address-offer"
-                    address={offer.path.clone()}
+                <sockel::MenuItem
+                    testid="address-offer"
+                    data={vec![("data-address", AttrValue::from(offer.path.clone()))]}
                     onclick={Callback::from(move |_: MouseEvent| pick.emit(()))}
                 >
                     {offer.label.clone()}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         })
         .collect::<Html>();

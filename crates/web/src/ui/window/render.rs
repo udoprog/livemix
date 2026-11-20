@@ -5,11 +5,11 @@
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, ControlList,
     Controllers, DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector,
-    Keyboard, KeyboardEvent, Levels, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig,
-    MidiMappings, MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc,
-    RelatedItem, RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig,
-    SessionId, Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind,
-    WindowManager, args, classes, controllers, html, menu_key, nodes,
+    Keyboard, KeyboardEvent, Levels, Library, Logs, MIDDLE_BUTTON, MidiMappingConfig, MidiMappings,
+    MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem,
+    RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId,
+    Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args,
+    classes, controllers, html, menu_key, nodes,
 };
 use crate::class;
 use sockel::{Align, Gap, Justify, cluster, stack};
@@ -33,10 +33,13 @@ impl WindowManager {
                     link.batch_callback(move |_: MouseEvent| vec![msg(aim), Msg::HideWindowMenu]);
 
                 html! {
-                    <MenuItem {test} {onclick}>
-                        <icon name={icon} class={class::MENU_GLYPH} aria-hidden="true" />
-                        <span>{label}</span>
-                    </MenuItem>
+                    <sockel::MenuItem
+                        icon={html! { <icon name={icon} /> }}
+                        testid={test}
+                        {onclick}
+                    >
+                        {label}
+                    </sockel::MenuItem>
                 }
             };
 

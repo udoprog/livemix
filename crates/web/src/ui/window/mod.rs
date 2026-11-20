@@ -36,7 +36,7 @@ use crate::state::{
 };
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
-use crate::ui::{ContextMenu, MenuItem, SizeWatch, Ticker, now_ms};
+use crate::ui::{ContextMenu, SizeWatch, Ticker, now_ms};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.

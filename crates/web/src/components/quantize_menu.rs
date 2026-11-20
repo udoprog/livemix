@@ -18,7 +18,7 @@ use crate::components::{Choice, Number, Select, grid_label, include_current};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 pub(crate) enum Msg {
     SetL10n(Phrases),
@@ -122,13 +122,13 @@ impl Component for QuantizeMenu {
             <>
                 <menu-note>{self.l10n.text("tracks-quantize-follow-hint")}</menu-note>
                 <menu-group>
-                    <MenuItem
-                        active={following}
-                        test="quantize-follow"
+                    <sockel::MenuItem
+                        class={classes!(following.then_some(class::ACTIVE))}
+                        testid="quantize-follow"
                         onclick={link.callback(|_: MouseEvent| Msg::Follow)}
                     >
                         {self.l10n.text("tracks-quantize-follow")}
-                    </MenuItem>
+                    </sockel::MenuItem>
                 </menu-group>
             </>
         };
@@ -181,15 +181,15 @@ impl Component for QuantizeMenu {
 
         let subdivision = |triplet: bool, test, label, hint| {
             html! {
-                <MenuItem
-                    active={note.triplet == triplet}
+                <sockel::MenuItem
+                    class={classes!((note.triplet == triplet).then_some(class::ACTIVE))}
                     disabled={!musical}
-                    {test}
+                    testid={test}
                     title={self.l10n.text(hint)}
                     onclick={link.callback(move |_: MouseEvent| Msg::SetTriplet(triplet))}
                 >
                     {self.l10n.text(label)}
-                </MenuItem>
+                </sockel::MenuItem>
             }
         };
 

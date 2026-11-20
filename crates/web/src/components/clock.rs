@@ -11,7 +11,7 @@ use crate::components::{InlineToggle, Number, NumberField};
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{Phrases, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::ContextMenu;
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
 /// millisecond.
@@ -102,15 +102,14 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(quantum));
 
         html! {
-            <MenuItem {active} pressed={active} {onclick}>
-                <span class={class::FILL}>{label}</span>
-
-                if let Some(ms) = ms {
-                    // Subordinate to its row, which is itself scaled against the
-                    // menu; scaling this down a second step is intentional.
-                    <menu-hint>{l10n.msg("clock-latency", &args([("ms", ms)]))}</menu-hint>
-                }
-            </MenuItem>
+            <sockel::MenuItem
+                class={classes!(active.then_some(class::ACTIVE))}
+                pressed={Some(active)}
+                hint={ms.map(|ms| l10n.msg("clock-latency", &args([("ms", ms)])))}
+                {onclick}
+            >
+                {label}
+            </sockel::MenuItem>
         }
     };
 
