@@ -97,6 +97,11 @@ block-row.livemix-segmented.livemix-band-part {
 
     --icon-color: #{$hint-color};
 
+    .sockel-button-label {
+        overflow: visible;
+        text-overflow: clip;
+    }
+
     &:not(.livemix-disabled):hover {
         background: theme.alpha($danger-color, 18%);
         color: $danger-color;
