@@ -8,7 +8,7 @@ test = false
 doctest = false
 
 [dependencies]
-yew-e2e = "0.2.2"
+yew-e2e = "0.2.3"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 logging = { path = "../logging" }

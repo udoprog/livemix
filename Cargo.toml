@@ -10,6 +10,3 @@ members = [
 inherits = "release"
 lto = "thin"
 codegen-units = 1
-
-[patch.crates-io]
-yew-e2e = { path = "../yew-e2e" }
