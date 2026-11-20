@@ -3,8 +3,7 @@
 //! A `<readout>` that does something when pressed is not an icon standing
 //! outside a form, so it is not [`InlineToggle`]; and it is not a form control,
 //! so it is not `Toggle`. It is the element the readouts beside it already are,
-//! made pressable — a specialization in the way `Switch` is one, rather than a
-//! fourth primitive.
+//! made pressable, rather than a fourth primitive.
 //!
 //! What it ends is the hand-rolled version: `class="clickable"`, `role="button"`,
 //! `tabindex="0"` and an `onkeydown={press()}` written out at each site, which

@@ -12,7 +12,7 @@ use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;
-use crate::components::{Choice, Number, NumberField, Select, Switch, TextInput};
+use crate::components::{Choice, Number, NumberField, Select, TextInput};
 use crate::l10n::{Phrases, args};
 
 use super::typed::{self, Control, Typed};
@@ -473,10 +473,10 @@ pub(super) fn scalar(
             let on = current.and_then(|v| v.as_bool()).unwrap_or(false);
 
             html! {
-                <Switch
+                <sockel::Switch
                     {on}
-                    test="raw-switch"
-                    onchange={onset.reform(Value::from)}
+                    testid="raw-switch"
+                    on_change={onset.reform(Value::from)}
                 />
             }
         }

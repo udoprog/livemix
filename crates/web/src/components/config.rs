@@ -16,7 +16,7 @@ use crate::components::{
     BarHost, Block, Boundary, Channel, ChannelSelect, Choice, DcaConnect, Dcas, FIRST_VIEW,
     Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
     NameColour, Note, Number, NumberField, ProtocolSelect, RelatedItem, RelatedToolbar,
-    SampleSource, Select, StripKey, StripLayoutConfig, Switch, TapSelect, TemplateView, Toggle,
+    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle,
     TrackPlayback, TrackSource, Wired, boundary_widths, capture_offers, channel_name,
     channel_short_name, controllers, form, nodes, player_feed_past_tap, strip, strip_source_name,
 };
@@ -999,8 +999,8 @@ impl Component for Config {
 
             let auto_delay_field = output.map(|port| {
                 self.switched("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint").into(),
-                    html! { <Switch on={port.auto_output_delay} test="config-auto-output-delay"
-                        onchange={ctx.link().callback(Msg::SetAutoOutputDelay)} /> },
+                    html! { <sockel::Switch on={port.auto_output_delay} testid="config-auto-output-delay"
+                        on_change={ctx.link().callback(Msg::SetAutoOutputDelay)} /> },
                     ctx.link().callback(|()| Msg::SetAutoOutputDelay(false)))
             });
 
@@ -1143,10 +1143,10 @@ impl Component for Config {
                 "config-feedback",
                 self.l10n.text("config-feedback-hint").into(),
                 html! {
-                    <Switch
+                    <sockel::Switch
                         on={feedback}
-                        test="config-feedback"
-                        onchange={ctx.link().callback(Msg::SetFeedback)}
+                        testid="config-feedback"
+                        on_change={ctx.link().callback(Msg::SetFeedback)}
                     />
                 },
                 ctx.link().callback(|()| Msg::SetFeedback(false)),
@@ -1158,10 +1158,10 @@ impl Component for Config {
                 "config-advertise",
                 self.l10n.text("config-advertise-hint").into(),
                 html! {
-                    <Switch
+                    <sockel::Switch
                         on={advertise}
-                        test="config-advertise"
-                        onchange={ctx.link().callback(Msg::SetAdvertise)}
+                        testid="config-advertise"
+                        on_change={ctx.link().callback(Msg::SetAdvertise)}
                     />
                 },
                 ctx.link().callback(|()| Msg::SetAdvertise(false)),
@@ -2521,7 +2521,7 @@ impl Config {
         )
     }
 
-    /// [`Self::setting`] for an on/off [`Switch`].
+    /// [`Self::setting`] for an on/off [`sockel::Switch`].
     fn switched(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
         form::switched_with_mark(
             &self.l10n,

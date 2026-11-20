@@ -7,8 +7,8 @@ use crate::Global;
 use crate::class;
 use crate::components::{
     AddressField, BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField,
-    Number, NumberField, RelatedItem, RelatedToolbar, Select, Swatch, Switch, Toggle, controllers,
-    form, mcu, midi_mappings, named,
+    Number, NumberField, RelatedItem, RelatedToolbar, Select, Swatch, Toggle, controllers, form,
+    mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -440,11 +440,11 @@ impl MidiMappingConfig {
                        "midi-config-enabled",
         None,
                        html! {
-                           <Switch
+                           <sockel::Switch
                                on={mapping.enabled}
-                               test="midi-config-enabled"
-                               title={self.l10n.text("midi-enabled-hint")}
-                               onchange={link.callback(Msg::SetEnabled)} />
+                               testid="midi-config-enabled"
+                               label={self.l10n.text("midi-enabled-hint")}
+                               on_change={link.callback(Msg::SetEnabled)} />
                        },
                        None,
                    )}

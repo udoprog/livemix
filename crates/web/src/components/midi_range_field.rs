@@ -14,7 +14,7 @@ use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
 
 use crate::class;
-use crate::components::{Number, NumberField, Switch, form};
+use crate::components::{Number, NumberField, form};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 
@@ -136,11 +136,11 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
             "midi-config-invert",
             None,
             html! {
-                <Switch
+                <sockel::Switch
                     on={inverted}
-                    test="midi-range-invert"
-                    title={l10n.text("midi-config-invert-hint")}
-                    onchange={on_invert} />
+                    testid="midi-range-invert"
+                    label={l10n.text("midi-config-invert-hint")}
+                    on_change={on_invert} />
             },
             None,
         )}

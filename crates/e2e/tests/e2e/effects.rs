@@ -276,7 +276,7 @@ pub async fn a_de_essers_band_and_threshold_come_back(
     const DE_ESSER: &str = "builtin:de-esser";
     const PLOT: &str = "[data-test='plugin-editor'] .livemix-transfer-plot";
     const LISTEN_ON: &str =
-        ".livemix-plugin-param[data-control$='/listen'] [data-test='listen'][aria-pressed='true']";
+        ".livemix-plugin-param[data-control$='/listen'] [data-test='listen']:checked";
 
     driver.wait_page("page-mix").await?;
 

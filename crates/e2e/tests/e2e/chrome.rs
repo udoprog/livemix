@@ -1216,7 +1216,13 @@ pub async fn the_inspectors_view_menu_stands_beside_its_switch(
         driver.press_nth(INSPECTOR_VIEW_ROW, 0).await?;
         driver.wait_count(MENU, 0).await?;
         driver
-            .wait_count(&scope(INSPECTOR, &pressed(INSPECTOR_SWITCH, true)), 1)
+            .wait_count(
+                &scope(
+                    INSPECTOR,
+                    &format!("{INSPECTOR_SWITCH}[aria-checked='true']"),
+                ),
+                1,
+            )
             .await?;
 
         let identified = driver.count(&scope(INSPECTOR, PROPERTY)).await?;

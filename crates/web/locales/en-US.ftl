@@ -2509,13 +2509,6 @@ format-int16 = 16-bit int
 format-int24 = 24-bit int
 format-int32 = 32-bit int
 
-# The two states of every on/off setting, wherever one is drawn. One pair rather
-# than a pair per page: what "on" means is the row's own label and its hint, and
-# a setting that spelled its two states out in sentences was a page read as
-# prose.
-settings-on = On
-settings-off = Off
-
 # What any picker says when it has nothing in it, instead of opening onto its
 # title alone (select.rs). One line for every picker; the window around it says
 # what the picker is for.

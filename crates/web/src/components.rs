@@ -272,9 +272,6 @@ pub(crate) use self::quantize_menu::{QuantizeMenu, quantize_label};
 mod swatch;
 pub(crate) use self::swatch::Swatch;
 
-mod switch;
-pub(crate) use self::switch::Switch;
-
 mod toggle;
 pub(crate) use self::toggle::Toggle;
 

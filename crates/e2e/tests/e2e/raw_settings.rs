@@ -1477,7 +1477,7 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
 
     let press = driver.find_one_by_xpath(&switch).await?;
     ensure!(
-        press.attr("aria-pressed").await? == "false",
+        press.attr("aria-checked").await? == "false",
         "the flag starts off, so what reads back proves the write"
     );
     press.click().await?;
@@ -1486,7 +1486,7 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
             Ok(driver
                 .find_one_by_xpath(&switch)
                 .await?
-                .attr("aria-pressed")
+                .attr("aria-checked")
                 .await?
                 == "true")
         })
@@ -1532,7 +1532,7 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
         driver
             .find_one_by_xpath(&switch)
             .await?
-            .attr("aria-pressed")
+            .attr("aria-checked")
             .await?
             == "true"
     );

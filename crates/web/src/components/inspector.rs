@@ -12,9 +12,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::class;
-use crate::components::{
-    BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, form,
-};
+use crate::components::{BarHost, Note, RelatedItem, RelatedToolbar, Swatch, channel_side, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::Listener;
@@ -304,10 +302,10 @@ impl Component for Inspector {
                         "inspector-bookkeeping",
                         "inspector-bookkeeping-hint",
                         html! {
-                            <Switch
+                            <sockel::Switch
                                 on={self.bookkeeping}
-                                onchange={ontoggle}
-                                test="inspector-bookkeeping"
+                                on_change={ontoggle}
+                                testid="inspector-bookkeeping"
                             />
                         },
                         None,

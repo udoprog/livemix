@@ -28,7 +28,7 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
     Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
     LayoutEditor, Note, Number, NumberField, PageMenu, RelatedItem, RelatedToolbar, Select,
-    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, Switch, SystrayList, TapSelect,
+    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, SystrayList, TapSelect,
     TemplateView, TextInput, Toggle, form, include_current,
 };
 
@@ -1663,10 +1663,10 @@ impl Settings {
                     "clock-enforce",
                     "clock-enforce-hint",
                     html! {
-                        <Switch
+                        <sockel::Switch
                             on={config.enforce}
-                            onchange={link.callback(Msg::SetEnforce)}
-                            test="clock-enforce"
+                            on_change={link.callback(Msg::SetEnforce)}
+                            testid="clock-enforce"
                             disabled={!can_enforce}
                         />
                     },
@@ -1904,7 +1904,7 @@ impl Settings {
             "peers-udp",
             "peers-udp-hint",
             html! {
-                <Switch on={udp_on} test="peers-udp" onchange={link.callback(Msg::SetDatagrams)} />
+                <sockel::Switch on={udp_on} testid="peers-udp" on_change={link.callback(Msg::SetDatagrams)} />
             },
             None,
         );
@@ -2358,7 +2358,7 @@ impl Settings {
                 "server-satellite",
                 "server-satellite-hint",
                 html! {
-                    <Switch {on} test="server-satellite" onchange={link.callback(Msg::SetSatellite)} />
+                    <sockel::Switch {on} testid="server-satellite" on_change={link.callback(Msg::SetSatellite)} />
                 },
                 None,
             )
@@ -2374,7 +2374,7 @@ impl Settings {
                     <ManualHelp text={self.l10n.text("server-http-api-hint")} page="remote-control" />
                 }),
                 html! {
-                    <Switch {on} test="server-http-api" onchange={link.callback(Msg::SetHttpApi)} />
+                    <sockel::Switch {on} testid="server-http-api" on_change={link.callback(Msg::SetHttpApi)} />
                 },
                 None,
             )
@@ -3046,7 +3046,7 @@ impl Settings {
         form::setting(&self.l10n, label, hint, control, reset)
     }
 
-    /// [`Self::setting`] for an on/off [`Switch`], which sits beside its label
+    /// [`Self::setting`] for an on/off [`sockel::Switch`], which sits beside its label
     /// where a form is narrow.
     fn switched(
         &self,
@@ -3111,9 +3111,9 @@ impl Settings {
     }
 
     /// A setting that is on or off, as the one button it is; see
-    /// [`Switch`], which is the control and the reasoning it carries.
+    /// [`sockel::Switch`], which is the control and the reasoning it carries.
     fn switch(&self, test: &'static str, on: bool, onchange: Callback<bool>) -> Html {
-        html! { <Switch {on} {onchange} test={test} /> }
+        html! { <sockel::Switch {on} on_change={onchange} testid={test} /> }
     }
 
     /// A choice and the field belonging to it, on one row: Custom with the

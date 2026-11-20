@@ -8,7 +8,7 @@ use crate::Global;
 use crate::class;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
-    LineMeter, Note, Select, StripName, Switch, address_field, control_strip, controllers, mcu,
+    LineMeter, Note, Select, StripName, address_field, control_strip, controllers, mcu,
     midi_mapping_config,
 };
 use crate::ctx::link_ctx;
@@ -498,12 +498,12 @@ impl Component for MidiMappings {
                         </span>
                     </div>
 
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_SWITCH)}>
-                        <Switch
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_SWITCH)} title={self.l10n.text("midi-enabled-hint")}>
+                        <sockel::Switch
                             on={enabled}
-                            test="midi-enabled"
-                            title={self.l10n.text("midi-enabled-hint")}
-                            onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
+                            testid="midi-enabled"
+                            label={self.l10n.text("midi-enabled-hint")}
+                            on_change={link.callback(move |on| Msg::SetEnabled(id, on))} />
                     </div>
 
                     <button

@@ -6,7 +6,7 @@ use sockel::{Align, Gap, Justify, cluster};
 use yew::prelude::*;
 
 use crate::class;
-use crate::components::{Dialog, MixView, Swatch, Switch, form};
+use crate::components::{Dialog, MixView, Swatch, form};
 use crate::ctx::use_ctx;
 use crate::l10n::Phrases;
 use crate::state::Global;
@@ -56,7 +56,7 @@ fn switches(
             };
 
             let control = html! {
-                <Switch {on} {onchange} test={format!("{test}-{}", section.short())} />
+                <sockel::Switch {on} on_change={onchange} testid={format!("{test}-{}", section.short())} />
             };
 
             form::setting(l10n, label, hint, control, None)
@@ -101,7 +101,7 @@ fn mixer_switches(
                         <span class={class::TRUNCATE} data-test="desk-export-mixer-name">{name}</span>
                         </div>
                     </label>
-                    <Switch {on} {onchange} test="desk-export-mixer-switch" />
+                    <sockel::Switch {on} on_change={onchange} testid="desk-export-mixer-switch" />
                 </div>
             }
         })

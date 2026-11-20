@@ -157,7 +157,7 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     driver.press_nth(TAP_POINT_OTHER, 0).await?;
     let tap = driver.find_one_by(SOLO_TAP).await?.text().await?;
     ensure!(tap != before);
-    let exclusive = !driver.find_one_by(EXCLUSIVE).await?.pressed().await?;
+    let exclusive = !driver.find_one_by(EXCLUSIVE).await?.checked().await?;
     driver.find_one_by(EXCLUSIVE).await?.click().await?;
     let level = driver.find_one_by(LEVEL).await?;
     level.send_keys("\u{e011}\u{e014}\u{e014}\u{e014}").await?;
@@ -178,7 +178,7 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     open_solo(driver).await?;
     solo_controls(driver).await?;
     driver.wait_texts(SOLO_TAP, [&tap]).await?;
-    ensure!(driver.find_one_by(EXCLUSIVE).await?.pressed().await? == exclusive);
+    ensure!(driver.find_one_by(EXCLUSIVE).await?.checked().await? == exclusive);
     ensure!(driver.find_one_by(LEVEL).await?.prop("value").await? == stored_level);
     driver.wait_count(NO_MONITORS, 1).await?;
     Ok(())
@@ -409,13 +409,13 @@ pub async fn an_output_keeps_its_delay_and_latency_override(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
     ensure!(
-        driver.find_one_by(COMPENSATION).await?.pressed().await?,
+        driver.find_one_by(COMPENSATION).await?.checked().await?,
         "latency compensation is not on by default"
     );
     driver.find_one_by(COMPENSATION).await?.click().await?;
     driver
         .wait_until("the switch to turn off", async || {
-            Ok(!driver.find_one_by(COMPENSATION).await?.pressed().await?)
+            Ok(!driver.find_one_by(COMPENSATION).await?.checked().await?)
         })
         .await?;
 
@@ -605,29 +605,29 @@ pub async fn highest_latency_can_be_toggled_and_survives_restart(
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
-    ensure!(!driver.find_one_by(HIGHEST).await?.pressed().await?);
+    ensure!(!driver.find_one_by(HIGHEST).await?.checked().await?);
     driver.press_nth(HIGHEST, 0).await?;
     driver
         .wait_until("highest latency enabled", async || {
-            driver.find_one_by(HIGHEST).await?.pressed().await
+            driver.find_one_by(HIGHEST).await?.checked().await
         })
         .await?;
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
-    ensure!(driver.find_one_by(HIGHEST).await?.pressed().await?);
+    ensure!(driver.find_one_by(HIGHEST).await?.checked().await?);
     session.stop_server().await?;
     session.start_server().await?;
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
-    ensure!(driver.find_one_by(HIGHEST).await?.pressed().await?);
+    ensure!(driver.find_one_by(HIGHEST).await?.checked().await?);
     driver.press_nth(HIGHEST, 0).await?;
     driver
         .wait_until("highest latency disabled", async || {
-            Ok(!driver.find_one_by(HIGHEST).await?.pressed().await?)
+            Ok(!driver.find_one_by(HIGHEST).await?.checked().await?)
         })
         .await?;
     Ok(())
@@ -663,7 +663,7 @@ pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
     for row in [HDMI, HEADSET] {
         ensure!(driver.find_one_by(&enabled(row)).await?.pressed().await?);
         let switch = driver.find_one_by(&include(row)).await?;
-        ensure!(switch.pressed().await? && !switch.disabled().await?);
+        ensure!(switch.checked().await? && switch.enabled().await?);
     }
 
     driver.press_nth(&enabled(HDMI), 0).await?;
@@ -674,7 +674,7 @@ pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
         .await?;
     let switch = driver.find_one_by(&include(HDMI)).await?;
     ensure!(
-        switch.pressed().await? && switch.disabled().await?,
+        switch.checked().await? && !switch.enabled().await?,
         "a disabled device's switch moved or stayed in play"
     );
     ensure!(
@@ -726,8 +726,8 @@ pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
         .wait_until("the HDMI speakers enabled again", async || {
             let switch = driver.find_one_by(&include(HDMI)).await?;
             Ok(driver.find_one_by(&enabled(HDMI)).await?.pressed().await?
-                && switch.pressed().await?
-                && !switch.disabled().await?)
+                && switch.checked().await?
+                && switch.enabled().await?)
         })
         .await?;
     Ok(())
@@ -877,13 +877,13 @@ pub async fn a_binary_setting_is_one_button_that_says_its_state(
 
     driver.wait_count(EXCLUSIVE, 1).await?;
 
-    let before = driver.find_one_by(EXCLUSIVE).await?.pressed().await?;
+    let before = driver.find_one_by(EXCLUSIVE).await?.checked().await?;
 
     driver.press_nth(EXCLUSIVE, 0).await?;
 
     driver
         .wait_until("the switch to say it has changed state", async || {
-            Ok(driver.find_one_by(EXCLUSIVE).await?.pressed().await? != before)
+            Ok(driver.find_one_by(EXCLUSIVE).await?.checked().await? != before)
         })
         .await?;
 
@@ -909,9 +909,7 @@ pub async fn every_page_draws_the_same_switch(
     let class = driver.find_one_by(RETURN).await?.attr("class").await?;
 
     ensure!(
-        class
-            .split_whitespace()
-            .any(|name| name == "livemix-form-switch"),
+        class.split_whitespace().any(|name| name == "sockel-switch"),
         "the tracks page draws a control of its own rather than the shared \
              switch: {class:?}"
     );
@@ -1634,7 +1632,7 @@ async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
             format_args!("the satellite press to read {expected}"),
             async || {
                 let button = driver.find_one_by(SATELLITE).await?;
-                Ok(button.attr("aria-pressed").await? == expected.to_string())
+                Ok(button.attr("aria-checked").await? == expected.to_string())
             },
         )
         .await
@@ -1686,7 +1684,7 @@ async fn wait_http_api(driver: &TestDriver, pressed: bool, status: u64) -> Resul
             async || {
                 let button = driver.find_one_by(HTTP_API).await?;
 
-                if button.attr("aria-pressed").await? != pressed.to_string() {
+                if button.attr("aria-checked").await? != pressed.to_string() {
                     return Ok(false);
                 }
 

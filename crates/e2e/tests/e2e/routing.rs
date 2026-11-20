@@ -2733,21 +2733,19 @@ pub async fn a_controllers_row_names_it_and_its_settings_set_it_up(
     for switch in [CONFIG_FEEDBACK, CONFIG_ADVERTISE] {
         driver
             .wait_count(
-                format!("{switch}.livemix-form-switch[aria-pressed='false']").as_str(),
+                format!("{switch}.sockel-switch[aria-checked='false']").as_str(),
                 1,
             )
             .await?;
-        driver.wait_texts(switch, ["Off"]).await?;
 
         driver.press_nth(switch, 0).await?;
 
         driver
             .wait_count(
-                format!("{switch}.livemix-form-switch[aria-pressed='true']").as_str(),
+                format!("{switch}.sockel-switch[aria-checked='true']").as_str(),
                 1,
             )
             .await?;
-        driver.wait_texts(switch, ["On"]).await?;
     }
 
     Ok(())

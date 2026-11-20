@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use thirtyfour::prelude::*;
 use tokio::time;
-use yew_e2e::{IntoBy, TestDriver};
+use yew_e2e::{IntoBy, TestDriver, TestElement};
 
 /// Livemix's own gestures, on the driver every test is handed. In the prelude,
 /// so a test calls them as it calls the driver's own.
@@ -212,6 +212,19 @@ pub trait DriverExt {
     /// renders the menu. `PageMenu`'s own standing `<menu class="page-menu">`
     /// is excluded, since that one is never something to put down.
     async fn close_menu(&self) -> Result<()>;
+}
+
+/// What a livemix control says of itself beyond what `yew-e2e` reads.
+#[allow(async_fn_in_trait)]
+pub trait ElementExt {
+    /// Whether a switch is on, by `aria-checked`.
+    async fn checked(&self) -> Result<bool>;
+}
+
+impl ElementExt for TestElement {
+    async fn checked(&self) -> Result<bool> {
+        Ok(self.prop("ariaChecked").await? == "true")
+    }
 }
 
 impl DriverExt for TestDriver {

@@ -452,7 +452,7 @@ pub(crate) async fn enable_instrument(driver: &TestDriver) -> Result<()> {
     driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
     driver.wait_count(ENABLED, 1).await?;
 
-    if !driver.find_one_by(ENABLED).await?.pressed().await? {
+    if !driver.find_one_by(ENABLED).await?.checked().await? {
         driver.press_nth(ENABLED, 0).await?;
     }
 

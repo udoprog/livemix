@@ -17,7 +17,7 @@ use yew_e2e::{Config, Fixture, Frontend};
 
 mod ext;
 
-pub use self::ext::DriverExt;
+pub use self::ext::{DriverExt, ElementExt};
 pub use yew_e2e::{CanvasSize, Engine, IntoBy, TestDriver, TestElement};
 
 #[doc(hidden)]
@@ -29,7 +29,7 @@ pub mod prelude {
     /// The two things every test is handed, and the livemix gestures on the
     /// first, so a test's signature can be written without a `use` per file
     /// saying so.
-    pub use crate::{DriverExt, Session, TestDriver};
+    pub use crate::{DriverExt, ElementExt, Session, TestDriver};
 }
 
 pub mod harness {

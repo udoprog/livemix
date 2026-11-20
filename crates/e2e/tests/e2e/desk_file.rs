@@ -94,7 +94,7 @@ pub async fn the_desk_round_trips_through_a_json_file(
     file_command(driver, EXPORT).await?;
     driver.wait_count(EXPORT_DIALOG, 1).await?;
     ensure!(
-        driver.find_one_by(EXPORT_SETTINGS).await?.pressed().await?,
+        driver.find_one_by(EXPORT_SETTINGS).await?.checked().await?,
         "every part starts chosen"
     );
     driver.find_one_by(EXPORT_SETTINGS).await?.click().await?;
@@ -285,7 +285,7 @@ pub async fn a_mixer_exports_itself_from_its_file_menu(
     ] {
         let switch = format!("[data-test='desk-export-{section}']");
         ensure!(
-            driver.find_one_by(&switch).await?.pressed().await?,
+            driver.find_one_by(&switch).await?.checked().await?,
             "{section} does not start chosen"
         );
     }
@@ -300,7 +300,7 @@ pub async fn a_mixer_exports_itself_from_its_file_menu(
         .iter()
         .enumerate()
     {
-        chosen.push((names[index].clone(), switch.pressed().await?));
+        chosen.push((names[index].clone(), switch.checked().await?));
     }
 
     chosen.sort();

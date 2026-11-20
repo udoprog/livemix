@@ -12,8 +12,7 @@ use crate::Global;
 use crate::class;
 use crate::components::clock::span_ms;
 use crate::components::{
-    ConfigTarget, EntityTable, InlineToggle, Number, NumberField, StripName, StripTarget, Switch,
-    form,
+    ConfigTarget, EntityTable, InlineToggle, Number, NumberField, StripName, StripTarget, form,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -278,8 +277,8 @@ impl Component for LatencyList {
         html! {
             <>
                 {form::setting(&self.l10n, "latency-highest", "latency-highest-hint",
-                    html! { <Switch on={self.global.latency_config().highest}
-                        test="latency-highest" onchange={ctx.link().callback(Msg::SetHighest)} /> }, None)}
+                    html! { <sockel::Switch on={self.global.latency_config().highest}
+                        testid="latency-highest" on_change={ctx.link().callback(Msg::SetHighest)} /> }, None)}
                 {self.devices(ctx)}
                 {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
                 <EntityTable
@@ -332,10 +331,11 @@ impl LatencyList {
                             <span class={class::JOINED_FACT} data-test="latency-external-reading">{reading}</span>
                         </div>
                     </div>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DEVICE_SWITCH)}>
-                        <Switch on={device.active} test="latency-device-include" disabled={!enabled}
-                            title={self.l10n.msg("latency-device-use", &named)}
-                            onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
+                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DEVICE_SWITCH)}
+                        title={self.l10n.msg("latency-device-use", &named)}>
+                        <sockel::Switch on={device.active} testid="latency-device-include" disabled={!enabled}
+                            label={self.l10n.msg("latency-device-use", &named)}
+                            on_change={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
                     </div>
                     <InlineToggle class={classes!(sockel::class::BUTTON, sockel::class::ICON, class::JOINED_PRESS, enabled.then_some(class::ACTIVE))}
                         pressed={enabled} test="latency-device-enabled"

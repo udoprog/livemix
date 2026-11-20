@@ -356,7 +356,7 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
     let enabled = driver
         .find_one_by(CONFIG_ENABLED)
         .await?
-        .attr("aria-pressed")
+        .attr("aria-checked")
         .await?;
 
     ensure!(
@@ -1286,7 +1286,7 @@ pub async fn a_mapping_sets_its_range_in_the_form_and_stays_put(
             let now = driver
                 .find_one_by(CONFIG_ENABLED)
                 .await?
-                .attr("aria-pressed")
+                .attr("aria-checked")
                 .await?;
 
             Ok(now == "false")

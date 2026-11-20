@@ -320,7 +320,9 @@ block-row.livemix-choice-track {
     min-width: 0;
 }
 
-.livemix-form-field > .sockel-button:not(.livemix-fill) {
+.livemix-form-field > .sockel-button:not(.livemix-fill),
+.livemix-form-field > .sockel-switch,
+.livemix-form-field > .sockel-checkbox {
     justify-self: start;
 }
 
@@ -362,7 +364,7 @@ block-row.livemix-choice-track {
     }
 }
 
-.livemix-form-field > toggle:not(.livemix-form-switch),
+.livemix-form-field > toggle,
 .livemix-form-field > .livemix-joined-toggles > toggle {
     @include soft-field;
 
@@ -379,7 +381,7 @@ block-row.livemix-choice-track {
     }
 }
 
-.livemix-form-field > toggle:not(.livemix-form-switch) {
+.livemix-form-field > toggle {
     justify-content: flex-start;
     padding: 0 $padding-lg;
 }
@@ -650,66 +652,6 @@ inline-toggle {
     @include ring($border-color);
 }
 
-.livemix-form-switch {
-    display: inline-flex;
-    align-items: center;
-    justify-content: start;
-    gap: $text-gap;
-    justify-self: start;
-    flex: 0 0 auto;
-    padding-inline: $padding;
-    text-align: start;
-
-}
-
-.livemix-form-switch:not(.livemix-form-switch-check) {
-    gap: $padding + $padding-xs;
-    min-height: $soft-control-height - 2 * $padding-xs;
-    padding: 0;
-    background: transparent;
-    box-shadow: none;
-    color: $hint-color;
-    font-size: $font-size-menu;
-
-    &:not(.livemix-disabled):hover {
-        background: transparent;
-    }
-
-    &.livemix-active {
-        background: transparent;
-        color: $text-color;
-    }
-}
-
-.livemix-form-switch-check {
-    padding-inline: $padding-sm;
-
-    &.livemix-active {
-        background: $input-background-color;
-        color: $text-color;
-    }
-
-    &:hover,
-    &.livemix-active:hover {
-        background: $raised-color;
-    }
-}
-
-.livemix-form-switch-bare {
-    flex: 0 0 auto;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-
-    &:hover,
-    &.livemix-active,
-    &.livemix-active:hover {
-        background: none;
-    }
-}
-
 .livemix-switch-box {
     display: inline-flex;
     align-items: center;
@@ -723,16 +665,6 @@ inline-toggle {
     background: $sunken-color;
 
     @include ring(var(--switch-edge, #{$border-color}));
-}
-
-.livemix-form-switch-check.livemix-active > .livemix-switch-box {
-    @include lit;
-
-    --switch-edge: transparent;
-}
-
-.livemix-form-switch-bare:hover:not(:disabled) > .livemix-switch-box {
-    --switch-edge: #{$primary-color};
 }
 
 icon.livemix-switch-check-icon {

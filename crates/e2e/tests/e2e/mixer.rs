@@ -260,7 +260,7 @@ pub async fn the_configuration_strip_switches_latency_devices_with_settings(
         .choose(crate::settings::SETTINGS_TAB, crate::settings::LATENCY_PAGE)
         .await?;
     ensure!(
-        !driver.find_one_by(HEADSET_INCLUDE).await?.pressed().await?,
+        !driver.find_one_by(HEADSET_INCLUDE).await?.checked().await?,
         "Settings does not show the headset switched off"
     );
     driver.set_window_size(660, 900).await?;

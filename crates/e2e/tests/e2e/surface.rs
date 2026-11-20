@@ -1806,7 +1806,7 @@ pub async fn an_effects_switch_is_worked_from_a_surface(
         "the effect's switch is addressed as {address:?}"
     );
     ensure!(
-        driver.find_one_by(ENABLED).await?.pressed().await?,
+        driver.find_one_by(ENABLED).await?.checked().await?,
         "a new effect starts working"
     );
 
@@ -1824,7 +1824,7 @@ pub async fn an_effects_switch_is_worked_from_a_surface(
 
         driver
             .wait_until("the effect to follow the surface", async || {
-                Ok(driver.find_one_by(ENABLED).await?.pressed().await? == on)
+                Ok(driver.find_one_by(ENABLED).await?.checked().await? == on)
             })
             .await?;
     }

@@ -18,8 +18,8 @@ use crate::class;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     BarHost, Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch,
-    RelatedItem, RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput,
-    Toggle, ValueField, channel_side, form, plugin_curve, plugin_plot,
+    RelatedItem, RelatedToolbar, SampleSource, Select, Slider, TapSelect, TextInput, Toggle,
+    ValueField, channel_side, form, plugin_curve, plugin_plot,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
@@ -849,11 +849,11 @@ impl Plugins {
                 data-control={address.to_string()}
             >
                 <label class={class::FORM_LABEL}>{self.l10n.text("control-effect-enabled")}</label>
-                <Switch
+                <sockel::Switch
                     on={plugin.enabled}
-                    test="plugin-enabled"
-                    title={self.l10n.text("control-effect-enabled-hint")}
-                    {onchange}
+                    testid="plugin-enabled"
+                    label={self.l10n.text("control-effect-enabled-hint")}
+                    on_change={onchange}
                 />
             </div>
         }
@@ -1659,7 +1659,7 @@ impl Plugins {
                     link.callback(move |on: bool| Msg::SetParam(id, param, Setting::Bool(on)));
 
                 html! {
-                    <Switch check=true on={plugin.is_on(param)} test={param.key} {onchange} />
+                    <sockel::Checkbox checked={plugin.is_on(param)} testid={param.key} on_change={onchange} />
                 }
             }
             Unit::Choice(names) => {
