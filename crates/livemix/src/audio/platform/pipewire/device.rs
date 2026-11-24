@@ -106,6 +106,8 @@ pub(super) fn device_props(
             .to_owned(),
         ),
         (prop::NODE_VIRTUAL.as_str(), "true".to_owned()),
+        (prop::STATE_RESTORE_PROPS.as_str(), "false".to_owned()),
+        (prop::STATE_RESTORE_TARGET.as_str(), "false".to_owned()),
         (LIVEMIX_PORT, port.to_string()),
     ];
 
@@ -1041,6 +1043,35 @@ mod tests {
 
         assert_eq!(get("application.name"), Some("livemix"));
         assert_eq!(get("application.id"), Some("livemix"));
+    }
+
+    /// **Livemix owns its virtual devices' fader and mute**: WirePlumber must
+    /// not save or restore `Props` or link targets across restarts. Because
+    /// every node shares `application.id = livemix`, WirePlumber would
+    /// otherwise store one `Audio/Source:application.id:livemix` entry for
+    /// every output device (and one `Audio/Sink:...` for every input) and
+    /// restore one strip's mute and volume onto all of them on restart.
+    #[test]
+    fn a_device_opts_out_of_session_manager_state_restore() {
+        for direction in [Direction::Input, Direction::Output] {
+            let props = device_props(
+                ApiPortId::new(1),
+                direction,
+                "main",
+                Kind::Stereo,
+                &Common::new(None),
+            );
+
+            let get = |name: &str| {
+                props
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.as_str())
+            };
+
+            assert_eq!(get("state.restore-props"), Some("false"));
+            assert_eq!(get("state.restore-target"), Some("false"));
+        }
     }
 
     /// **Every livemix node shares one scheduling and one policy group**, so

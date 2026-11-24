@@ -1782,6 +1782,131 @@ fn a_pulse_app_pointed_at_a_strip_gets_its_stream() -> Result<()> {
     result
 }
 
+/// **A restart keeps each virtual device's own fader and mute**: WirePlumber
+/// must not save or restore `Props` onto livemix's virtual devices. Without
+/// `state.restore-props = false`, every virtual device of a direction shares
+/// the key `Audio/Source:application.id:livemix` (or `Audio/Sink:...`) in
+/// WirePlumber's stream-properties state, so muting one output mutes every
+/// output on the next start.
+#[test]
+#[ignore = "starts a private PipeWire with WirePlumber"]
+fn a_restart_does_not_restore_muted_device_props_onto_other_strips() -> Result<()> {
+    let _bed = Testbed::start(Options {
+        session_manager: true,
+        pulse: false,
+        sinks: Vec::new(),
+    })?;
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let live_out = state.add_port(api::Direction::Output, api::Kind::Stereo, false);
+    state.set_port_config(
+        live_out,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("probe live out")),
+    );
+    state.update_state(api::ControlTarget::Port { id: live_out }, |update| {
+        update.gain = 0.75;
+        update.mute = false;
+    });
+
+    let muted_out = state.add_port(api::Direction::Output, api::Kind::Stereo, false);
+    state.set_port_config(
+        muted_out,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("probe muted out")),
+    );
+    state.update_state(api::ControlTarget::Port { id: muted_out }, |update| {
+        update.gain = 0.5;
+        update.mute = false;
+    });
+
+    let live_name = super::device::device_node_name(live_out, "probe live out");
+    let muted_name = super::device::device_node_name(muted_out, "probe muted out");
+
+    let run_once = |after_up: &dyn Fn() -> Result<()>| -> Result<()> {
+        let notify = Arc::new(Wake::new()?);
+        let shutdown = Arc::new(Wake::new()?);
+        let client = shared.wake_client(notify.clone());
+        let audio = thread::Builder::new()
+            .name("livemix-restart-probe".to_owned())
+            .spawn({
+                let shutdown = shutdown.clone();
+                move || -> Result<()> {
+                    let mut backend = super::AudioBackend::new(
+                        &shutdown,
+                        &notify,
+                        &client,
+                        Arc::new(crate::network::Engine::default()),
+                        crate::audio::Identity::default(),
+                        false,
+                    )?;
+                    backend.run()
+                }
+            })?;
+
+        let result = (|| -> Result<()> {
+            anyhow::ensure!(
+                wait_until_long(|| {
+                    let dump = Dump::read();
+                    dump.node(&live_name).is_some() && dump.node(&muted_name).is_some()
+                }),
+                "the output devices never came up"
+            );
+            after_up()
+        })();
+
+        shutdown.signal()?;
+        audio.join().expect("audio thread panicked")?;
+        result
+    };
+
+    // First run: mute one output while running so WirePlumber observes its
+    // Props change (and would save mute=true under the shared application.id
+    // key if restore-props were enabled).
+    run_once(&|| {
+        state.update_state(api::ControlTarget::Port { id: muted_out }, |update| {
+            update.mute = true;
+        });
+        thread::sleep(Duration::from_millis(300));
+        Ok(())
+    })?;
+
+    anyhow::ensure!(
+        wait_until_long(|| {
+            let dump = Dump::read();
+            dump.node(&live_name).is_none() && dump.node(&muted_name).is_none()
+        }),
+        "the output devices did not disappear on shutdown"
+    );
+
+    // Second run: restart against the same WirePlumber; the unmuted output
+    // must keep its own state and not inherit the muted one's Props.
+    run_once(&|| {
+        thread::sleep(Duration::from_millis(500));
+
+        let live = state.ports().lock()[&live_out].control.load();
+        anyhow::ensure!(
+            !live.mute && (live.gain - 0.75).abs() < 1e-4,
+            "the unmuted output changed on restart: {live:?}"
+        );
+
+        let muted = state.ports().lock()[&muted_out].control.load();
+        anyhow::ensure!(
+            muted.mute && (muted.gain - 0.5).abs() < 1e-4,
+            "the muted output changed on restart: {muted:?}"
+        );
+
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
 /// Play a click train both through the desk and directly, record both, and
 /// answer how many frames later the desk's copy arrived.
 fn click_offset(dump: &Dump) -> Result<i64> {
