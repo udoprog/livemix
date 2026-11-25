@@ -107,6 +107,8 @@ fn main() {
         .with("button-press-shade", "var(--press-color)")
         .with("button-transition", "(background-color 80ms ease, color 80ms ease)")
         .with("button-line-height", "inherit")
+        .with("button-text", "var(--text-sm)")
+        .with("input-text", "var(--text-sm)")
         .with(
             "button-colours",
             r#"(

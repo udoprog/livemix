@@ -59,6 +59,12 @@
     }
 }
 
+// sockel has no text token for its nav list (the file browser's places), so
+// it would inherit the body's size.
+.sockel-nav-item {
+    font-size: var(--text-sm);
+}
+
 :where(.sockel-button, .sockel-button-icon, toggle) > icon {
     flex: 0 0 auto;
     height: 1em;
