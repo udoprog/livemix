@@ -22,14 +22,15 @@ const JITTER_DEPTHS: [u32; 4] = [0, 2, 4, 8];
 use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
+use crate::components::folders::{folder_leaf, parent_folder};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
-    Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
-    LayoutEditor, Note, Number, NumberField, PageMenu, RelatedItem, RelatedToolbar, Select,
-    Shortcuts, StripLayout, StripName, StripTarget, StripTemplate, SystrayList, TapSelect,
-    TemplateView, TextInput, Toggle, form, include_current,
+    Choice, Confirm, EntityTable, ExportDesk, Face, ImportDesk, LatencyList, LayoutEditor, Note,
+    Number, NumberField, PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts, StripLayout,
+    StripName, StripTarget, StripTemplate, SystrayList, TapSelect, TemplateView, TextInput, Toggle,
+    form, include_current,
 };
 
 use crate::l10n::{Phrases, args};
@@ -2805,7 +2806,17 @@ impl Settings {
         let set = field.set;
         let onreset = set.reform(|()| String::new());
         let open = field.open.reform(|_: MouseEvent| true);
-        let on_close = field.open.reform(|()| false);
+        let on_dismiss = field.open.reform(|()| false);
+
+        let on_choose = {
+            let set = set.clone();
+            let open = field.open.clone();
+
+            Callback::from(move |path: String| {
+                set.emit(path);
+                open.emit(false);
+            })
+        };
 
         self.setting(
             field.label,
@@ -2831,18 +2842,38 @@ impl Settings {
                     />
                 </TextInput>
                 if field.browsing {
-                    <FolderPicker
-                        test={field.picker_test}
+                    <sockel::FileBrowser
+                        open=true
+                        mode={sockel::FileBrowserMode::Folder}
+                        testid={field.picker_test}
                         path={browse_from}
-                        prompt={self.l10n.text(field.label)}
-                        onchoose={set}
-                        {on_close}
+                        title={self.l10n.text(field.label)}
+                        list={self.list_folders()}
+                        {on_choose}
+                        {on_dismiss}
                     />
                 }
                 </>
             },
             None,
         )
+    }
+
+    /// Lists a folder on the desk's computer for a folder browser, which
+    /// names folders by their paths there.
+    fn list_folders(&self) -> Callback<sockel::ListRequest> {
+        let global = self.global.clone();
+        let unreadable = self.l10n.text("folder-unreadable").to_string();
+
+        Callback::from(move |request: sockel::ListRequest| {
+            let unreadable = unreadable.clone();
+            let reply = request.reply;
+
+            global.list_folders(
+                folder_of(&request.path),
+                Callback::from(move |response| reply.emit(listing(response, &unreadable))),
+            );
+        })
     }
 
     /// Colours and what the toolbar carries: the two things on this page
@@ -3802,6 +3833,81 @@ fn remedies(control: api::QuantumControl, writable: bool, at_wanted: bool) -> (b
     (shared, shared && writable && !at_wanted)
 }
 
+/// A path on the desk's machine as the desk names its folders.
+fn folder_of(path: &str) -> String {
+    path.replace('\\', "/").trim_matches('/').to_owned()
+}
+
+/// A folder as a path on the desk's machine: under `/`, or a Windows one
+/// with its drive first and nothing at all for the drives.
+fn path_of(folder: &str, windows: bool) -> String {
+    if !windows {
+        return format!("/{folder}");
+    }
+
+    let path = folder.replace('/', "\\");
+
+    if path.is_empty() || path.contains('\\') {
+        path
+    } else {
+        format!("{path}\\")
+    }
+}
+
+/// The desk's answer as a folder browser lists it: its folders as
+/// directories, under their paths on the desk's machine, with the user's
+/// own folders as places, and a folder it cannot read as `unreadable`.
+fn listing(
+    response: api::ListFoldersResponse,
+    unreadable: &str,
+) -> Result<sockel::Listing, String> {
+    if response.refusal.is_some() {
+        return Err(unreadable.to_owned());
+    }
+
+    let windows = !response.path.starts_with('/');
+
+    let entries = response
+        .folders
+        .iter()
+        .map(|child| sockel::ListingEntry {
+            name: folder_leaf(child).to_owned(),
+            kind: sockel::EntryKind::Directory,
+            size: None,
+        })
+        .collect();
+
+    let places = response
+        .places
+        .iter()
+        .map(|place| sockel::Place::new(place_kind(place.kind), path_of(&place.folder, windows)))
+        .collect();
+
+    let parent =
+        (!response.folder.is_empty()).then(|| path_of(parent_folder(&response.folder), windows));
+
+    Ok(sockel::Listing {
+        path: response.path,
+        parent,
+        separator: if windows { "\\" } else { "/" }.to_owned(),
+        entries,
+        file: None,
+        places,
+    })
+}
+
+fn place_kind(kind: api::PlaceKind) -> sockel::PlaceKind {
+    match kind {
+        api::PlaceKind::Home => sockel::PlaceKind::Home,
+        api::PlaceKind::Desktop => sockel::PlaceKind::Desktop,
+        api::PlaceKind::Documents => sockel::PlaceKind::Documents,
+        api::PlaceKind::Downloads => sockel::PlaceKind::Downloads,
+        api::PlaceKind::Music => sockel::PlaceKind::Music,
+        api::PlaceKind::Pictures => sockel::PlaceKind::Pictures,
+        api::PlaceKind::Videos => sockel::PlaceKind::Videos,
+    }
+}
+
 /// One folder setting, by the keys its words and test hooks are under.
 struct FolderField<'a> {
     /// The setting's name and its test hook.
@@ -3853,7 +3959,10 @@ pub(crate) fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, SettingsTab, device_running_hint, devices_of, remedies};
+    use super::{
+        Settings, SettingsTab, device_running_hint, devices_of, folder_of, listing, path_of,
+        remedies,
+    };
 
     /// A node as a backend publishes one: the name a link is written against,
     /// what a person reads, which way audio goes through it, and which backend
@@ -4238,5 +4347,88 @@ mod tests {
 
         assert_eq!(device_running_hint(4096, 480, Some(periods)), None);
         assert_eq!(device_running_hint(64, 128, Some(periods)), None);
+    }
+
+    #[test]
+    fn a_listing_names_folders_by_their_paths_on_the_desk() {
+        let response = api::ListFoldersResponse {
+            folder: "home/me".to_owned(),
+            path: "/home/me".to_owned(),
+            folders: vec!["home/me/Music".to_owned(), "home/me/.config".to_owned()],
+            places: vec![api::FolderPlace {
+                kind: api::PlaceKind::Home,
+                folder: "home/me".to_owned(),
+            }],
+            refusal: None,
+        };
+
+        let listing = listing(response, "unreadable").unwrap();
+
+        assert_eq!(listing.path, "/home/me");
+        assert_eq!(listing.parent.as_deref(), Some("/home"));
+        assert_eq!(listing.separator, "/");
+        assert_eq!(
+            listing
+                .entries
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Music", ".config"]
+        );
+        assert!(
+            listing
+                .entries
+                .iter()
+                .all(|e| e.kind == sockel::EntryKind::Directory)
+        );
+        assert_eq!(listing.places.len(), 1);
+        assert_eq!(listing.places[0].kind, sockel::PlaceKind::Home);
+        assert_eq!(listing.places[0].path, "/home/me");
+        assert_eq!(folder_of(&listing.places[0].path), "home/me");
+    }
+
+    #[test]
+    fn the_top_of_the_desk_has_no_parent() {
+        let response = api::ListFoldersResponse {
+            path: "/".to_owned(),
+            folders: vec!["home".to_owned()],
+            ..Default::default()
+        };
+
+        let listing = listing(response, "unreadable").unwrap();
+
+        assert_eq!(listing.parent, None);
+        assert_eq!(folder_of(&format!("{}{}", listing.path, "home")), "home");
+    }
+
+    #[test]
+    fn a_windows_listing_uses_backslashes() {
+        let response = api::ListFoldersResponse {
+            folder: "C:/Users".to_owned(),
+            path: "C:\\Users".to_owned(),
+            folders: vec!["C:/Users/me".to_owned()],
+            ..Default::default()
+        };
+
+        let listing = listing(response, "unreadable").unwrap();
+
+        assert_eq!(listing.separator, "\\");
+        assert_eq!(listing.parent.as_deref(), Some("C:\\"));
+        assert_eq!(path_of("", true), "");
+        assert_eq!(folder_of("C:\\Users\\me"), "C:/Users/me");
+    }
+
+    #[test]
+    fn an_unreadable_folder_is_an_error() {
+        let response = api::ListFoldersResponse {
+            path: "/root".to_owned(),
+            refusal: Some(api::ListFoldersRefusal::Unreadable),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            listing(response, "unreadable"),
+            Err("unreadable".to_owned())
+        );
     }
 }

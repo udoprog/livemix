@@ -961,8 +961,9 @@ pub async fn the_recordings_folder_is_picked_by_browsing(
     const FIELD: &str = "[data-test='tracks-directory']";
     const BROWSE: &str = "[data-test='tracks-directory-browse']";
     const PICKER: &str = "[data-test='tracks-directory-picker']";
-    const ROW: &str = "[data-test='tracks-directory-picker-select-folder']";
-    const CHOOSE: &str = "[data-test='tracks-directory-picker-choose']";
+    const ROW: &str = "[data-test='tracks-directory-picker'] .sockel-pick-row";
+    const CHOOSE: &str =
+        "[data-test='tracks-directory-picker'] .sockel-dialog-foot .sockel-button.sockel-primary";
 
     let wav = session.write_wav("not-a-folder.wav", 48_000, 480)?;
     let root = wav.parent().context("the fixtures folder")?.to_owned();
