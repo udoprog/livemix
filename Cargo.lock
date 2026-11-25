@@ -3261,9 +3261,9 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "sockel"
-version = "0.3.0"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d577d273458c1fcee4d560873131ada9bb17617814e30193d7f291af3c671c1"
+checksum = "88f36384428349be8a49df36bdd313dd3e88ae2f15c2811c8f20ae685194c343"
 dependencies = [
  "js-sys",
  "phrasebook",
@@ -3276,9 +3276,9 @@ dependencies = [
 
 [[package]]
 name = "sockel-build"
-version = "0.3.0"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db77e4372ed81a99253e2379c5fb4e2df1adbcc0628b1b3aa8007a90a08e9fc3"
+checksum = "8afce4173908f75f1ec75f7ef6a390d036d9b87e50c6530c0eae31353599752e"
 dependencies = [
  "sasso",
 ]
