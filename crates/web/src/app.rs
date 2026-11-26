@@ -842,6 +842,7 @@ impl Component for App {
                         monitor,
                         record,
                     }) => {
+                        let meter = meter.primary();
                         let mut ports = self.global.ports().borrow_mut();
 
                         let moved = match ports.entry(port_id) {
@@ -948,6 +949,7 @@ impl Component for App {
                         analyze,
                         record,
                     }) => {
+                        let meter = meter.primary();
                         let mut buses = self.global.buses().borrow_mut();
 
                         let moved = match buses.entry(bus_id) {

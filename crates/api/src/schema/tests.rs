@@ -141,8 +141,6 @@ fn integer_enums_match_their_stored_discriminants() {
     let insertions = stored(&all, encoded, Insertion::to_stored);
 
     for (kind, key) in [
-        (K::Port, "meter"),
-        (K::Bus, "meter"),
         (K::Send, "meter"),
         (K::Send, "insertion"),
         (K::DirectOut, "insertion"),
@@ -217,6 +215,21 @@ fn text_enums_match_their_encodings() {
         schema.resolve(schema.definition("insertion-text").unwrap()),
         Some(&Type::Enum(text(&Insertion::ALL)))
     );
+
+    for kind in [RawTargetKind::Port, RawTargetKind::Bus] {
+        let key = ConfigField::Meter.key();
+        let Some(Type::List(tap)) = schema.lookup(kind, &key).and_then(|ty| schema.resolve(ty))
+        else {
+            panic!("{} meter is not a list", kind.as_str());
+        };
+
+        assert_eq!(
+            schema.resolve(tap),
+            Some(&Type::Enum(text(&Insertion::ALL))),
+            "{} meter",
+            kind.as_str()
+        );
+    }
 
     assert_eq!(
         schema.resolve(schema.definition("direction").unwrap()),

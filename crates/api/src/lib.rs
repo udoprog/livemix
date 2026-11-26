@@ -1930,6 +1930,11 @@ pub enum SampleTarget {
     /// [`WatchArriving`].
     #[musli(Text, name = "arriving")]
     Arriving { host: ChainHost },
+    /// One of the taps a port or bus strip meters at. The strip's own
+    /// [`SampleTarget::Port`] or [`SampleTarget::Bus`] reads the one of them
+    /// nearest the output.
+    #[musli(Text, name = "tap")]
+    Tap { host: ChainHost, at: Insertion },
 }
 
 impl SampleTarget {
@@ -1943,6 +1948,7 @@ impl SampleTarget {
             | SampleTarget::ChainIn { .. }
             | SampleTarget::ChainOut { .. }
             | SampleTarget::Arriving { .. } => Insertion::Unknown,
+            SampleTarget::Tap { at, .. } => at,
             _ => insertion,
         }
     }
@@ -3303,6 +3309,161 @@ impl FromStr for Insertion {
             "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
+    }
+}
+
+/// The taps a strip's meters read, each shown as its own meter in signal
+/// order.
+///
+/// **Never empty**: an empty set reads as [`MeterTaps::DEFAULT`], so a strip
+/// always has a meter, and [`MeterTaps::primary`] (the tap nearest the output,
+/// which spectrum analysis and controller meters read) always names one.
+///
+/// Written as the list of [`Insertion::short`] names it holds, in signal order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MeterTaps(u8);
+
+impl MeterTaps {
+    /// The single post-effects tap a strip meters at until somebody picks.
+    pub const DEFAULT: Self = Self::single(Insertion::PostFaderEffects);
+
+    /// Just the one tap.
+    #[inline]
+    pub const fn single(insertion: Insertion) -> Self {
+        Self(1 << Self::index(insertion))
+    }
+
+    /// The taps `taps` names, [`MeterTaps::DEFAULT`] where it names none.
+    pub fn of(taps: impl IntoIterator<Item = Insertion>) -> Self {
+        let bits = taps
+            .into_iter()
+            .fold(0u8, |bits, tap| bits | (1 << Self::index(tap)));
+        Self::from_bits(bits)
+    }
+
+    /// The taps as stored bits, one per [`Insertion::tap_index`].
+    #[inline]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The taps the low bits of `bits` name, [`MeterTaps::DEFAULT`] where
+    /// they name none.
+    #[inline]
+    pub const fn from_bits(bits: u8) -> Self {
+        let bits = bits & 0b1111;
+
+        if bits == 0 { Self::DEFAULT } else { Self(bits) }
+    }
+
+    /// Whether the tap is selected.
+    #[inline]
+    pub const fn contains(self, insertion: Insertion) -> bool {
+        self.0 & (1 << Self::index(insertion)) != 0
+    }
+
+    /// The same set with `insertion` added or taken away. Taking away the last
+    /// tap leaves [`MeterTaps::DEFAULT`].
+    #[inline]
+    pub const fn with(self, insertion: Insertion, selected: bool) -> Self {
+        let bit = 1 << Self::index(insertion);
+
+        if selected {
+            Self(self.0 | bit)
+        } else {
+            Self::from_bits(self.0 & !bit)
+        }
+    }
+
+    /// The selected taps, in signal order.
+    pub fn iter(self) -> impl Iterator<Item = Insertion> {
+        Insertion::ALL
+            .into_iter()
+            .filter(move |&tap| self.contains(tap))
+    }
+
+    /// The selected tap nearest the output.
+    #[inline]
+    pub fn primary(self) -> Insertion {
+        self.iter().last().unwrap_or(Insertion::PostFaderEffects)
+    }
+
+    /// The set as a keyed row holds it.
+    pub fn to_value(self) -> Option<Value> {
+        value_of(&self)
+    }
+
+    /// Read a stored list of tap names. Anything else, including the single
+    /// integer tap an earlier desk wrote, is `None`.
+    pub fn from_value(value: &Value) -> Option<Self> {
+        value.as_sequence()?;
+        value.decode()
+    }
+
+    #[inline]
+    const fn index(insertion: Insertion) -> usize {
+        match insertion {
+            Insertion::PreFader => 0,
+            Insertion::PreFaderEffects => 1,
+            Insertion::PostFader => 2,
+            Insertion::Unknown | Insertion::PostFaderEffects => 3,
+        }
+    }
+}
+
+impl Default for MeterTaps {
+    #[inline]
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl<M> Encode<M> for MeterTaps
+where
+    M: 'static,
+    Insertion: Encode<M>,
+{
+    type Encode = Self;
+
+    const IS_BITWISE_ENCODE: bool = false;
+
+    #[inline]
+    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+    where
+        E: Encoder<Mode = M>,
+    {
+        let mut taps = [Insertion::Unknown; Insertion::TAPS];
+        let mut len = 0;
+
+        for (slot, tap) in taps.iter_mut().zip(self.iter()) {
+            *slot = tap;
+            len += 1;
+        }
+
+        encoder.encode(taps.get(..len).unwrap_or_default())
+    }
+
+    #[inline]
+    fn as_encode(&self) -> &Self::Encode {
+        self
+    }
+}
+
+impl<'de, M, A> Decode<'de, M, A> for MeterTaps
+where
+    M: 'static,
+    A: Allocator,
+    Insertion: Decode<'de, M, A>,
+{
+    const IS_BITWISE_DECODE: bool = false;
+
+    #[inline]
+    fn decode<D>(decoder: D) -> Result<Self, D::Error>
+    where
+        D: Decoder<'de, Mode = M, Allocator = A>,
+    {
+        let taps: Vec<Insertion> = decoder.decode()?;
+        Ok(Self::of(taps.into_iter().map(Insertion::to_tap)))
     }
 }
 
@@ -5099,9 +5260,9 @@ mod tests {
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, FileIssue, FileOutcome,
         GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind,
-        Layout, LinkTarget, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId,
-        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId,
-        Realtime, RecordingHistoryAction, RecordingHistoryDetail, RecordingHistoryEntry,
+        Layout, LinkTarget, MAX_CHANNELS, MeterMessage, MeterTaps, MidiControlKind, MidiMessage,
+        MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, PortUpdatedEvent,
+        RawId, Realtime, RecordingHistoryAction, RecordingHistoryDetail, RecordingHistoryEntry,
         RecordingHistoryOutcome, RecordingHistoryResponse, RemoveRetiredTake, RemoveRetiredTakes,
         RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, RevealRefusal,
         RevealResponse, Rule, SampleTarget, SendToSessionResponse, SessionId, SessionItem,
@@ -5824,6 +5985,65 @@ mod tests {
         );
     }
 
+    /// **A strip's meter taps are a set that is never empty**, listed in
+    /// signal order, and the analyzer reads the one nearest the output.
+    #[test]
+    fn meter_taps_are_a_never_empty_set_in_signal_order() {
+        let taps = MeterTaps::of([Insertion::PostFader, Insertion::PreFader]);
+        assert_eq!(
+            taps.iter().collect::<Vec<_>>(),
+            vec![Insertion::PreFader, Insertion::PostFader]
+        );
+        assert_eq!(taps.primary(), Insertion::PostFader);
+
+        assert_eq!(MeterTaps::of([]), MeterTaps::DEFAULT);
+        assert_eq!(MeterTaps::from_bits(0), MeterTaps::DEFAULT);
+        assert_eq!(
+            MeterTaps::single(Insertion::PreFader).with(Insertion::PreFader, false),
+            MeterTaps::DEFAULT
+        );
+        assert_eq!(MeterTaps::DEFAULT.primary(), Insertion::PostFaderEffects);
+        assert_eq!(
+            MeterTaps::of([Insertion::Unknown]),
+            MeterTaps::single(Insertion::PostFaderEffects)
+        );
+
+        for bits in 1..16u8 {
+            let taps = MeterTaps::from_bits(bits);
+            assert_eq!(taps.bits(), bits);
+            assert_eq!(MeterTaps::of(taps.iter()), taps);
+        }
+    }
+
+    /// **Meter taps are written as the names of the taps**, both on the wire
+    /// and in a keyed row, and anything else stored there is not read as one.
+    #[test]
+    fn meter_taps_round_trip_as_their_names() {
+        let taps = MeterTaps::of([Insertion::PreFaderEffects, Insertion::PostFaderEffects]);
+
+        let json = musli::json::to_string(&taps).unwrap();
+        assert_eq!(json, r#"["pre-fx","post-fx"]"#);
+        assert_eq!(musli::json::from_str::<MeterTaps>(&json).unwrap(), taps);
+
+        let value = taps.to_value().unwrap();
+        assert_eq!(value.to_json().as_deref(), Some(r#"["pre-fx","post-fx"]"#));
+        assert_eq!(MeterTaps::from_value(&value), Some(taps));
+
+        assert_eq!(MeterTaps::from_value(&value_from_json("4").unwrap()), None);
+        assert_eq!(
+            MeterTaps::from_value(&value_from_json(r#"["sideways"]"#).unwrap()),
+            None
+        );
+        assert_eq!(
+            MeterTaps::from_value(&value_from_json("[]").unwrap()),
+            Some(MeterTaps::DEFAULT)
+        );
+
+        let mut buf = Vec::new();
+        musli::storage::to_writer(&mut buf, &taps).unwrap();
+        assert_eq!(musli::storage::from_slice::<MeterTaps>(&buf).unwrap(), taps);
+    }
+
     #[test]
     fn insertion_points_round_trip_through_their_short_form() {
         for insertion in Insertion::ALL {
@@ -6340,7 +6560,7 @@ mod tests {
                     mute: false,
                     solo: false,
                     analyze: false,
-                    meter: Insertion::PostFaderEffects,
+                    meter: MeterTaps::DEFAULT,
                     monitor: false,
                     record: false,
                 };

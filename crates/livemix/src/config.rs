@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
-    PortId, ProjectId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId,
+    Direction, GraphLinkId, Insertion, Kind, MeterTaps, PluginId, PluginKey, PluginKind, PluginTap,
+    Polarity, PortId, ProjectId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId,
     TrackTarget, Value, ValueExt,
 };
 
@@ -79,7 +79,7 @@ impl Config {
             balance: 0.0,
             mute: false,
             solo: false,
-            meter: Insertion::PostFaderEffects,
+            meter: MeterTaps::DEFAULT,
             analyze: false,
             desktop: true,
             width: api::STRIP_UNITS,
@@ -123,7 +123,7 @@ impl Config {
             mute: false,
             solo: false,
             analyze: false,
-            meter: Insertion::PostFaderEffects,
+            meter: MeterTaps::DEFAULT,
             monitor: false,
             connected: true,
             disconnectable: false,
@@ -162,7 +162,7 @@ impl Config {
                 mute: false,
                 solo: false,
                 analyze: false,
-                meter: Insertion::PostFaderEffects,
+                meter: MeterTaps::DEFAULT,
                 monitor: false,
                 connected: true,
                 disconnectable: false,
@@ -280,7 +280,8 @@ pub(crate) struct Port {
     pub(crate) mute: bool,
     pub(crate) solo: bool,
     pub(crate) analyze: bool,
-    pub(crate) meter: Insertion,
+    /// The taps the strip meters at; a missing row is [`MeterTaps::DEFAULT`].
+    pub(crate) meter: MeterTaps,
     pub(crate) monitor: bool,
     /// Whether the strip's rules make links; a missing row is connected.
     pub(crate) connected: bool,
@@ -439,11 +440,13 @@ impl Port {
                     self.analyze = analyze;
                 }
             }
-            ConfigField::Meter => {
-                if let Some(meter) = value.to_i64() {
-                    self.meter = Insertion::from_stored(meter);
-                }
-            }
+            ConfigField::Meter => match MeterTaps::from_value(value) {
+                Some(meter) => self.meter = meter,
+                None => tracing::warn!(
+                    port = %self.id,
+                    "Dropping a meter setting in a format this desk no longer reads, metering post-effects"
+                ),
+            },
             ConfigField::Monitor => {
                 if let Some(monitor) = value.as_bool()
                     && self.direction == Direction::Output
@@ -742,7 +745,8 @@ pub(crate) struct Bus {
     pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) meter: Insertion,
+    /// The taps the bus meters at; a missing row is [`MeterTaps::DEFAULT`].
+    pub(crate) meter: MeterTaps,
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
@@ -820,11 +824,13 @@ impl Bus {
                     self.analyze = analyze;
                 }
             }
-            ConfigField::Meter => {
-                if let Some(meter) = value.to_i64() {
-                    self.meter = Insertion::from_stored(meter);
-                }
-            }
+            ConfigField::Meter => match MeterTaps::from_value(value) {
+                Some(meter) => self.meter = meter,
+                None => tracing::warn!(
+                    bus = %self.id,
+                    "Dropping a meter setting in a format this desk no longer reads, metering post-effects"
+                ),
+            },
             _ => {}
         }
     }
@@ -1339,7 +1345,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use api::{
-        BusId, Carries, Color, ConfigField, Insertion, Kind, RecordingId, Signal, SnippetId, Style,
+        BusId, Carries, Color, ConfigField, Kind, MeterTaps, RecordingId, Signal, SnippetId, Style,
         Value,
     };
 
@@ -1360,7 +1366,7 @@ mod tests {
             balance: 0.0,
             mute: false,
             solo: false,
-            meter: Insertion::Unknown,
+            meter: MeterTaps::DEFAULT,
             analyze: false,
             desktop: false,
             width: api::STRIP_UNITS,

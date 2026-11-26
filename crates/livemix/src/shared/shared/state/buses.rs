@@ -106,7 +106,7 @@ pub struct Bus {
     pub(crate) carries: Carries,
     pub(crate) state: State,
     pub(crate) balance: f32,
-    pub(crate) meter_insertion: Insertion,
+    pub(crate) meter_taps: MeterTaps,
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
@@ -117,6 +117,8 @@ pub struct Bus {
     pub(crate) control: Arc<AtomicState>,
     pub(crate) balance_control: Arc<AtomicValue>,
     pub(crate) meter: Arc<AtomicMeter>,
+    /// One reading per tap, published for the taps in `meter_taps`.
+    pub(crate) tap_meters: [Arc<AtomicMeter>; Insertion::TAPS],
     pub(crate) arriving: Arc<AtomicMeter>,
     pub(crate) chain_meters: Arc<AtomicChainMeters>,
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
@@ -134,7 +136,7 @@ impl Bus {
             Style::seeded(id.get()),
             State::default(),
             0.0,
-            Insertion::PostFaderEffects,
+            MeterTaps::DEFAULT,
             false,
         )
     }
@@ -194,7 +196,7 @@ impl Bus {
         style: Style,
         state: State,
         balance: f32,
-        meter_insertion: Insertion,
+        meter_taps: MeterTaps,
         analyze: bool,
     ) -> Self {
         Self {
@@ -209,7 +211,7 @@ impl Bus {
             player_revision: 0,
             state,
             balance,
-            meter_insertion,
+            meter_taps,
             analyze,
             desktop: false,
             width: api::STRIP_UNITS,
@@ -220,6 +222,7 @@ impl Bus {
             control: AtomicState::shared(state),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
+            tap_meters: std::array::from_fn(|_| AtomicMeter::shared(MeterLevels::default())),
             arriving: AtomicMeter::shared(MeterLevels::default()),
             chain_meters: AtomicChainMeters::shared(),
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
@@ -841,19 +844,19 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::BusOutputUpdated(bus_id, port));
     }
 
-    /// Set where a bus's meter (and analyzer) taps its signal.
-    pub(crate) fn set_bus_meter_insertion(&self, bus_id: BusId, meter: Insertion) {
+    /// Set the taps a bus's meters read.
+    pub(crate) fn set_bus_meter_taps(&self, bus_id: BusId, meter: MeterTaps) {
         let mut buses = self.inner.buses.lock();
 
         let Some(bus) = buses.get_mut(&bus_id) else {
             return;
         };
 
-        if bus.meter_insertion == meter {
+        if bus.meter_taps == meter {
             return;
         }
 
-        bus.meter_insertion = meter;
+        bus.meter_taps = meter;
         drop(buses);
         self.notify(ClientEvent::BusUpdated(bus_id));
     }

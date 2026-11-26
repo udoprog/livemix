@@ -192,7 +192,7 @@ impl BusData {
             let (source_start, source_end) = input.source_ramp(link.insertion);
             let (link_start, link_end) = link.dynamics.ramp();
 
-            let at = link.analysis.insertion;
+            let at = link.analysis.meter.primary();
             let scale = source_end.abs() * link.analysis.tap(at, link_end);
 
             for s in 0..source_channels {

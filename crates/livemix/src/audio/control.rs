@@ -5,7 +5,7 @@ use api::PortId as ApiPortId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use api::{BusId as ApiBusId, Carries, Direction, GlobalId, TrackId};
+use api::{BusId as ApiBusId, Carries, Direction, GlobalId, MeterTaps, TrackId};
 
 use crate::SharedClient;
 use crate::mixer::{
@@ -313,7 +313,8 @@ pub(crate) fn attach_port(
 
     dynamics.set_dcas(dcas);
     dynamics.attach(&p.control, p.state, is_new);
-    analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
+    analysis.attach(&p.meter, &p.spectra, p.meter_taps, p.analyze);
+    analysis.attach_taps(&p.tap_meters);
     analysis.attach_arriving(&p.arriving);
     inserts.attach_meters(&p.chain_meters);
     balance.attach(&p.balance_control, p.balance, is_new);
@@ -405,7 +406,8 @@ pub(crate) fn attach_bus(
     d.balance.attach(&bus.balance_control, bus.balance, is_new);
 
     d.analysis
-        .attach(&bus.meter, &bus.spectra, bus.meter_insertion, bus.analyze);
+        .attach(&bus.meter, &bus.spectra, bus.meter_taps, bus.analyze);
+    d.analysis.attach_taps(&bus.tap_meters);
     d.analysis.attach_arriving(&bus.arriving);
 
     d.inserts.attach_meters(&bus.chain_meters);
@@ -466,8 +468,12 @@ pub(crate) fn attach_bus_input(
     data.dynamics.attach(&bi.control, bi.state, is_new);
     data.balance.attach(&bi.balance_control, bi.balance, is_new);
 
-    data.analysis
-        .attach(&bi.meter, &bi.spectra, bi.meter_insertion, bi.analyze);
+    data.analysis.attach(
+        &bi.meter,
+        &bi.spectra,
+        MeterTaps::single(bi.meter_insertion.to_tap()),
+        bi.analyze,
+    );
 
     bus_data.rebuild_routes();
 }

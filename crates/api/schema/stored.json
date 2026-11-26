@@ -32,6 +32,7 @@
       "type": "enum",
       "values": ["pre", "pre-fx", "post", "post-fx"]
     },
+    "meter-taps": { "type": "list", "of": { "ref": "insertion-text" } },
     "direction": { "type": "enum", "values": ["in", "out"] },
     "rule": {
       "type": "union",
@@ -147,7 +148,7 @@
       "solo": { "type": "bool" },
       "balance": { "ref": "balance" },
       "analyze": { "type": "bool" },
-      "meter": { "ref": "insertion" },
+      "meter": { "ref": "meter-taps" },
       "monitor": { "type": "bool" },
       "connected": { "type": "bool" },
       "disconnectable": { "type": "bool" },
@@ -167,7 +168,7 @@
       "solo": { "type": "bool" },
       "balance": { "ref": "balance" },
       "analyze": { "type": "bool" },
-      "meter": { "ref": "insertion" }
+      "meter": { "ref": "meter-taps" }
     },
     "dca": {
       "name": { "ref": "name" },

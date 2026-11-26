@@ -1,7 +1,8 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use api::{ChainHost, MeterLevels, SampleTarget};
+use api::{ChainHost, Insertion, MeterLevels, MeterTaps, SampleTarget};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
 use crate::Shared;
@@ -86,6 +87,12 @@ impl GainSampler {
             for p in ports.values() {
                 self.samples
                     .push((SampleTarget::Port { id: p.id }, p.meter.load()));
+                Self::taps(
+                    &mut self.samples,
+                    ChainHost::Port { id: p.id },
+                    p.meter_taps,
+                    &p.tap_meters,
+                );
                 self.samples.push((
                     SampleTarget::Arriving {
                         host: ChainHost::Port { id: p.id },
@@ -108,6 +115,12 @@ impl GainSampler {
             for b in buses.values() {
                 self.samples
                     .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
+                Self::taps(
+                    &mut self.samples,
+                    ChainHost::Bus { id: b.id },
+                    b.meter_taps,
+                    &b.tap_meters,
+                );
                 self.samples.push((
                     SampleTarget::Arriving {
                         host: ChainHost::Bus { id: b.id },
@@ -135,6 +148,20 @@ impl GainSampler {
 
         state.update_client_samples(self.samples.iter().map(|(t, v)| (t, *v)));
         Ok(())
+    }
+
+    /// The reading at each tap a strip meters at.
+    fn taps(
+        samples: &mut Vec<(SampleTarget, MeterLevels)>,
+        host: ChainHost,
+        taps: MeterTaps,
+        cells: &[Arc<crate::shared::AtomicMeter>; Insertion::TAPS],
+    ) {
+        for at in taps.iter() {
+            if let Some(cell) = cells.get(at.tap_index()) {
+                samples.push((SampleTarget::Tap { host, at }, cell.load()));
+            }
+        }
     }
 
     /// Both ends of one host's chain, where it has a chain at all. A strip with

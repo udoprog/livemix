@@ -2506,7 +2506,7 @@ pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<
         ConfigField::Solo => Value::from(p.state.solo),
         ConfigField::Balance => Value::f64(f64::from(p.balance)),
         ConfigField::Analyze => Value::from(p.analyze),
-        ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
+        ConfigField::Meter => p.meter_taps.to_value()?,
         ConfigField::Monitor => Value::from(p.monitor),
         ConfigField::OutputDelay => Value::i64(i64::from(p.output_delay)),
         ConfigField::ReportLatency => Value::from(p.report_latency?),
@@ -2525,7 +2525,7 @@ pub(crate) fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Va
         ConfigField::Solo => Value::from(b.state.solo),
         ConfigField::Balance => Value::f64(f64::from(b.balance)),
         ConfigField::Analyze => Value::from(b.analyze),
-        ConfigField::Meter => Value::i64(b.meter_insertion.to_stored()),
+        ConfigField::Meter => b.meter_taps.to_value()?,
         field => b.config(field)?,
     })
 }
@@ -3026,7 +3026,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             mute: false,
             solo: false,
             analyze: false,
-            meter: Insertion::Unknown,
+            meter: api::MeterTaps::DEFAULT,
             monitor: false,
             connected: true,
             disconnectable: false,
@@ -3137,7 +3137,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 balance: 0.0,
                 mute: false,
                 solo: false,
-                meter: Insertion::Unknown,
+                meter: api::MeterTaps::DEFAULT,
                 analyze: false,
                 desktop: false,
                 width: api::STRIP_UNITS,
@@ -8875,7 +8875,7 @@ mod tests {
             .find(|p| p.id == PortId::new(1))
             .expect("port persisted");
 
-        assert_eq!(p.meter, Insertion::Unknown);
+        assert_eq!(p.meter, api::MeterTaps::DEFAULT);
         assert_eq!(p.kind, Kind::Unknown);
         assert_eq!(p.trim, 1.0);
         assert_eq!(p.output_gain, api::DEFAULT_OUTPUT_GAIN);
@@ -8950,7 +8950,9 @@ mod tests {
                     port_config(
                         42,
                         ConfigField::Meter,
-                        Value::i64(Insertion::PreFader.to_stored()),
+                        api::MeterTaps::of([Insertion::PreFader, Insertion::PostFader])
+                            .to_value()
+                            .expect("meter taps are a value"),
                     ),
                 ],
             )?;
@@ -8974,7 +8976,10 @@ mod tests {
         assert!(p.mute);
         assert!(!p.solo);
         assert!(p.analyze);
-        assert_eq!(p.meter, Insertion::PreFader);
+        assert_eq!(
+            p.meter,
+            api::MeterTaps::of([Insertion::PreFader, Insertion::PostFader])
+        );
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         assert!((p.trim - 2.0).abs() < f32::EPSILON);
         assert!((p.balance + 0.5).abs() < f32::EPSILON);
@@ -9141,6 +9146,58 @@ mod tests {
             Some(false)
         );
 
+        Ok(())
+    }
+
+    /// **A strip's meter taps are written as the list of taps and read back as
+    /// the same set**, for ports and buses alike.
+    #[tokio::test]
+    async fn meter_taps_roundtrip_through_the_writer() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+
+        {
+            let mut w = db.pool.clone().exclusive_all().await?;
+            apply_ops(&mut w, vec![test_port(7), test_bus(8)])?;
+        }
+
+        let taps = api::MeterTaps::of([Insertion::PreFaderEffects, Insertion::PostFaderEffects]);
+        let config = db.load().await?;
+        let mut ops = Vec::new();
+
+        for port in &config.ports {
+            assert_eq!(port.meter, api::MeterTaps::DEFAULT, "a missing row");
+            let mut shared = port.to_shared();
+            shared.meter_taps = taps;
+            port_ops(&shared, &mut ops);
+        }
+
+        for bus in config.buses.values() {
+            let mut shared = bus.to_shared();
+            shared.meter_taps = taps;
+            bus_ops(&shared, &mut ops);
+        }
+
+        {
+            let mut w = db.pool.clone().exclusive_all().await?;
+            apply_ops(&mut w, ops)?;
+        }
+
+        let config = db.load().await?;
+        let port = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(7))
+            .expect("strip persisted");
+        assert_eq!(port.meter, taps);
+        assert_eq!(port.to_shared().meter_taps, taps);
+        assert_eq!(
+            port_value(&port.to_shared(), ConfigField::Meter).and_then(|v| v.to_json()),
+            Some(String::from(r#"["pre-fx","post-fx"]"#))
+        );
+
+        let bus = &config.buses[&BusId::new(8)];
+        assert_eq!(bus.meter, taps);
+        assert_eq!(bus.to_shared().meter_taps, taps);
         Ok(())
     }
 
@@ -9546,9 +9603,17 @@ mod tests {
                     bus_config(
                         1,
                         ConfigField::Meter,
-                        Value::i64(Insertion::PreFader.to_stored()),
+                        api::MeterTaps::single(Insertion::PreFader)
+                            .to_value()
+                            .expect("meter taps are a value"),
                     ),
                     bus_config(1, ConfigField::Analyze, Value::from(true)),
+                    test_bus(2),
+                    bus_config(
+                        2,
+                        ConfigField::Meter,
+                        Value::i64(Insertion::PreFader.to_stored()),
+                    ),
                 ],
             )?;
         }
@@ -9559,8 +9624,15 @@ mod tests {
         assert!((bus.gain - 0.25).abs() < f32::EPSILON);
         assert!(bus.mute);
         assert!(!bus.solo);
-        assert_eq!(bus.meter, Insertion::PreFader);
+        assert_eq!(bus.meter, api::MeterTaps::single(Insertion::PreFader));
         assert!(bus.analyze);
+
+        let older = &config.buses[&BusId::new(2)];
+        assert_eq!(
+            older.meter,
+            api::MeterTaps::DEFAULT,
+            "the single integer tap an earlier desk stored is dropped"
+        );
         Ok(())
     }
 

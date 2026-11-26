@@ -14,9 +14,10 @@ use musli::{Decode, Encode};
 
 use crate::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, Color, ConfigKey, ControlAddress,
-    ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind, LinkTarget, MidiBindingId,
-    MidiMode, MidiProtocol, MidiRange, MixId, PluginId, PluginKey, PluginKind, PluginTap,
-    PluginWidth, Polarity, PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger, Value,
+    ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind, LinkTarget, MeterTaps,
+    MidiBindingId, MidiMode, MidiProtocol, MidiRange, MixId, PluginId, PluginKey, PluginKind,
+    PluginTap, PluginWidth, Polarity, PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger,
+    Value,
 };
 
 /// What every desk file says it is, so a file of something else is refused
@@ -25,7 +26,7 @@ pub const DESK_FILE_FORMAT: &str = "livemix-desk";
 
 /// Bumped when the shape changes incompatibly. A file of a later version is
 /// refused whole rather than read in part.
-pub const DESK_FILE_VERSION: u32 = 2;
+pub const DESK_FILE_VERSION: u32 = 3;
 
 /// One part of the desk a file can hold, chosen on its own when exporting and
 /// importing.
@@ -300,7 +301,7 @@ pub struct DeskPort {
     pub mute: bool,
     pub solo: bool,
     pub analyze: bool,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
     pub monitor: bool,
     /// Whether the strip's rules make links. Written only where it does not.
     #[musli(skip_default, default = connected)]
@@ -400,7 +401,7 @@ pub struct DeskBus {
     pub mute: bool,
     pub solo: bool,
     pub analyze: bool,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
     pub desktop: bool,
     pub width: u32,
     #[musli(skip_default)]
@@ -573,7 +574,7 @@ mod tests {
                     mute: true,
                     solo: false,
                     analyze: false,
-                    meter: Insertion::PostFader,
+                    meter: MeterTaps::of([Insertion::PreFader, Insertion::PostFaderEffects]),
                     monitor: false,
                     connected: false,
                     disconnectable: true,
@@ -609,6 +610,11 @@ mod tests {
         };
 
         let text = file.to_json().expect("a desk file writes");
+        let compact: String = text.split_whitespace().collect();
+        assert!(
+            compact.contains(r#""meter":["pre","post-fx"],"#),
+            "a strip's meter taps are written as their names: {text}"
+        );
         let back = DeskFile::from_json(&text).expect("a desk file reads back");
 
         assert_eq!(back, file);
@@ -698,6 +704,8 @@ mod tests {
             r#"{"format": "livemix-desk", "version": 1, "strips": {"ports": 3}}"#,
             r#"{"format": "livemix-desk", "version": 1, "buses": {"buses": [], "dcas": []}}"#,
             r#"{"format": "livemix-desk", "version": 2, "strips": {"ports": 3}}"#,
+            r#"{"format": "livemix-desk", "version": 2, "buses": {"buses": [], "dcas": []}}"#,
+            r#"{"format": "livemix-desk", "version": 3, "strips": {"ports": 3}}"#,
         ] {
             assert_eq!(
                 DeskFile::from_json(text),
@@ -779,7 +787,7 @@ mod tests {
     #[test]
     fn an_empty_section_is_still_held() {
         let text =
-            r#"{"format": "livemix-desk", "version": 2, "buses": {"buses": [], "dcas": []}}"#;
+            r#"{"format": "livemix-desk", "version": 3, "buses": {"buses": [], "dcas": []}}"#;
         let file = DeskFile::from_json(text).expect("reads");
 
         assert_eq!(file.sections(), vec![DeskSection::Buses]);

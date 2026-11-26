@@ -9,7 +9,7 @@ use anyhow::Result;
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
     ControlTarget, DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId,
-    Insertion, KeySource, Kind, MeterLevels, PluginId, PluginKey, PluginKind, PluginTap,
+    Insertion, KeySource, Kind, MeterLevels, MeterTaps, PluginId, PluginKey, PluginKind, PluginTap,
     PluginWidth, Polarity, PortId, ProjectId, RecordingId, Rule, SampleTarget, SessionId,
     SnippetId, Style, TapTarget, TrackId, TrackTarget, Value, ValueExt,
 };

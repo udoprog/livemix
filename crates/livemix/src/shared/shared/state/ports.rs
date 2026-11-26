@@ -85,7 +85,7 @@ pub struct Port {
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) analyze: bool,
-    pub(crate) meter_insertion: Insertion,
+    pub(crate) meter_taps: MeterTaps,
     pub(crate) monitor: bool,
     /// Whether this strip's rules make links out in the graph. A disconnected
     /// strip keeps its rules, each with its own enabled flag, and makes none of
@@ -116,6 +116,8 @@ pub struct Port {
     pub(crate) polarity_control: Arc<AtomicPolarity>,
     pub(crate) balance_control: Arc<AtomicValue>,
     pub(crate) meter: Arc<AtomicMeter>,
+    /// One reading per tap, published for the taps in `meter_taps`.
+    pub(crate) tap_meters: [Arc<AtomicMeter>; Insertion::TAPS],
     pub(crate) arriving: Arc<AtomicMeter>,
     pub(crate) chain_meters: Arc<AtomicChainMeters>,
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
@@ -149,7 +151,7 @@ impl Port {
             Polarity::FLAT,
             0.0,
             false,
-            Insertion::PostFaderEffects,
+            MeterTaps::DEFAULT,
             false,
         )
     }
@@ -173,7 +175,7 @@ impl Port {
         polarity: Polarity,
         balance: f32,
         analyze: bool,
-        meter_insertion: Insertion,
+        meter_taps: MeterTaps,
         monitor: bool,
     ) -> Self {
         Self {
@@ -191,7 +193,7 @@ impl Port {
             controllers: Vec::new(),
             controller_managed: false,
             analyze,
-            meter_insertion,
+            meter_taps,
             monitor,
             connected: true,
             disconnectable: false,
@@ -209,6 +211,7 @@ impl Port {
             polarity_control: AtomicPolarity::shared(polarity),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
+            tap_meters: std::array::from_fn(|_| AtomicMeter::shared(MeterLevels::default())),
             arriving: AtomicMeter::shared(MeterLevels::default()),
             chain_meters: AtomicChainMeters::shared(),
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
@@ -861,19 +864,19 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PortUpdated(port_id));
     }
 
-    /// Set where a port's meter (and analyzer) taps its signal.
-    pub(crate) fn set_port_meter_insertion(&self, port_id: PortId, meter: Insertion) {
+    /// Set the taps a port's meters read.
+    pub(crate) fn set_port_meter_taps(&self, port_id: PortId, meter: MeterTaps) {
         let mut ports = self.inner.ports.lock();
 
         let Some(port) = ports.get_mut(&port_id) else {
             return;
         };
 
-        if port.meter_insertion == meter {
+        if port.meter_taps == meter {
             return;
         }
 
-        port.meter_insertion = meter;
+        port.meter_taps = meter;
         drop(ports);
         self.notify(ClientEvent::PortUpdated(port_id));
     }

@@ -6,7 +6,7 @@
 //! input and keeps it active. Use `Rig::unplug` for an input the graph does not
 //! visit. Connection capabilities alone do not stop delivery.
 
-use api::{ChannelMap, Direction, Insertion, Kind};
+use api::{ChannelMap, Direction, Insertion, Kind, MeterTaps};
 
 use crate::shared::State;
 
@@ -759,6 +759,53 @@ fn the_meter_attacks_and_then_releases() {
         rig.meter(Target::Input(0)).left,
         0.0,
         "a meter fed silent blocks must fall to silence"
+    );
+}
+
+/// **A strip metered at several taps reads each of them**, and its own meter
+/// (what its controllers and analyzer read) is the tap nearest the output.
+#[test]
+fn a_strip_meters_every_tap_it_is_given() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    rig.set_meter_taps(
+        Target::Input(0),
+        MeterTaps::of([Insertion::PreFader, Insertion::PostFader]),
+    );
+    rig.set_gain(Target::Input(0), 0.5);
+    rig.feed(0, &[0.8; 64]);
+    settle(&mut rig);
+
+    let pre = rig.tap_meter(Target::Input(0), Insertion::PreFader).left;
+    let post = rig.tap_meter(Target::Input(0), Insertion::PostFader).left;
+    assert!((pre - 0.8).abs() < 1e-4, "pre-fader tap read {pre}");
+    assert!((post - 0.4).abs() < 1e-4, "post-fader tap read {post}");
+
+    let primary = rig.meter(Target::Input(0)).left;
+    assert!(
+        (primary - post).abs() < 1e-6,
+        "the strip's meter reads {primary}, not its last tap's {post}"
+    );
+
+    assert_eq!(
+        rig.tap_meter(Target::Input(0), Insertion::PostFaderEffects)
+            .left,
+        0.0,
+        "a tap nobody picked publishes nothing"
+    );
+
+    rig.set_meter_taps(Target::Input(0), MeterTaps::single(Insertion::PreFader));
+    settle(&mut rig);
+
+    let primary = rig.meter(Target::Input(0)).left;
+    assert!(
+        (primary - 0.8).abs() < 1e-4,
+        "with only the pre-fader tap left, the strip's meter reads it: {primary}"
     );
 }
 

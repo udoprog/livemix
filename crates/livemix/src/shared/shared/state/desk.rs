@@ -463,7 +463,7 @@ fn desk_port(port: &Port) -> DeskPort {
         mute: port.state.mute,
         solo: port.state.solo,
         analyze: port.analyze,
-        meter: port.meter_insertion,
+        meter: port.meter_taps,
         monitor: port.monitor,
         connected: port.connected,
         disconnectable: port.disconnectable,
@@ -509,7 +509,7 @@ fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
     port.polarity = if input { desk.polarity } else { Polarity::FLAT };
     port.balance = api::clamp_balance(desk.balance);
     port.analyze = desk.analyze;
-    port.meter_insertion = desk.meter;
+    port.meter_taps = desk.meter;
     port.monitor = desk.monitor && output;
     port.connected = desk.connected;
     port.disconnectable = desk.disconnectable;
@@ -540,7 +540,7 @@ fn desk_bus(bus: &Bus) -> DeskBus {
         mute: bus.state.mute,
         solo: bus.state.solo,
         analyze: bus.analyze,
-        meter: bus.meter_insertion,
+        meter: bus.meter_taps,
         desktop: bus.desktop,
         width: bus.width,
         layout: bus.layout.clone(),
@@ -561,7 +561,7 @@ fn apply_bus(bus: &mut Bus, desk: &DeskBus, name: String, order: u32) {
     };
     bus.balance = api::clamp_balance(desk.balance);
     bus.analyze = desk.analyze;
-    bus.meter_insertion = desk.meter;
+    bus.meter_taps = desk.meter;
     bus.desktop = desk.desktop;
     bus.width = api::clamp_strip_units(desk.width);
     bus.layout = desk.layout.clone();
@@ -1396,7 +1396,7 @@ impl SharedState<'_> {
                         Polarity::FLAT,
                         0.0,
                         false,
-                        Insertion::PostFaderEffects,
+                        api::MeterTaps::DEFAULT,
                         false,
                     )
                 });
@@ -2277,6 +2277,44 @@ mod tests {
         let ports = back.ports().lock();
         assert!(!ports[&off].connected);
         assert!(ports[&on].connected);
+    }
+
+    /// **A strip's meter taps go out as their names and come back as the same
+    /// set**, on ports and buses alike.
+    #[test]
+    fn meter_taps_round_trip_through_a_desk_file() {
+        let taps = api::MeterTaps::of([api::Insertion::PreFader, api::Insertion::PostFader]);
+        let source = desk(&Config::default_desk());
+        let state = source.shared();
+        let ch1 = port_named(&state, "Ch 1");
+        let bus = *state.buses().lock().keys().next().expect("a bus");
+        state.set_port_meter_taps(ch1, taps);
+        state.set_bus_meter_taps(bus, taps);
+
+        let text = state
+            .export_desk(SESSION, &[DeskSection::Strips, DeskSection::Buses])
+            .to_json()
+            .unwrap();
+        let compact: String = text.split_whitespace().collect();
+        assert_eq!(
+            compact.matches(r#""meter":["pre","post"]"#).count(),
+            2,
+            "{text}"
+        );
+
+        let file = DeskFile::from_json(&text).unwrap();
+        let target = desk(&Config::new());
+        let back = target.shared();
+        back.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Strips, DeskSection::Buses],
+            DeskImportMode::Replace,
+            None,
+        );
+
+        assert_eq!(back.ports().lock()[&ch1].meter_taps, taps);
+        assert_eq!(back.buses().lock()[&bus].meter_taps, taps);
     }
 
     /// **A feed off one of a plugin's declared outputs goes out and comes back**:

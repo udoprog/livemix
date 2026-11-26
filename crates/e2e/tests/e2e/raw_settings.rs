@@ -1452,12 +1452,12 @@ pub async fn an_empty_name_is_not_kept_as_a_stored_setting(
     Ok(())
 }
 
-/// The stored row a strip keeps its meter's tap point in, an enum stored as a
+/// The stored row a strip keeps its audio layout in, an enum stored as a
 /// number.
-const METER_KEY: &str = "meter";
+const KIND_KEY: &str = "kind";
 
 /// **A stored flag and a stored choice are set from their typed controls.** The
-/// MIDI flag is a switch and the meter's tap point a list of its stored names;
+/// MIDI flag is a switch and the audio layout a list of its stored names;
 /// each is saved the way a typed payload is, the strip obeys the flag, and what
 /// reads back after a reload is the number the chosen name is stored as.
 #[tracing::instrument(skip_all)]
@@ -1466,7 +1466,7 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
     _: &mut Session,
 ) -> Result<()> {
     let switch = raw_row(PORT_WINDOW, MIDI_KEY, "raw-switch");
-    let choice = raw_row(PORT_WINDOW, METER_KEY, "raw-choice");
+    let choice = raw_row(PORT_WINDOW, KIND_KEY, "raw-choice");
 
     driver.wait_page("page-mix").await?;
     driver.wait_count(PORT_MIDI_METER, 0).await?;
@@ -1500,24 +1500,24 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
 
     driver.find_one_by_xpath(&choice).await?.click().await?;
     driver
-        .find_one_by("[data-test='select-option'][data-choice='pre']")
+        .find_one_by("[data-test='select-option'][data-choice='mono']")
         .await?
         .click()
         .await?;
     driver
-        .wait_until("the choice to read pre", async || {
-            Ok(driver.find_one_by_xpath(&choice).await?.text().await? == "pre")
+        .wait_until("the choice to read mono", async || {
+            Ok(driver.find_one_by_xpath(&choice).await?.text().await? == "mono")
         })
         .await?;
     driver
-        .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-save"))
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, KIND_KEY, "raw-save"))
         .await?
         .click()
         .await?;
     driver
-        .wait_until("the meter row to be saved", async || {
+        .wait_until("the kind row to be saved", async || {
             Ok(!driver
-                .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-save"))
+                .find_one_by_xpath(&raw_row(PORT_WINDOW, KIND_KEY, "raw-save"))
                 .await?
                 .enabled()
                 .await?)
@@ -1537,13 +1537,13 @@ pub async fn a_stored_flag_and_choice_are_set_from_typed_controls(
             == "true"
     );
 
-    as_text(driver, PORT_WINDOW, METER_KEY).await?;
+    as_text(driver, PORT_WINDOW, KIND_KEY).await?;
     let stored = driver
-        .find_one_by_xpath(&raw_row(PORT_WINDOW, METER_KEY, "raw-value"))
+        .find_one_by_xpath(&raw_row(PORT_WINDOW, KIND_KEY, "raw-value"))
         .await?
         .value()
         .await?;
-    ensure!(stored == "1", "pre is stored as 1, read {stored:?}");
+    ensure!(stored == "1", "mono is stored as 1, read {stored:?}");
 
     Ok(())
 }

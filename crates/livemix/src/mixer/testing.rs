@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChainHost, ChainPorts, ChannelMap, Direction, Insertion, Kind, MeterLevels,
-    PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId as ApiPortId, Value,
+    MeterTaps, PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId as ApiPortId, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -446,6 +446,7 @@ struct Controls {
     polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
+    tap_meters: [Arc<AtomicMeter>; Insertion::TAPS],
     arriving: Arc<AtomicMeter>,
     chain_meters: Arc<AtomicChainMeters>,
     spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
@@ -1311,6 +1312,23 @@ impl Rig {
         let cell = &self.controls(target).spectra[insertion.tap_index()];
         let (channels, bands, _) = cell.extend_into(&mut out);
         (out, channels, bands)
+    }
+
+    /// Meter a target at `taps`, as picking them on its strip does.
+    pub fn set_meter_taps(&mut self, target: Target, taps: MeterTaps) {
+        let controls = self.controls(target);
+        let meter = controls.meter.clone();
+        let spectra = controls.spectra.clone();
+        let cells = controls.tap_meters.clone();
+        let analysis = self.analysis_of(target);
+        let analyze = analysis.configured;
+        analysis.attach(&meter, &spectra, taps, analyze);
+        analysis.attach_taps(&cells);
+    }
+
+    /// What a target's meter at one tap last published.
+    pub fn tap_meter(&self, target: Target, at: Insertion) -> MeterLevels {
+        self.controls(target).tap_meters[at.tap_index()].load()
     }
 
     fn analysis_of(&mut self, target: Target) -> &mut Analysis {
@@ -2233,12 +2251,7 @@ impl Builder {
                 Target::Output(i) => &mut mixer.outputs[outputs[*i].slot].analysis,
             };
 
-            analysis.attach(
-                &controls.meter,
-                &controls.spectra,
-                Insertion::PostFaderEffects,
-                true,
-            );
+            analysis.attach(&controls.meter, &controls.spectra, MeterTaps::DEFAULT, true);
         }
 
         for (index, (target, insertion)) in self.plugins.iter().enumerate() {
@@ -2380,7 +2393,7 @@ fn attach_input(
     d.polarity.attach(&polarity, Polarity::FLAT, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
-        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, MeterTaps::DEFAULT, false);
     let arriving = AtomicMeter::shared(MeterLevels::default());
     d.analysis.attach_arriving(&arriving);
     d.dry.reserve_limit();
@@ -2390,6 +2403,7 @@ fn attach_input(
     d.inserts.attach_meters(&chain_meters);
 
     Controls {
+        tap_meters: std::array::from_fn(|_| AtomicMeter::shared(MeterLevels::default())),
         slot,
         channels,
         state,
@@ -2429,7 +2443,7 @@ fn attach_output(
     d.output_gain.attach(&trim, 1.0, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
-        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, MeterTaps::DEFAULT, false);
     let arriving = AtomicMeter::shared(MeterLevels::default());
     d.analysis.attach_arriving(&arriving);
 
@@ -2437,6 +2451,7 @@ fn attach_output(
     d.inserts.attach_meters(&chain_meters);
 
     Controls {
+        tap_meters: std::array::from_fn(|_| AtomicMeter::shared(MeterLevels::default())),
         slot,
         channels,
         state,
@@ -2489,7 +2504,7 @@ fn attach_bus(
     bus.dynamics.attach(&state, State::default(), true);
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis
-        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, MeterTaps::DEFAULT, false);
     let arriving = AtomicMeter::shared(MeterLevels::default());
     bus.analysis.attach_arriving(&arriving);
 
@@ -2497,6 +2512,7 @@ fn attach_bus(
     bus.inserts.attach_meters(&chain_meters);
 
     Controls {
+        tap_meters: std::array::from_fn(|_| AtomicMeter::shared(MeterLevels::default())),
         slot: index,
         channels: kind.channels(),
         state,
@@ -2530,7 +2546,12 @@ fn attach_route(
     link.channels = channels;
     link.dynamics.attach(&state, State::default(), true);
     link.balance.attach(&balance, 0.0, true);
-    link.analysis.attach(&meter, &spectra, insertion, false);
+    link.analysis.attach(
+        &meter,
+        &spectra,
+        MeterTaps::single(insertion.to_tap()),
+        false,
+    );
 }
 
 fn attach_send(

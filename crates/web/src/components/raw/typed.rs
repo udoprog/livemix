@@ -223,9 +223,13 @@ mod tests {
             Some(Control::Switch)
         );
         assert!(matches!(
-            typed(&schema, ConfigField::Meter).map(|typed| typed.control),
+            typed(&schema, ConfigField::Kind).map(|typed| typed.control),
             Some(Control::Choice(_))
         ));
+        assert!(
+            typed(&schema, ConfigField::Meter).is_some_and(|typed| typed.control.is_form()),
+            "the meter taps are a list, drawn as a form"
+        );
 
         let link = api::graph_link_key(api::GraphLinkId::new(1));
         let ty = schema

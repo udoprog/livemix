@@ -62,7 +62,7 @@ impl SpectrumSampler {
                     &mut self.frame,
                     target,
                     &requested,
-                    p.analyze.then_some(p.meter_insertion),
+                    p.analyze.then_some(p.meter_taps.primary()),
                     &p.spectra,
                 );
             }
@@ -78,7 +78,7 @@ impl SpectrumSampler {
                     &mut self.frame,
                     target,
                     &requested,
-                    b.analyze.then_some(b.meter_insertion),
+                    b.analyze.then_some(b.meter_taps.primary()),
                     &b.spectra,
                 );
 

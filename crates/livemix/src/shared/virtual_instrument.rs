@@ -808,7 +808,7 @@ mod tests {
             mute: false,
             solo: false,
             analyze: false,
-            meter: api::Insertion::PostFaderEffects,
+            meter: api::MeterTaps::DEFAULT,
             monitor: false,
             connected: true,
             disconnectable: false,

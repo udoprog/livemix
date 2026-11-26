@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use api::{Insertion, MAX_CHANNELS, MeterLevels};
+use api::{Insertion, MAX_CHANNELS, MeterLevels, MeterTaps};
 
 use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
@@ -345,19 +345,25 @@ pub(crate) struct SpectrumTap {
 
 /// Peak metering and optional frequency-domain analysis of a single signal.
 ///
+/// The signal is metered at each of the taps in `meter`, one reading per tap.
+/// `meter_cell` carries the reading of [`MeterTaps::primary`], which is what a
+/// strip's single meter, its controllers and its analyzer read; `tap_cells`
+/// carry every selected tap's own reading where the strip shows them.
+///
 /// `midi_message` holds rather than decays: a level says how loud something is
 /// now, where a message says what was last played, and that stays true until
 /// something else is played.
 #[derive(Default, Clone)]
 pub(crate) struct Analysis {
-    pub(crate) meters: [PeakMeter; MAX_CHANNELS],
+    pub(crate) meters: [[PeakMeter; MAX_CHANNELS]; Insertion::TAPS],
     pub(crate) midi: PeakMeter,
     pub(crate) midi_message: api::MeterMessage,
     pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
+    pub(crate) tap_cells: Option<[Arc<AtomicMeter>; Insertion::TAPS]>,
     /// What arrives at the strip, before trim, effects, fader or mute.
     pub(crate) arriving: [PeakMeter; MAX_CHANNELS],
     pub(crate) arriving_cell: Option<Arc<AtomicMeter>>,
-    pub(crate) insertion: Insertion,
+    pub(crate) meter: MeterTaps,
     pub(crate) configured: bool,
     pub(crate) channels: usize,
     pub(crate) taps: [Option<SpectrumTap>; Insertion::TAPS],
@@ -470,8 +476,10 @@ impl Analysis {
     pub(crate) fn set_taps(&mut self, wanted: [bool; Insertion::TAPS]) {
         let mut wanted = wanted;
 
-        if self.configured {
-            wanted[self.insertion.tap_index()] = true;
+        if self.configured
+            && let Some(wanted) = wanted.get_mut(self.meter.primary().tap_index())
+        {
+            *wanted = true;
         }
 
         for (index, (tap, wanted)) in self.taps.iter_mut().zip(wanted).enumerate() {
@@ -516,7 +524,7 @@ impl Analysis {
             return;
         }
 
-        for meter in self.meters.iter_mut().chain(&mut self.arriving) {
+        for meter in self.meters.iter_mut().flatten().chain(&mut self.arriving) {
             meter.decay_by(multiplier);
         }
 
@@ -540,10 +548,10 @@ impl Analysis {
         self.meters_at(at) || self.taps[at.tap_index()].is_some()
     }
 
-    /// Whether the *meter* reads the signal at the point `at`.
+    /// Whether a *meter* reads the signal at the point `at`.
     #[inline]
     pub(crate) fn meters_at(&self, at: Insertion) -> bool {
-        self.insertion.tap_index() == at.tap_index()
+        self.meter.contains(at.to_tap())
     }
 
     /// The scale a tap at `at` applies, given the fader `gain` of the signal
@@ -566,7 +574,7 @@ impl Analysis {
         config: &SpectrumConfig,
     ) {
         if self.meters_at(at) {
-            self.feed_meter(channel, block, scale);
+            self.feed_meter(at, channel, block, scale);
         }
 
         let Some(tap) = self.taps[at.tap_index()].as_mut() else {
@@ -583,9 +591,13 @@ impl Analysis {
         }
     }
 
-    /// Fold `block` into the channel's meter, leaving every bank alone.
-    pub(crate) fn feed_meter(&mut self, channel: usize, block: &[f32], scale: f32) {
-        let Some(meter) = self.meters.get_mut(channel) else {
+    /// Fold `block` into the channel's meter at `at`, leaving every bank alone.
+    pub(crate) fn feed_meter(&mut self, at: Insertion, channel: usize, block: &[f32], scale: f32) {
+        let Some(meter) = self
+            .meters
+            .get_mut(at.tap_index())
+            .and_then(|meters| meters.get_mut(channel))
+        else {
             return;
         };
 
@@ -612,12 +624,15 @@ impl Analysis {
     #[inline]
     pub(crate) fn publish(&self) {
         if let Some(cell) = &self.meter_cell {
-            cell.store(MeterLevels {
-                left: self.meters[0].level(),
-                right: self.meters[1].level(),
-                midi: self.midi.level(),
-                message: self.midi_message,
-            });
+            cell.store(self.levels(self.meter.primary()));
+        }
+
+        if let Some(cells) = &self.tap_cells {
+            for at in self.meter.iter() {
+                if let Some(cell) = cells.get(at.tap_index()) {
+                    cell.store(self.levels(at));
+                }
+            }
         }
 
         if let Some(cell) = &self.arriving_cell {
@@ -627,6 +642,23 @@ impl Analysis {
                 midi: self.midi.level(),
                 message: self.midi_message,
             });
+        }
+    }
+
+    /// What the meter at `at` reads.
+    fn levels(&self, at: Insertion) -> MeterLevels {
+        let level = |channel: usize| {
+            self.meters
+                .get(at.tap_index())
+                .and_then(|meters| meters.get(channel))
+                .map_or(0.0, PeakMeter::level)
+        };
+
+        MeterLevels {
+            left: level(0),
+            right: level(1),
+            midi: self.midi.level(),
+            message: self.midi_message,
         }
     }
 
@@ -643,11 +675,18 @@ impl Analysis {
         &mut self,
         meter: &Arc<AtomicMeter>,
         spectra: &[Arc<AtomicSpectrum>; Insertion::TAPS],
-        insertion: Insertion,
+        taps: MeterTaps,
         analyze: bool,
     ) {
         self.meter_cell = Some(meter.clone());
-        self.insertion = insertion;
+
+        for (index, meters) in self.meters.iter_mut().enumerate() {
+            if !taps.contains(Insertion::from_tap_index(index)) {
+                *meters = [PeakMeter::default(); MAX_CHANNELS];
+            }
+        }
+
+        self.meter = taps;
         self.configured = analyze;
 
         for (tap, cell) in self.taps.iter_mut().zip(spectra) {
@@ -662,18 +701,24 @@ impl Analysis {
         self.set_taps(existing);
     }
 
+    /// Adopt the shared cells each selected tap's reading is published to.
+    pub(crate) fn attach_taps(&mut self, cells: &[Arc<AtomicMeter>; Insertion::TAPS]) {
+        self.tap_cells = Some(cells.clone());
+    }
+
     /// Adopt the shared cell what arrives at this strip is published to.
     pub(crate) fn attach_arriving(&mut self, cell: &Arc<AtomicMeter>) {
         self.arriving_cell = Some(cell.clone());
     }
 
     pub(crate) fn clear(&mut self) {
-        self.meters = [PeakMeter::default(); MAX_CHANNELS];
+        self.meters = [[PeakMeter::default(); MAX_CHANNELS]; Insertion::TAPS];
         self.midi = PeakMeter::default();
         self.meter_cell = None;
+        self.tap_cells = None;
         self.arriving = [PeakMeter::default(); MAX_CHANNELS];
         self.arriving_cell = None;
-        self.insertion = Insertion::PostFaderEffects;
+        self.meter = MeterTaps::DEFAULT;
         self.configured = false;
         self.channels = 0;
         self.taps = Default::default();

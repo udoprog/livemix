@@ -252,7 +252,7 @@ pub(crate) fn remove(state: &SharedState<'_>, target: RawTarget, key: ConfigKey)
                 (_, F::Polarity) => state.set_port_polarity(id, Polarity::FLAT),
                 (_, F::Balance) => state.set_port_balance(id, 0.0),
                 (_, F::Analyze) => state.set_port_analyze(id, false),
-                (_, F::Meter) => state.set_port_meter_insertion(id, Insertion::PostFaderEffects),
+                (_, F::Meter) => state.set_port_meter_taps(id, api::MeterTaps::DEFAULT),
                 (_, F::Monitor) => state.set_port_monitor(id, false),
                 (_, F::OutputDelay) => state.set_port_output_delay(id, 0),
                 (_, field) => return reset_fader(state, ControlTarget::Port { id }, field),
@@ -280,7 +280,7 @@ pub(crate) fn remove(state: &SharedState<'_>, target: RawTarget, key: ConfigKey)
                 }
                 (_, F::Balance) => state.set_bus_balance(id, 0.0),
                 (_, F::Analyze) => state.set_bus_analyze(id, false),
-                (_, F::Meter) => state.set_bus_meter_insertion(id, Insertion::PostFaderEffects),
+                (_, F::Meter) => state.set_bus_meter_taps(id, api::MeterTaps::DEFAULT),
                 (_, field) => return reset_fader(state, ControlTarget::Bus { id }, field),
             }
 

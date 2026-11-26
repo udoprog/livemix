@@ -854,7 +854,8 @@ impl Component for Rta {
                     | SampleTarget::PluginIn { .. }
                     | SampleTarget::ChainIn { .. }
                     | SampleTarget::ChainOut { .. }
-                    | SampleTarget::Arriving { .. } => {}
+                    | SampleTarget::Arriving { .. }
+                    | SampleTarget::Tap { .. } => {}
                 }
 
                 return false;
@@ -1747,7 +1748,8 @@ fn target_name(global: &Global, l10n: &Phrases, target: SampleTarget) -> AttrVal
     let target = match target {
         SampleTarget::ChainIn { host }
         | SampleTarget::ChainOut { host }
-        | SampleTarget::Arriving { host } => match host {
+        | SampleTarget::Arriving { host }
+        | SampleTarget::Tap { host, .. } => match host {
             ChainHost::Port { id } => SampleTarget::Port { id },
             ChainHost::Bus { id } => SampleTarget::Bus { id },
         },
@@ -1795,7 +1797,8 @@ fn target_name(global: &Global, l10n: &Phrases, target: SampleTarget) -> AttrVal
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin").into()),
         SampleTarget::ChainIn { .. }
         | SampleTarget::ChainOut { .. }
-        | SampleTarget::Arriving { .. } => l10n.text("rta-unnamed-port").into(),
+        | SampleTarget::Arriving { .. }
+        | SampleTarget::Tap { .. } => l10n.text("rta-unnamed-port").into(),
     }
 }
 

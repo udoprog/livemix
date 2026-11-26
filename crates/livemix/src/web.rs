@@ -2182,7 +2182,7 @@ async fn handler(
             mute: p.state.mute,
             solo: p.state.solo,
             analyze: p.analyze,
-            meter: p.meter_insertion,
+            meter: p.meter_taps,
             monitor: p.monitor,
             record: p.record,
         })
@@ -2320,7 +2320,7 @@ async fn handler(
             balance: bus.balance,
             mute: bus.state.mute,
             solo: bus.state.solo,
-            meter: bus.meter_insertion,
+            meter: bus.meter_taps,
             analyze: bus.analyze,
             record: bus.record,
         })
@@ -2585,7 +2585,7 @@ async fn handler(
                 mute: false,
                 solo: false,
                 analyze: false,
-                meter: api::Insertion::default(),
+                meter: api::MeterTaps::DEFAULT,
                 monitor: false,
                 record: false,
             }))?;
@@ -3035,7 +3035,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_port_meter_insertion(request.port_id, request.meter.to_tap());
+                shared.set_port_meter_taps(request.port_id, request.meter);
 
                 outgoing.write(api::Empty);
             }
@@ -3195,7 +3195,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_bus_meter_insertion(request.bus_id, request.meter.to_tap());
+                shared.set_bus_meter_taps(request.bus_id, request.meter);
 
                 outgoing.write(api::Empty);
             }

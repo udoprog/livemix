@@ -77,7 +77,7 @@ pub struct PortUpdatedEvent {
     pub mute: bool,
     pub solo: bool,
     pub analyze: bool,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
     pub monitor: bool,
     pub record: bool,
 }
@@ -136,7 +136,7 @@ pub struct BusUpdatedEvent {
     pub balance: f32,
     pub mute: bool,
     pub solo: bool,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
     pub analyze: bool,
     pub record: bool,
 }
@@ -1307,18 +1307,20 @@ pub struct SetBusInputAnalyzeRequest {
     pub analyze: bool,
 }
 
-/// Set the pre/post-fader tap point for a port's meter (and its analyzer).
+/// Set the taps a port's meters read. The analyzer reads the one nearest the
+/// output.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPortMeterRequest {
     pub port_id: PortId,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
 }
 
-/// Set the pre/post-fader tap point for a bus's meter (and analyzer).
+/// Set the taps a bus's meters read. The analyzer reads the one nearest the
+/// output.
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusMeterRequest {
     pub bus_id: BusId,
-    pub meter: Insertion,
+    pub meter: MeterTaps,
 }
 
 /// The quietest an input trim can be set to, in decibels.

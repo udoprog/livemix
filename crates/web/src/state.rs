@@ -5521,7 +5521,10 @@ impl Global {
 
         self.send(
             Message::UpdatingPort,
-            api::SetPortMeterRequest { port_id, meter },
+            api::SetPortMeterRequest {
+                port_id,
+                meter: api::MeterTaps::single(meter),
+            },
         );
     }
 
@@ -5540,7 +5543,10 @@ impl Global {
 
         self.send(
             Message::UpdatingBus,
-            api::SetBusMeterRequest { bus_id, meter },
+            api::SetBusMeterRequest {
+                bus_id,
+                meter: api::MeterTaps::single(meter),
+            },
         );
     }
 
