@@ -4,7 +4,7 @@ use core::fmt;
 
 use api::{
     BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
-    Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
+    Direction, Insertion, MeterTaps, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
 use sockel::{Align, Gap, Justify, cluster, stack};
 use yew::prelude::*;
@@ -15,8 +15,8 @@ use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, Place, Places, PluginPicker, Readout,
     Rotary, SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig,
-    StripTemplates, StripWidget, TapSelect, TemplateView, ValueField, block_row, block_row_of,
-    channel_name, menu_row, menu_row_middle,
+    StripTemplates, StripWidget, TapSelect, TapSetSelect, TemplateView, ValueField, block_row,
+    block_row_of, channel_name, menu_row, menu_row_middle,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -458,6 +458,7 @@ pub(crate) enum Msg {
     ResizeMove(i32, f64),
     ResizeRelease,
     SetMeter(Insertion),
+    SetMeters(MeterTaps),
     OpenConfig,
     ToggleWatch,
     Go(Place),
@@ -555,8 +556,10 @@ struct Look {
     midi_meter: bool,
     fader: Option<state::Fader>,
     analyze: bool,
+    /// A send's single meter tap.
     meter: Option<Insertion>,
-    meter_effects: bool,
+    /// The taps a port or bus strip meters at, one meter each.
+    meters: Option<MeterTaps>,
     source: Option<Insertion>,
     trim: Option<f32>,
     /// An output port's gain on the way to its device. It shares the trim's
@@ -687,8 +690,8 @@ impl Look {
                     midi_meter: carries.events,
                     fader: Some(port.fader),
                     analyze: port.analyze,
-                    meter: Some(port.meter),
-                    meter_effects: true,
+                    meter: None,
+                    meters: Some(port.meter),
                     trim: matches!(direction, Direction::Input).then_some(port.trim),
                     output_gain: matches!(direction, Direction::Output).then_some(port.output_gain),
                     polarity: matches!(direction, Direction::Input).then_some(port.polarity),
@@ -742,7 +745,7 @@ impl Look {
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
-                    meter_effects: false,
+                    meters: None,
                     source: Some(state.insertion),
                     trim: None,
                     output_gain: None,
@@ -782,8 +785,8 @@ impl Look {
                     midi_meter: carries.events,
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
-                    meter: Some(bus.meter),
-                    meter_effects: true,
+                    meter: None,
+                    meters: Some(bus.meter),
                     source: None,
                     trim: None,
                     output_gain: None,
@@ -822,7 +825,7 @@ impl Look {
                     fader: Some(dca.fader),
                     analyze: false,
                     meter: None,
-                    meter_effects: false,
+                    meters: None,
                     source: None,
                     trim: None,
                     output_gain: None,
@@ -878,7 +881,7 @@ impl Look {
                     fader: Some(fader),
                     analyze: false,
                     meter: None,
-                    meter_effects: false,
+                    meters: None,
                     source: None,
                     trim: None,
                     output_gain: None,
@@ -930,7 +933,7 @@ impl Look {
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,
-                    meter_effects: false,
+                    meters: None,
                     source: Some(from.direct_insertion(to_id)),
                     trim: None,
                     output_gain: None,
@@ -1077,6 +1080,7 @@ struct Presses {
     menu: Callback<MouseEvent>,
     close_menu: Callback<()>,
     set_meter: Callback<Insertion>,
+    set_meters: Callback<MeterTaps>,
     set_source: Callback<Insertion>,
     drag_start: Callback<DragEvent>,
     drag_end: Callback<DragEvent>,
@@ -1120,6 +1124,7 @@ impl Presses {
             }),
             close_menu: link.callback(|()| Msg::OpenMenu(false)),
             set_meter: link.callback(Msg::SetMeter),
+            set_meters: link.callback(Msg::SetMeters),
             set_source: link.callback(Msg::SetSource),
             drag_start: link.callback(|e: DragEvent| {
                 if let Some(transfer) = e.data_transfer() {
@@ -1539,13 +1544,20 @@ impl Component for Strip {
                 false
             }
             Msg::SetMeter(meter) => {
+                if let StripTarget::Send(bus_id, port) = target {
+                    self.global.set_bus_input_meter(bus_id, port, meter);
+                }
+
+                false
+            }
+            Msg::SetMeters(meters) => {
                 match target {
-                    StripTarget::Port(_, port_id) => self.global.set_port_meter(port_id, meter),
-                    StripTarget::Send(bus_id, port) => {
-                        self.global.set_bus_input_meter(bus_id, port, meter)
-                    }
-                    StripTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
+                    StripTarget::Port(_, port_id) => self.global.set_port_meter(port_id, meters),
+                    StripTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meters),
+                    StripTarget::Send(..)
+                    | StripTarget::Dca(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => {}
                 }
 
                 false
@@ -2247,11 +2259,25 @@ impl Component for Strip {
             }
         };
 
-        let meter = look.meter.map(|meter| {
-            html! {
+        let meter_effects = look.meters.is_some();
+
+        let meter = match (look.meters, look.meter) {
+            (Some(meters), _) => Some(html! {
+                <TapSetSelect
+                    current={meters}
+                    prompt={tap_prompt.clone()}
+                    menu_headed=false
+                    disabled={!usable}
+                    address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
+                    test="meter-tap"
+                    class={class::MENU_SELECT}
+                    soft=false
+                    onchange={presses.set_meters.clone()} />
+            }),
+            (None, Some(meter)) => Some(html! {
                 <TapSelect
                     current={meter}
-                    effects={look.meter_effects}
+                    effects=false
                     prompt={tap_prompt.clone()}
                     menu_headed=false
                     disabled={!usable}
@@ -2260,8 +2286,9 @@ impl Component for Strip {
                     class={class::MENU_SELECT}
                     soft=false
                     onchange={presses.set_meter.clone()} />
-            }
-        });
+            }),
+            (None, None) => None,
+        };
 
         let source = look.source.map(|source| {
             html! {
@@ -2278,24 +2305,37 @@ impl Component for Strip {
         });
 
         let rail_taps = look.source.map(|source| {
-            let meter = look.meter.map(|meter| {
-                html! {
+            let address = ControlAddress::Strip {
+                strip: target.strip(),
+                control: StripControl::Tap,
+            };
+
+            let meter = match (look.meters, look.meter) {
+                (Some(meters), _) => Some(html! {
+                    <TapSetSelect
+                        current={meters}
+                        prompt={tap_prompt.clone()}
+                        help={self.l10n.text("config-meter-hint-effects")}
+                        disabled={!usable}
+                        {address}
+                        purpose={class::METER_TAP}
+                        block_test="meter-tap"
+                        onchange={presses.set_meters.clone()} />
+                }),
+                (None, Some(meter)) => Some(html! {
                     <TapSelect
                         current={meter}
-                        effects={look.meter_effects}
+                        effects=false
                         prompt={tap_prompt.clone()}
-                        help={self.l10n.text(if look.meter_effects {
-                            "config-meter-hint-effects"
-                        } else {
-                            "config-meter-hint"
-                        })}
+                        help={self.l10n.text("config-meter-hint")}
                         disabled={!usable}
-                        address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
+                        {address}
                         purpose={class::METER_TAP}
                         block_test="meter-tap"
                         onchange={presses.set_meter.clone()} />
-                }
-            });
+                }),
+                (None, None) => None,
+            };
 
             html! {
                 <block-row class={classes!(class::SEGMENTED, class::MENU_ROW)}>
@@ -2921,16 +2961,54 @@ impl Component for Strip {
             None
         };
 
+        // Several taps are drawn a meter each, in signal order; one is drawn as
+        // the strip's own meter.
+        let taps = match (target.host(), look.meters) {
+            (Some(host), Some(meters)) if meters.iter().nth(1).is_some() => {
+                meters.iter().map(|tap| (host, tap)).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        let extra_taps = if look.audio_meter {
+            taps.len().saturating_sub(1)
+        } else {
+            0
+        };
+
         let controls = html! {
             <controls>
-                <meters class={classes!((look.channels < 2).then_some(class::MONO))}>
-                    if look.audio_meter {
+                <meters class={classes!(
+                    (look.channels < 2 && taps.is_empty()).then_some(class::MONO),
+                    (!taps.is_empty()).then_some(class::TAPS),
+                )}>
+                    if look.audio_meter && taps.is_empty() {
                         { for (0..look.channels.max(1)).map(|channel| html! {
                             <Meter
                                 sample_source={target.sample()}
                                 channel={channel}
                                 midi=false
                                 class={classes!((!signal).then_some(class::UNAVAILABLE))} />
+                        }) }
+                    }
+
+                    if look.audio_meter {
+                        { for taps.iter().map(|&(host, tap)| html! {
+                            <meter-tap
+                                key={tap.short()}
+                                class={classes!((look.channels < 2).then_some(class::MONO))}
+                                title={self.l10n.text(tap.label())}
+                                data-test="meter-tap-group"
+                                data-tap={tap.short()}
+                            >
+                                { for (0..look.channels.max(1)).map(|channel| html! {
+                                    <Meter
+                                        sample_source={SampleSource::Tap(host, tap)}
+                                        channel={channel}
+                                        midi=false
+                                        class={classes!((!signal).then_some(class::UNAVAILABLE))} />
+                                }) }
+                                <span class={classes!(class::TAP, class::METER_TAP_LABEL, format!("livemix-{}", tap.short()))} />
+                            </meter-tap>
                         }) }
                     }
 
@@ -3047,7 +3125,7 @@ impl Component for Strip {
                 || rules.is_some();
             let mixers = receives.is_some() || sends.is_some();
 
-            let meter_hint = self.l10n.text(if look.meter_effects {
+            let meter_hint = self.l10n.text(if meter_effects {
                 "config-meter-hint-effects"
             } else {
                 "config-meter-hint"
@@ -3127,7 +3205,7 @@ impl Component for Strip {
                 data-target-type={target.kind()}
                 data-signal={notes_only.then_some("midi")}
                 data-units={look.width.to_string()}
-                style={format!("--strip-units: {};", look.width)}
+                style={format!("--strip-units: {}; --strip-taps: {extra_taps};", look.width)}
                 class={classes}
                 {ondragover}
                 {ondrop}

@@ -209,6 +209,8 @@ $vertical-header-max: 12em;
 $channel-max: 16em;
 $strip-unit: 32px;
 $strip-width: $strip-unit * 2;
+$strip-tap-width: calc(#{$meter-width} * 2 + #{$text-gap-xs} + #{$text-gap-sm});
+$strip-span: calc(var(--strip-units, 2) * #{$strip-unit} + var(--strip-taps, 0) * #{$strip-tap-width});
 $group-title-width-max: 12rem;
 $tracks-head-width: 16rem;
 $tracks-head-share: 50%;

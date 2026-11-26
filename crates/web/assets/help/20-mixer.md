@@ -65,7 +65,10 @@ routing
 ## Input levels
 
 A strip's meter reads where its **Meter tap** setting says, after the fader by
-default, so a muted or faded down strip shows nothing. To check that something
+default, so a muted or faded down strip shows nothing. An input, output or bus
+strip can tick several taps to show a meter for each, side by side in signal
+order with the tap's glyph beneath; the analyzer and controller meters read the
+last of them. A send's meter has one tap. To check that something
 is still reaching it, open **Input levels** from the windows menu. It lists
 every input, bus and output with a meter of what arrives there, before trim,
 effects, fader and mute, and says which strips are muted.

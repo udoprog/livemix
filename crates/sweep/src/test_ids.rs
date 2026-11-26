@@ -22,10 +22,16 @@ use crate::sources;
 const SHARED: &[(&str, &[&str], &str)] = &[
     (
         "select-option",
-        &["src/components/choice_bar.rs", "src/components/select.rs"],
+        &[
+            "src/components/choice_bar.rs",
+            "src/components/select.rs",
+            "src/components/tap_select.rs",
+        ],
         "a ChoiceBar is a Select with its answers standing on the row, and each \
          answer stays a select-option carrying its Choice::key so that a test \
-         presses one exactly as it presses the other (see ChoiceBar's own doc)",
+         presses one exactly as it presses the other (see ChoiceBar's own doc); \
+         a TapSetSelect's ticks are the same tap picker's answers, ticked rather \
+         than picked",
     ),
     (
         "mute",

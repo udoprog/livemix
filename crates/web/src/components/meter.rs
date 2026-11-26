@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{BusId, ChainHost, PluginId, PortId, SampleTarget, ValueExt};
+use api::{BusId, ChainHost, Insertion, PluginId, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
 
 use yew::prelude::*;
@@ -111,6 +111,8 @@ pub(crate) enum SampleSource {
     PluginIn(ChainHost, PluginId, u8),
     ChainIn(ChainHost),
     ChainOut(ChainHost),
+    /// One of the taps a port or bus strip meters at.
+    Tap(ChainHost, Insertion),
 }
 
 impl SampleSource {
@@ -130,6 +132,7 @@ impl SampleSource {
             }
             SampleSource::ChainIn(host) => Some(SampleTarget::ChainIn { host }),
             SampleSource::ChainOut(host) => Some(SampleTarget::ChainOut { host }),
+            SampleSource::Tap(host, at) => Some(SampleTarget::Tap { host, at }),
         }
     }
 }

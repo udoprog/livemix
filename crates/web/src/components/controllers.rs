@@ -1244,7 +1244,7 @@ mod tests {
             style: Style::default(),
             controllers: Vec::new(),
             analyze: false,
-            meter: Insertion::PostFaderEffects,
+            meter: api::MeterTaps::single(Insertion::PostFaderEffects),
             trim: 1.0,
             output_gain: 1.0,
             output_delay: 0,

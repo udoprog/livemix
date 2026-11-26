@@ -200,6 +200,37 @@ meters {
     gap: $text-gap-xs;
 }
 
+meter-tap {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: $text-gap-xs;
+
+    > .livemix-meter {
+        top: $fader-inset;
+        height: 100% - $fader-inset * 2;
+    }
+
+    &.livemix-mono > .livemix-meter {
+        width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
+    }
+}
+
+.livemix-meter-tap-label {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    translate: -50% 0;
+    width: 100%;
+    height: auto;
+    max-height: $fader-inset;
+}
+
+meters.livemix-taps {
+    gap: $text-gap-sm;
+}
+
 fader {
     flex: 1 1 auto;
     position: relative;

@@ -1037,7 +1037,7 @@ impl Raw {
                 }
             }
             ConfigField::Meter => {
-                if let Some(meter) = value.and_then(insertion_of) {
+                if let Some(meter) = value.as_ref().and_then(api::MeterTaps::from_value) {
                     self.global.set_port_meter(id, meter);
                 }
             }
@@ -1105,7 +1105,7 @@ impl Raw {
                 }
             }
             ConfigField::Meter => {
-                if let Some(meter) = value.and_then(insertion_of) {
+                if let Some(meter) = value.as_ref().and_then(api::MeterTaps::from_value) {
                     self.global.set_bus_meter(id, meter);
                 }
             }
@@ -1900,7 +1900,7 @@ mod tests {
                 style: api::Style::default(),
                 controllers: Vec::new(),
                 analyze: false,
-                meter: Insertion::PostFaderEffects,
+                meter: api::MeterTaps::single(Insertion::PostFaderEffects),
                 trim: 1.0,
                 output_gain: 1.0,
                 output_delay: 0,

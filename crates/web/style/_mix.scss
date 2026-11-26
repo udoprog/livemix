@@ -76,7 +76,7 @@ strip {
     font-size: $font-size-detail;
     border-radius: $border-radius;
 
-    width: calc(var(--strip-units, 2) * #{$strip-unit});
+    width: $strip-span;
 
     > channel {
         justify-content: safe center;
@@ -103,7 +103,7 @@ strip {
         font-size: $font-size-menu;
         font-weight: 500;
 
-        --drift-x: min(0px, calc(var(--strip-units, 2) * #{$strip-unit} - #{$padding * 2} - 100%));
+        --drift-x: min(0px, calc(#{$strip-span} - #{$padding * 2} - 100%));
 
         animation: name-drift 8s ease-in-out infinite alternate;
     }

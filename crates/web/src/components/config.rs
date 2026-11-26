@@ -16,8 +16,8 @@ use crate::components::{
     BarHost, Block, Boundary, Channel, ChannelSelect, Choice, DcaConnect, Dcas, FIRST_VIEW,
     Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
     NameColour, Note, Number, NumberField, ProtocolSelect, RelatedItem, RelatedToolbar,
-    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle,
-    TrackPlayback, TrackSource, Wired, boundary_widths, capture_offers, channel_name,
+    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TapSetSelect, TemplateView,
+    Toggle, TrackPlayback, TrackSource, Wired, boundary_widths, capture_offers, channel_name,
     channel_short_name, controllers, form, nodes, player_feed_past_tap, strip, strip_source_name,
 };
 use crate::ctx::link_ctx;
@@ -85,6 +85,7 @@ pub(crate) enum Msg {
     /// [`Self::related`].
     ShowFeeding(Feeding),
     SetMeter(Insertion),
+    SetMeters(api::MeterTaps),
     SetInsertion(Insertion),
     SetTrim(i32),
     SetOutputGain(i32),
@@ -286,16 +287,17 @@ impl Component for Config {
                 _ => false,
             },
             Msg::SetMeter(meter) => {
+                if let ConfigTarget::BusInput(bus_id, from_port) = ctx.props().target {
+                    self.global.set_bus_input_meter(bus_id, from_port, meter);
+                }
+
+                false
+            }
+            Msg::SetMeters(meters) => {
                 match ctx.props().target {
-                    ConfigTarget::Port(port_id) => self.global.set_port_meter(port_id, meter),
-                    ConfigTarget::BusInput(bus_id, from_port) => {
-                        self.global.set_bus_input_meter(bus_id, from_port, meter)
-                    }
-                    ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    ConfigTarget::Dca(..)
-                    | ConfigTarget::Controller(..)
-                    | ConfigTarget::Node(..)
-                    | ConfigTarget::Track(..) => (),
+                    ConfigTarget::Port(port_id) => self.global.set_port_meter(port_id, meters),
+                    ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meters),
+                    _ => (),
                 }
 
                 false
@@ -647,7 +649,7 @@ impl Component for Config {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let Current {
             meter,
-            meter_effects,
+            meters,
             insertion,
             trim,
             output_gain,
@@ -830,29 +832,42 @@ impl Component for Config {
             )
         });
 
-        let meter_field = meter.map(|meter| {
-            let hint = self.l10n.text(if meter_effects {
-                "config-meter-hint-effects"
-            } else {
-                "config-meter-hint"
-            });
-
-            self.setting(
-                "config-meter",
-                hint.into(),
-                html! {
-                    <TapSelect
-                        current={meter}
-                        effects={meter_effects}
-                        prompt={self.l10n.text("config-meter")}
-                        test="config-meter"
-                        disabled={!usable}
-                        onchange={on_meter} />
-                },
-                ctx.link()
-                    .callback(|()| Msg::SetMeter(Insertion::PostFaderEffects)),
+        let meter_field = if let Some(meters) = meters {
+            Some(
+                self.setting(
+                    "config-meter",
+                    self.l10n.text("config-meter-hint-effects").into(),
+                    html! {
+                        <TapSetSelect
+                            current={meters}
+                            prompt={self.l10n.text("config-meter")}
+                            test="config-meter"
+                            disabled={!usable}
+                            onchange={ctx.link().callback(Msg::SetMeters)} />
+                    },
+                    ctx.link()
+                        .callback(|()| Msg::SetMeters(api::MeterTaps::DEFAULT)),
+                ),
             )
-        });
+        } else {
+            meter.map(|meter| {
+                self.setting(
+                    "config-meter",
+                    self.l10n.text("config-meter-hint").into(),
+                    html! {
+                        <TapSelect
+                            current={meter}
+                            effects=false
+                            prompt={self.l10n.text("config-meter")}
+                            test="config-meter"
+                            disabled={!usable}
+                            onchange={on_meter.clone()} />
+                    },
+                    ctx.link()
+                        .callback(|()| Msg::SetMeter(Insertion::PostFaderEffects)),
+                )
+            })
+        };
 
         let signal_fields = (meter_field.is_some()
             || trim_field.is_some()
@@ -2796,7 +2811,7 @@ impl Config {
 /// picker on the same reading, and this dialog is the second door to it.
 struct Current {
     meter: Option<Insertion>,
-    meter_effects: bool,
+    meters: Option<api::MeterTaps>,
     insertion: Option<Insertion>,
     trim: Option<f32>,
     /// An output port's gain on the way to its device, where this is one.
@@ -2823,8 +2838,8 @@ impl Config {
 
                 let Some(p) = ports.get(&port_id) else {
                     return Current {
-                        meter: Some(Insertion::PostFaderEffects),
-                        meter_effects: true,
+                        meter: None,
+                        meters: Some(api::MeterTaps::DEFAULT),
                         insertion: None,
                         trim: None,
                         output_gain: None,
@@ -2842,8 +2857,8 @@ impl Config {
                 let direction = p.direction;
 
                 Current {
-                    meter: Some(p.meter),
-                    meter_effects: true,
+                    meter: None,
+                    meters: Some(p.meter),
                     insertion: None,
                     trim: matches!(direction, Direction::Input).then_some(p.trim),
                     output_gain: matches!(direction, Direction::Output).then_some(p.output_gain),
@@ -2864,7 +2879,7 @@ impl Config {
 
                 Current {
                     meter: Some(bi.map(|l| l.meter).unwrap_or(Insertion::PostFaderEffects)),
-                    meter_effects: false,
+                    meters: None,
                     insertion: Some(
                         bi.map(|l| l.insertion)
                             .unwrap_or(Insertion::PostFaderEffects),
@@ -2896,8 +2911,8 @@ impl Config {
                 let b = buses.get(&bus_id);
 
                 Current {
-                    meter: Some(b.map(|b| b.meter).unwrap_or(Insertion::PostFaderEffects)),
-                    meter_effects: true,
+                    meter: None,
+                    meters: Some(b.map(|b| b.meter).unwrap_or_default()),
                     insertion: None,
                     trim: None,
                     output_gain: None,
@@ -2917,7 +2932,7 @@ impl Config {
 
                 Current {
                     meter: None,
-                    meter_effects: false,
+                    meters: None,
                     insertion: None,
                     trim: None,
                     output_gain: None,
@@ -2932,7 +2947,7 @@ impl Config {
             ConfigTarget::Controller(..) | ConfigTarget::Node(..) | ConfigTarget::Track(..) => {
                 Current {
                     meter: None,
-                    meter_effects: false,
+                    meters: None,
                     insertion: None,
                     trim: None,
                     output_gain: None,

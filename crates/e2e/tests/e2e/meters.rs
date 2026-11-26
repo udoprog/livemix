@@ -439,3 +439,71 @@ pub async fn input_levels_lists_every_strip_and_says_which_is_muted(
     driver.wait_count(LEVELS_MUTED, 0).await?;
     Ok(())
 }
+
+/// **Ticking a second meter tap draws a meter for each, and unticking it goes
+/// back to the one.** The last tap left cannot be unticked.
+#[tracing::instrument(skip_all)]
+pub async fn ticking_two_meter_taps_draws_two_meters(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const METER_TAP: &str = "menu [data-test='meter-tap']";
+    const TAPS: &str = "menu [role='menuitemcheckbox'][data-test='select-option']";
+    const TICKED: &str =
+        "menu [role='menuitemcheckbox'][data-test='select-option'][aria-checked='true']";
+    const UNTICKED: &str =
+        "menu [role='menuitemcheckbox'][data-test='select-option'][aria-checked='false']";
+    const GROUPS: &str = "strip[data-target-type='port'] meters meter-tap";
+    const FADER: &str = "strip[data-target-type='port'] fader";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(GROUPS, 0).await?;
+    let single = driver
+        .find_one_by(FADER)
+        .await?
+        .prop("offsetWidth")
+        .await?
+        .parse::<f64>()?;
+
+    driver.context_press_nth(PORT_MENU, 0).await?;
+    driver.press_nth(METER_TAP, 0).await?;
+    driver.wait_count(TAPS, 4).await?;
+    driver.wait_count(TICKED, 1).await?;
+    driver
+        .wait_count(&format!("{TICKED}[aria-disabled='true']"), 1)
+        .await?;
+
+    driver.press_nth(UNTICKED, 0).await?;
+    driver.wait_count(TICKED, 2).await?;
+    driver.wait_count(GROUPS, 2).await?;
+    driver
+        .wait_count(&format!("{GROUPS}[data-tap='pre']"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{GROUPS}[data-tap='post-fx']"), 1)
+        .await?;
+    let both = driver
+        .find_one_by(FADER)
+        .await?
+        .prop("offsetWidth")
+        .await?
+        .parse::<f64>()?;
+    ensure!(
+        (both - single).abs() < 1.0,
+        "the fader shrinks with two taps: {both}px against {single}px"
+    );
+
+    driver.press_nth(TICKED, 0).await?;
+    driver.wait_count(TICKED, 1).await?;
+    driver.wait_count(GROUPS, 0).await?;
+    driver.wait_count(STRIP_BARS, 2).await?;
+
+    Ok(())
+}

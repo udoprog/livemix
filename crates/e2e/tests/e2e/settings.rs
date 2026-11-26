@@ -1244,12 +1244,15 @@ pub async fn the_edit_window_draws_the_same_tap_button(
     driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
 
     driver.press_nth(TAP_POINT_OTHER, 0).await?;
+    driver.wait_count(TAP_POINT_ACTIVE, 2).await?;
+    driver.close_menu().await?;
     driver.wait_count(TAP_POINTS, 0).await?;
 
     driver
-        .wait_until("the meter's tap button to name the new point", async || {
-            Ok(driver.find_one_by(CONFIG_METER).await?.text().await? != before)
-        })
+        .wait_until(
+            "the meter's tap button to name the added point",
+            async || Ok(driver.find_one_by(CONFIG_METER).await?.text().await? != before),
+        )
         .await?;
 
     const LAYOUT: &str = "[data-test='kind']";

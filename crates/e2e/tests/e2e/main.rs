@@ -842,6 +842,7 @@ e2e::harness! {
         a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_level,
         a_channel_of_notes_stands_its_rows_where_its_neighbours_do,
         input_levels_lists_every_strip_and_says_which_is_muted,
+        ticking_two_meter_taps_draws_two_meters,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

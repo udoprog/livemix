@@ -190,7 +190,7 @@ mod inspector;
 pub(crate) use self::inspector::Inspector;
 
 mod config;
-pub(crate) use self::config::{Config, ConfigTarget, insertion_choices, tap_glyph};
+pub(crate) use self::config::{Config, ConfigTarget, insertion_choices, menu_tap_glyph, tap_glyph};
 
 mod clock;
 pub(crate) use self::clock::ToolbarClock;
@@ -307,7 +307,7 @@ mod track_source;
 pub(crate) use self::track_source::TrackSource;
 
 mod tap_select;
-pub(crate) use self::tap_select::TapSelect;
+pub(crate) use self::tap_select::{TapSelect, TapSetSelect};
 
 mod strip_select;
 pub(crate) use self::strip_select::{feed_choices, player_choices, source_choices};

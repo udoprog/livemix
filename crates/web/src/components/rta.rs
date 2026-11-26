@@ -991,7 +991,7 @@ impl Component for Rta {
                 if p.analyze {
                     targets.push((
                         SampleTarget::Port { id: p.id },
-                        p.meter,
+                        p.meter.primary(),
                         AttrValue::from(p.name.clone()),
                     ));
                 }
@@ -1001,7 +1001,7 @@ impl Component for Rta {
                 if b.analyze {
                     targets.push((
                         SampleTarget::Bus { id: b.id },
-                        b.meter,
+                        b.meter.primary(),
                         AttrValue::from(b.name.clone()),
                     ));
                 }

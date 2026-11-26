@@ -278,7 +278,7 @@ pub(crate) struct Bus {
     /// [`Bus::capabilities`] - see [`Carries`].
     pub(crate) carries: Carries,
     pub(crate) analyze: bool,
-    pub(crate) meter: Insertion,
+    pub(crate) meter: api::MeterTaps,
     pub(crate) balance: f32,
     pub(crate) fader: Fader,
     pub(crate) record: bool,
@@ -745,7 +745,7 @@ pub(crate) struct Port {
     /// is reached through.
     pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) analyze: bool,
-    pub(crate) meter: Insertion,
+    pub(crate) meter: api::MeterTaps,
     pub(crate) trim: f32,
     /// What an output port trims by on its way to the device, once the strip's
     /// effects have run. Unity on a port nobody has trimmed.
@@ -5506,9 +5506,9 @@ impl Global {
         );
     }
 
-    /// Where a port's meter taps its signal.
+    /// Where a port's meters tap its signal.
     #[inline]
-    pub(crate) fn set_port_meter(&self, port_id: PortId, meter: Insertion) {
+    pub(crate) fn set_port_meter(&self, port_id: PortId, meter: api::MeterTaps) {
         let changed = self
             .ports()
             .borrow_mut()
@@ -5521,16 +5521,13 @@ impl Global {
 
         self.send(
             Message::UpdatingPort,
-            api::SetPortMeterRequest {
-                port_id,
-                meter: api::MeterTaps::single(meter),
-            },
+            api::SetPortMeterRequest { port_id, meter },
         );
     }
 
-    /// Where a bus's meter taps its signal.
+    /// Where a bus's meters tap its signal.
     #[inline]
-    pub(crate) fn set_bus_meter(&self, bus_id: BusId, meter: Insertion) {
+    pub(crate) fn set_bus_meter(&self, bus_id: BusId, meter: api::MeterTaps) {
         let changed = self
             .buses()
             .borrow_mut()
@@ -5543,10 +5540,7 @@ impl Global {
 
         self.send(
             Message::UpdatingBus,
-            api::SetBusMeterRequest {
-                bus_id,
-                meter: api::MeterTaps::single(meter),
-            },
+            api::SetBusMeterRequest { bus_id, meter },
         );
     }
 
@@ -8910,7 +8904,7 @@ mod tests {
                 style: Style::default(),
                 controllers: Vec::new(),
                 analyze: false,
-                meter: Insertion::PostFaderEffects,
+                meter: api::MeterTaps::single(Insertion::PostFaderEffects),
                 trim: 1.0,
                 output_gain: 1.0,
                 output_delay: 0,
@@ -9117,7 +9111,7 @@ mod tests {
                 midi_enabled: false,
                 carries: api::Carries::of(Signal::Audio),
                 analyze: false,
-                meter: Insertion::PostFaderEffects,
+                meter: api::MeterTaps::single(Insertion::PostFaderEffects),
                 balance: 0.0,
                 fader: Fader::default(),
                 record: false,

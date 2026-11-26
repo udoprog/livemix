@@ -1,8 +1,8 @@
 //! Naming one control, wherever in the mixer it lives, and reading it back.
 
 use api::{
-    BusId, ChainHost, ControlAddress, ControlStrip, DcaId, Direction, Insertion, PluginKind,
-    PortId, StripControl, TrackControl,
+    BusId, ChainHost, ControlAddress, ControlStrip, DcaId, Direction, Insertion, MeterTaps,
+    PluginKind, PortId, StripControl, TrackControl,
 };
 use dsp::Unit;
 
@@ -779,7 +779,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Solo => switch(port.fader.solo, name),
                 StripControl::Analyze => switch(port.analyze, name),
                 StripControl::Record => switch(port.record, name),
-                StripControl::Tap => tap_reading(target, port.meter, name),
+                StripControl::Tap => tap_reading(target, port.meter.primary(), name),
                 StripControl::Trim if input => trim_reading(port.trim, name),
                 StripControl::OutputGain if !input => output_gain_reading(port.output_gain, name),
                 StripControl::Polarity { channel } if input && channel < port.kind.channels() => {
@@ -841,7 +841,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Solo => switch(bus.fader.solo, name),
                 StripControl::Analyze => switch(bus.analyze, name),
                 StripControl::Record => switch(bus.record, name),
-                StripControl::Tap => tap_reading(target, bus.meter, name),
+                StripControl::Tap => tap_reading(target, bus.meter.primary(), name),
                 StripControl::Balance if bus.kind.is_stereo() => balance_reading(bus.balance, name),
                 _ => return None,
             };
@@ -968,9 +968,9 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             };
 
             match target {
-                StripTarget::Port(_, id) => global.set_port_meter(id, meter),
+                StripTarget::Port(_, id) => global.set_port_meter(id, MeterTaps::single(meter)),
                 StripTarget::Send(bus, port) => global.set_bus_input_meter(bus, port, meter),
-                StripTarget::Bus(id) => global.set_bus_meter(id, meter),
+                StripTarget::Bus(id) => global.set_bus_meter(id, MeterTaps::single(meter)),
                 StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
             }
         }
