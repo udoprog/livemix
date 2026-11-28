@@ -5,3 +5,6 @@ pre_build = ["trug build --release"]
 commands = [
     ["cargo", "install", "--path", "crates/livemix", "--locked", "--features", "bundle"],
 ]
+
+[package]
+binaries = { exclude = ["cli", "tools", "web"] }
