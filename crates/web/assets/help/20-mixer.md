@@ -42,6 +42,25 @@ duplicate mono to stereo, or sum stereo to mono.
 In a strip's menu, **Links in** and **Links out** open Routing.
 **Feeds** and **Sends** open mixer views of its sources and destinations.
 
+### Build a headphone mix
+
+A performer often wants a different balance in their headphones than the
+audience hears. Give them a bus of their own:
+
+1. Unlock the mixer with the pencil button. Choose **Add** under **Buses** for
+   a new bus and **Add** under **Output** for a new output. Name them in their
+   settings, for example **Phones mix** and **Phones**.
+2. In **Routing**, connect **Vocal** and **Guitar** to **Phones mix**, connect
+   **Phones mix** to **Phones**, and connect **Phones** to your headphones.
+3. Right-click **Vocal** and choose **Sends**. The view shows one strip per
+   destination. A bus strip's fader sets how much of Vocal goes into that bus,
+   so you can turn the vocal up in the headphones without changing the main
+   mix. The button under each name connects or disconnects that send. The
+   strips under **Output** are direct outs; **+** feeds Vocal straight to that
+   output.
+
+![The Sends view of Vocal, feeding the main and Phones mix buses](mixer-sends.webp)
+
 ## Related windows
 
 A settings window offers the same destinations as the strip's menu, as a row of
@@ -89,10 +108,13 @@ recording continue, and MIDI is unchanged.
 MIDI-only sources contribute no audio themselves. To hear their instrument,
 solo the bus or strip where the synth produces audio.
 
-- With audio outputs marked **Monitor**, solo plays through those outputs and
-  other audio outputs are quiet.
-- Without monitors, **all normal audio outputs** play the solo signal.
-- **Clear solo** restores normal output audio.
+- Only outputs marked **Monitor** play the solo signal. Other audio outputs
+  keep playing the normal mix, so the audience never hears what you solo.
+- Without a monitor, solo is not heard at all.
+- **Clear solo** in the toolbar restores normal output audio.
+
+To set up a monitor, open an output's settings, for example your headphone
+output, and turn on **Monitor** so it reads **Dedicated monitor**.
 
 Try solo on the demo strips. Clear solo appears while a selection is active.
 
@@ -103,6 +125,11 @@ solo
 In **Settings > Solo**, choose the source tap, **Exclusive solo** and
 **Listening level**. Exclusive solo clears the previous selection when you
 solo another strip. Listening level adjusts the combined solo signal.
+**Sum with monitor mix** plays the solo signal on top of the monitor's normal
+mix instead of replacing it; **Duck level** sets how far that mix drops while
+you listen. **Monitors** lists the outputs that hear solo.
+
+![Settings > Solo, with the Phones output as the monitor](mixer-solo.webp)
 
 An output can also be soloed. It contributes its normal signal, so the
 listening mix does not feed back into itself.

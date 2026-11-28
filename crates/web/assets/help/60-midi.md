@@ -32,11 +32,19 @@ chain the notes sent to it.
 
 ### Virtual keyboard
 
-Enable **Virtual instrument** in **Settings > Audio**. Connect its MIDI output
-to an input in Routing, then open **Keyboard** from the windows menu.
+Play notes without any hardware:
 
-Use the mouse or the displayed typing keys to play. **Z/X** change octave.
-**Channel** selects MIDI channel 1 to 16; **Velocity** sets how hard notes are
+1. Turn on **Virtual instrument** in **Settings > Audio**.
+2. Pick a spare input, for example **Ch 3**. In its settings, name it **Keys**
+   and turn on **MIDI**.
+3. Click **FX** on the strip, then **+**, and add a **Synthesizer**.
+4. In **Routing**, connect **Virtual Instrument** to **Keys**.
+5. Open **Keyboard** from the windows menu and play.
+
+![The Keyboard window](midi-keyboard.webp)
+
+Use the mouse or the displayed typing keys to play. **Z/X** or the arrows
+beside the octave name change octave. **Channel** selects MIDI channel 1 to 16; **Velocity** sets how hard notes are
 struck. These notes reach every input connected to the virtual instrument.
 
 ### Meters and routing

@@ -25,6 +25,20 @@ reads like every other again.
 Track mute and solo affect recorded playback. They do not mute live input or
 change the mixer's solo selection.
 
+### Put a recording on a track
+
+1. Arm a strip, for example **Guitar**, from its menu to give it a track.
+2. Open **Library** from the windows menu and choose **Import** in its
+   **File** menu to add a WAV or FLAC file.
+3. Drag the recording's name from the Library onto the track. It becomes a
+   take where you drop it.
+
+![A Guitar track holding an imported take](tracks-take.webp)
+
+The buttons above the tracks pick a tool: the hand moves takes, the scissors
+cut them and the brush paints MIDI takes. Right-click the time span at the
+right, here **15.0s**, to zoom to a preset or to fit all takes.
+
 ## Play back
 
 By default, a track plays back at its recording source and tap. Use

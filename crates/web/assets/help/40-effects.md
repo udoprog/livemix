@@ -8,13 +8,19 @@ or tone; generators and synthesizers can produce audio.
 
 ## Add and arrange effects
 
-Use **+** in the chain to add an effect at that position. Click a slot to edit
-it, drag to reorder it, or use its power button to bypass it.
+Click **FX** on a strip to show its chain. Use **+** in the chain to add an
+effect at that position. Click a slot to edit it, drag to reorder it, or use
+its power button to bypass it.
 
 To find an effect in the list, type part of its name, or choose a kind such as
 Dynamics to show only those. The arrow keys move through what is shown and
 Enter adds the highlighted effect. Escape clears the search, and a second
 Escape closes the list.
+
+![The list of effects, showing only Dynamics](effects-picker.webp)
+
+The new effect shows in the chain as a short label, such as **CMP** for a
+compressor, above or below **FDR**, the fader.
 
 The fader divides the chain into pre-fader and post-fader processing. Drag an
 effect across the fader to change which side processes it.
@@ -32,6 +38,13 @@ it from MIDI.
 
 The effect window shows its parameters and, where available, a response plot.
 Click a value to type it. Enter applies the value; Escape cancels.
+
+![A compressor on the Vocal strip, with its plot and meters](effects-compressor.webp)
+
+The meters beside the plot show the level going **in**, the level coming
+**out** and the **gain** the effect is taking away. Right-click a parameter's
+name to put it on a [control surface](control-surfaces) or control it from
+MIDI.
 
 Try this compressor without changing your running mix. The plot maps input
 level to output level. Change threshold and ratio to see how it reduces loud

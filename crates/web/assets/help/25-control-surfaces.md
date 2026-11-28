@@ -14,6 +14,11 @@ fader, reverb parameter and transport button without rearranging
 
 You can also choose **Add to a new surface** directly from a control's menu.
 
+![A surface with three faders, a mute button and a compressor's threshold](surface.webp)
+
+A surface can mix controls from anywhere: here, the Vocal, Guitar and Phones
+mix faders sit beside Vocal's mute and the threshold of its compressor.
+
 Open **All controls** in the windows menu to find any control on the desk. It
 lists inputs, outputs, buses, DCAs, tracks and the desk's own controls, with
 each strip's effects under it. Type to narrow the list by name or address, or

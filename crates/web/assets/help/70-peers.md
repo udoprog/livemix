@@ -16,9 +16,12 @@ musical MIDI events and audio through Routing.
 1. On the machine connected to the controller, open **Settings > Address** and
    choose a network interface and fixed port reachable from the other machine.
 2. Copy its key from **Settings > Network**.
-3. On the machine you want to control, add a peer with the other machine's
-   host, port and key.
-4. Optionally enter a local display name.
+3. On the machine you want to control, open **Settings > Network** and choose
+   **Add a peer**. Enter the other machine's address as host and port, such as
+   **stage-pc:8140**, and paste its key.
+4. Optionally enter a local display name, then press the tick to add it.
+
+![Settings > Network, adding a peer called Stage](peers-network.webp)
 
 Configure the connection on one side only. Once connected, both machines can
 share controllers and route signal to each other. The side that initiated it
