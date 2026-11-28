@@ -1,6 +1,6 @@
 [package]
 name = "protocol"
-version = "0.0.0"
+version = "0.0.1"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
 description = "Pure Rust implementation of the PipeWire native wire protocol."
