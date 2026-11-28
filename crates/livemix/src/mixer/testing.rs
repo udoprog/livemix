@@ -1621,7 +1621,7 @@ impl Rig {
     /// this is the ordinary case rather than a corner of one. Whatever the desk
     /// believes about the slot is left exactly as `remove_port` left it, which
     /// is the whole question this can be asked.
-    pub fn reseat_output(&mut self, index: usize, id: ApiPortId, format: Option<Format>) {
+    pub(crate) fn reseat_output(&mut self, index: usize, id: ApiPortId, format: Option<Format>) {
         let slot = self.outputs[index].slot;
         let channels = self.outputs[index].channels;
 
@@ -1689,13 +1689,13 @@ impl Rig {
     /// **Name the virtual instrument on one input channel**, by wiring its
     /// strike queue there the way `Bridge::reconcile_feeds` does once a rule
     /// matches the device.
-    pub fn inject(&mut self, index: usize, rx: crate::network::Receiver) {
+    pub(crate) fn inject(&mut self, index: usize, rx: crate::network::Receiver) {
         let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();
         let port = self.input_port(index, channel);
         self.transport.inject(port, rx);
     }
 
-    pub fn inject_many(&mut self, inputs: &[usize], rx: crate::network::Receiver) {
+    pub(crate) fn inject_many(&mut self, inputs: &[usize], rx: crate::network::Receiver) {
         let ports = inputs
             .iter()
             .map(|&index| {
@@ -1729,7 +1729,7 @@ impl Rig {
         }
     }
 
-    pub fn exchange_injection(&mut self, injection: &mut Option<Injection>) {
+    pub(crate) fn exchange_injection(&mut self, injection: &mut Option<Injection>) {
         core::mem::swap(&mut self.transport.inject, injection);
     }
 

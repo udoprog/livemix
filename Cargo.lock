@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -1890,7 +1890,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "livemix"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "api",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "pod"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "pod-macros",
  "protocol",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "pod-macros"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "pod",
  "proc-macro2",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "bittle",
  "libspa-sys",
@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "libc",
  "tracing",

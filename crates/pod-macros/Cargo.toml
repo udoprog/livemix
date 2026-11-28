@@ -3,6 +3,7 @@ name = "pod-macros"
 version = "0.0.1"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+rust-version = "1.95"
 description = "Procedural derive macros for the pod crate (PipeWire SPA POD serialization)."
 documentation = "https://docs.rs/livemix"
 readme = "README.md"

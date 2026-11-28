@@ -201,10 +201,6 @@ pod::macros::consts! {
         #[display = "ClientNode::PortSetMixInfo"]
         PORT_SET_MIX_INFO = 11;
     }
-}
-
-pod::macros::consts! {
-    constants;
 
     #[example = SUBSCRIBE_PARAMS]
     #[module = protocol::op]

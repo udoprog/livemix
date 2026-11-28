@@ -3,6 +3,7 @@ name = "pod"
 version = "0.0.1"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+rust-version = "1.95"
 description = "Pure Rust implementation of PipeWire's SPA POD binary serialization format."
 documentation = "https://docs.rs/livemix"
 readme = "README.md"

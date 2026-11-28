@@ -18,6 +18,9 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+    - uses: udoprog/actions@trug
     - run: cargo test --workspace --all-targets
     - run: cargo test --workspace --doc
 
@@ -25,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@1.56
+    - uses: dtolnay/rust-toolchain@1.95
     - run: cargo build --workspace --all-targets
 
   clippy:

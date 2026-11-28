@@ -3,6 +3,7 @@ name = "client"
 version = "0.0.1"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+rust-version = "1.95"
 description = "Pure Rust PipeWire client for managing connections, client nodes, and shared-memory audio buffers."
 documentation = "https://docs.rs/livemix"
 readme = "README.md"

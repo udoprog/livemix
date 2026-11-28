@@ -3,6 +3,7 @@ name = "livemix"
 version = "0.0.1"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+rust-version = "1.95"
 description = "Low-latency audio and MIDI mixer with a web interface."
 documentation = "https://docs.rs/livemix"
 readme = "README.md"
