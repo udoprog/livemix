@@ -16,18 +16,47 @@ That bus feeds **main out**. Connect a source and an output device to hear it.
 
 ## Connect your first source
 
-1. Open **Routing** from the toolbar's windows menu.
-2. Find your microphone or application in the source rows.
-3. Find **Ch 1** in the destination columns and click their intersection.
-4. Connect **main out** to your speakers or headphones in the same way.
-5. Adjust Ch 1's fader. **Mute** silences it; **Solo** lets you listen to it.
+1. Open **Routing** from the windows menu, the button with three lines in the
+   toolbar.
 
-Use the matrix filters if a source or destination is hidden.
+   ![The windows menu, with Routing under its Routing heading](intro-windows-menu.webp)
+
+2. Find your microphone, instrument or application in the **From** rows.
+3. Find **Ch 1** in the **To** columns and click where the two meet. A link
+   icon shows the connection.
+4. Connect the **main** output row to your speakers or headphones in the same
+   way.
+
+   ![Routing with a microphone on Ch 1, a guitar on Ch 2 and main out on the speakers](intro-routing.webp)
+
+5. Go back to the mixer. The strip's meter moves when sound arrives. Adjust
+   Ch 1's fader. **Mute** (**M**) silences it; **Solo** (**S**) lets you
+   listen to it on its own.
+
+Use the filters above the matrix if a source or destination is hidden. **Int**
+shows the mixer's own strips and **Ext** your devices and applications.
+
+livemix remembers each connection as a rule, so it comes back when the device
+is plugged in again or the application restarts.
 
 ## Configure the mixer
 
-Right-click a strip's name to open its menu. Choose **Settings** to change
-its name, colour, audio channels and MIDI support.
+Right-click a strip's name to open its menu. The buttons along its top arm
+the strip for recording, open its settings, show its stored settings, hide it
+and remove it. Below them are shortcuts to its connections and effects.
+
+![The menu of an input strip](intro-strip-menu.webp)
+
+Choose the gear for its **Settings**. Give the strip a name you will recognise
+on stage, such as **Vocal**, pick a colour with the dot beside the name, and set
+**Audio** to **Mono** for a single microphone or **Stereo** for a pair.
+
+![The settings of an input strip, renamed Vocal and set to Mono](intro-strip-settings.webp)
+
+The new name shows on the strip, in Routing and in your desktop's sound
+settings.
+
+![The mixer with Vocal and Guitar playing into the main bus](intro-mixer.webp)
 
 Unlock the mixer with the pencil button to add, remove or hide strips.
 Lock it again when you finish arranging it.
