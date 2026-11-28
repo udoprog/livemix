@@ -21,11 +21,11 @@ alloc = []
 zerocopy = { path = "../zerocopy", default-features = false }
 
 libc = { version = "0.2.174", default-features = false }
-tracing = "0.1.41"
 
 # The doorbell's Win32 surface: a manual-reset event, and the wait that a
 # backend folds it into.
 [target.'cfg(windows)'.dependencies]
+tracing = "0.1.41"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

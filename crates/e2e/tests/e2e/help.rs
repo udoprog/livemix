@@ -94,7 +94,9 @@ pub async fn the_introduction_is_shown_over_the_workspace(
             4,
         )
         .await?;
-    driver.wait_count(&format!("{BODY} img"), 0).await?;
+    driver
+        .wait_count(&format!("{BODY} {FIGURE} img"), 0)
+        .await?;
 
     driver.wait_count(EDIT, 1).await?;
     let blocked = driver.find_one_by(EDIT).await?.click().await;
@@ -414,7 +416,11 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     driver.wait_count(HITS, 0).await?;
     driver.wait_count(FORWARD, 0).await?;
 
-    driver.find_one_by(SEARCH).await?.send_keys("rule").await?;
+    driver
+        .find_one_by(SEARCH)
+        .await?
+        .send_keys("pattern")
+        .await?;
 
     driver
         .wait_until("the search to say what it found", async || {
@@ -1323,7 +1329,8 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
         "recording continue, and MIDI is unchanged",
         "MIDI-only sources contribute no audio themselves",
         "solo the bus or strip where the synth produces audio",
-        "all normal audio outputs",
+        "Only outputs marked Monitor play the solo signal",
+        "Without a monitor, solo is not heard at all",
         "actual muted signal",
         "fader, mute and effects are not applied to the solo sum again",
         "Listening level",
@@ -1338,6 +1345,7 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
         "Cue",
         "Auto, the default",
         "ignores source mute",
+        "all normal audio outputs",
     ] {
         ensure!(
             !manual.contains(retired),

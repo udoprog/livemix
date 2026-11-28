@@ -272,9 +272,9 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bittle"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4a386ec9c6d3c23c6e0ddf9c642d9f4b97211f037fda55c6b71af4b2b0286ab"
+checksum = "a5706961962b6c14263b84eb8c658799709b138d01ffe15547c6eeec8a986502"
 
 [[package]]
 name = "block-buffer"
@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -1076,9 +1076,9 @@ dependencies = [
 
 [[package]]
 name = "genco"
-version = "0.20.1"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6292f94fa96a89fdc33fef960c27820b5a893f901e1da4ac390dcfcf7b87a027"
+checksum = "02ec52e6e634c8e0e2f507a7f66ce2aaaeaaf86dadc278893b8b9a489b04c61c"
 dependencies = [
  "genco-macros",
  "relative-path",
@@ -1087,9 +1087,9 @@ dependencies = [
 
 [[package]]
 name = "genco-macros"
-version = "0.20.1"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca5e7d28a7758aadf746eaecf3d8c32f0d20e6bf1700853b708e36fa194d64c6"
+checksum = "ed94ff6bef9533105dd90a7652c7d265109988749244e087b1dafbe875602225"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1890,7 +1890,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "livemix"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "api",
@@ -2340,9 +2340,9 @@ dependencies = [
 
 [[package]]
 name = "phrasebook"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1061540c1622a87d325efd1728449c74b127cc79ee949d60300870b78bed8dd8"
+checksum = "887fd33f7e0202ddaa2ff5e3cd3465ccde6649c557f31c72791b869c668987cf"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -2359,9 +2359,9 @@ dependencies = [
 
 [[package]]
 name = "phrasebook-catalog"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85ee5156927aefd2f34f59e77e822d89f29d7971d8182290a7512e41abdf80bf"
+checksum = "c871ad2ffab0749305f2a5be813fd2cf72cb8df1c6fffe131a7b4c237a586f8d"
 dependencies = [
  "koine",
  "yew",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "pod"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pod-macros",
  "protocol",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "pod-macros"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pod",
  "proc-macro2",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "bittle",
  "libspa-sys",
@@ -2777,9 +2777,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "relative-path"
-version = "2.0.3"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38540a682c6e9bca04a8bca9e5ec5a6ba168dfbb04c9998fe517a9befb92eb68"
+checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
 dependencies = [
  "serde_core",
 ]
@@ -3264,9 +3264,9 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "sockel"
-version = "0.4.2"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "179896dcda2556d438444f3f69d598ced65fce4a4bf2cb978fd66e5ca07a32df"
+checksum = "2e2da5252fe89889fdc08dcdad2f2203fe1f7280c3bfa90cb6a6bb938ef5a07c"
 dependencies = [
  "js-sys",
  "phrasebook",
@@ -3279,9 +3279,9 @@ dependencies = [
 
 [[package]]
 name = "sockel-build"
-version = "0.4.2"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bac6d5950e6505805c3e8b407eaf45348767fd8dcfd96eed120cc00caf1fecd3"
+checksum = "51692a51d30bb55f4f6d899cdf7ee03b4f8514e6b5790587464ebb397fc57b6e"
 dependencies = [
  "sasso",
 ]
@@ -3298,9 +3298,9 @@ dependencies = [
 
 [[package]]
 name = "sqll"
-version = "0.15.2+sqlite3.54.1"
+version = "0.15.3+sqlite3.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "854e1c62b2f3677885a4ec6dc8e5cce37c8d4cd3d6e0306bc1d81884006c5794"
+checksum = "22e537ce8291950dabc72ca33a13938af9bc044b73b7fdae84d34af4192735b2"
 dependencies = [
  "sqll-macros",
  "sqll-sys",
@@ -3309,9 +3309,9 @@ dependencies = [
 
 [[package]]
 name = "sqll-macros"
-version = "0.15.2"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9489d2a81890c9e5406026b5f64cf5616d95819f3a34d802075dcbb88559ded"
+checksum = "35d58ec7302c282539725dceae17b00128fa6a77b90fb591a7e9c0347de021c2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3320,9 +3320,9 @@ dependencies = [
 
 [[package]]
 name = "sqll-sys"
-version = "0.15.2+sqlite3.54.1"
+version = "0.15.3+sqlite3.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1afab63f27f1cfbc159ecff68b27181db10ec2fb3c7d0e029b6b7b1c36a464ba"
+checksum = "e7aa18bea61b5d2594dee20c1c7811dc6585d3d3407a102df0edabd4a387167b"
 dependencies = [
  "cc",
  "pkg-config",
@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "libc",
  "tracing",
@@ -3710,9 +3710,9 @@ dependencies = [
 
 [[package]]
 name = "tokio-dbus"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "092704c661d8fd756dcece50d19890e32144a5b22ce77a5e5eddf4e27f0b075c"
+checksum = "06e23a838468128c4632e7f73026386d8f96263b9c3c7724ec527d73019bade5"
 dependencies = [
  "libc",
  "tokio",
@@ -3721,9 +3721,9 @@ dependencies = [
 
 [[package]]
 name = "tokio-dbus-codegen"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f6b98ffbd0fd5fd524aa4dfeeae4ae39a766552d7ed1e940100a056aaac759d"
+checksum = "345d8e4cc44aa0d7396610d521234eeeb8e01340a22e5e050077b457a10e82df"
 dependencies = [
  "genco",
  "tokio-dbus-core",
@@ -3732,15 +3732,15 @@ dependencies = [
 
 [[package]]
 name = "tokio-dbus-core"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dece3cd616b5f8497f5d00dabb0146e34c31650e9a2f0e7d8438c0d62b1c6bd8"
+checksum = "39f598d411bed75062e54e9ac5aaf8a371f5fd48bdd7b39ac81d89a962f13a5c"
 
 [[package]]
 name = "tokio-dbus-runtime"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2fa568d770ef0c4bfc173574d11c09ea85aae1ec808e1a58be943d32ca7a636"
+checksum = "544b5ed5103a2c7f6a87fd8de11c23cdedf27b10853d99faa5e592d4109bfab6"
 dependencies = [
  "tokio",
  "tokio-dbus",
@@ -3749,9 +3749,9 @@ dependencies = [
 
 [[package]]
 name = "tokio-dbus-xml"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e775cfcaaa973ea924bb7f2c29f68a51f267d177d30b9416e9e206ad276dce79"
+checksum = "28776a8b0f4ed143420e7155e267f265e2052272a54768a382c52038bbd50b01"
 dependencies = [
  "tokio-dbus-core",
  "xmlparser",
