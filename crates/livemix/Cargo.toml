@@ -1,7 +1,15 @@
 [package]
 name = "livemix"
+version = "0.0.0"
+authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
-publish = false
+description = "Low-latency audio and MIDI mixer with a web interface."
+documentation = "https://docs.rs/livemix"
+readme = "README.md"
+repository = "https://github.com/udoprog/livemix"
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "midi", "mixer", "pipewire", "wasapi"]
+categories = ["multimedia::audio"]
 
 [features]
 cli = []
