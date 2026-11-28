@@ -1,0 +1,518 @@
+// The site's own styles, after sockel's: the colours sockel reads (light and
+// dark), the page frame, the landing page with its desk, meters and waveform,
+// and the manual. Every class starts `site-`.
+
+@use "sockel" as p;
+
+@mixin light {
+    --bg: #f7f5fb;
+    --surface: #ffffff;
+    --text: #1c1a24;
+    --muted: #5d5970;
+    --border: #dcd7e8;
+    --accent: #7b2ff7;
+    --on-accent: #ffffff;
+    --terminal-bg: #1c1a24;
+    --terminal-text: #f1eefb;
+    --shadow-1: 0 1px 2px rgb(30 20 60 / 0.08), 0 1px 3px rgb(30 20 60 / 0.06);
+    // The desk keeps its dark hardware look in either theme.
+    --site-desk: #1d1b27;
+    --site-desk-edge: #34304a;
+    --site-desk-text: #c9c4dc;
+    --site-hot: #ff4d6d;
+    --site-warm: #ffc145;
+    --site-cool: #2ee59d;
+    --site-glow: color-mix(in srgb, var(--accent) 18%, transparent);
+    color-scheme: light;
+}
+
+@mixin dark {
+    --bg: #121019;
+    --surface: #1b1824;
+    --text: #ece9f5;
+    --muted: #a7a1bb;
+    --border: #2f2b3d;
+    --accent: #b388ff;
+    --on-accent: #121019;
+    --terminal-bg: #0b0a10;
+    --terminal-text: #f1eefb;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
+    --site-desk: #0d0c13;
+    --site-desk-edge: #2a2639;
+    --site-desk-text: #c9c4dc;
+    --site-hot: #ff5c7a;
+    --site-warm: #ffcd5e;
+    --site-cool: #3cf0aa;
+    --site-glow: color-mix(in srgb, var(--accent) 22%, transparent);
+    color-scheme: dark;
+}
+
+:root {
+    @include light;
+    --site-width: 70rem;
+    // What an anchored heading keeps clear of the sticky bar.
+    --site-anchor-room: 4.5rem;
+    --site-meter: linear-gradient(to top, var(--site-cool) 0 62%, var(--site-warm) 62% 84%, var(--site-hot) 84%);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        @include dark;
+    }
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: var(--text-base) / 1.6 system-ui, sans-serif;
+}
+
+a {
+    color: var(--accent);
+}
+
+// The bar across the top of every page.
+.site-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-sticky);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+}
+
+.site-bar-inner {
+    max-width: var(--site-width);
+    margin: 0 auto;
+    padding: var(--space-3) var(--space-5);
+}
+
+.site-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font-size: var(--text-lg);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-decoration: none;
+}
+
+.site-logo {
+    width: 1.4em;
+    height: 1.4em;
+    fill: var(--accent);
+}
+
+.site-bar-link {
+    color: var(--muted);
+    text-decoration: none;
+
+    &:hover,
+    &[aria-current] {
+        color: var(--accent);
+    }
+}
+
+.site-footer {
+    margin-top: var(--space-9);
+    padding: var(--space-6) var(--space-5);
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: var(--text-sm);
+}
+
+.site-muted {
+    margin: 0;
+    color: var(--muted);
+}
+
+// A small label in capitals above a title or a group.
+.site-eyebrow {
+    color: var(--accent);
+    font-size: var(--text-sm);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+// The landing page: the pitch beside the desk, then sections of the same
+// width.
+.site-home {
+    max-width: var(--site-width);
+    margin: 0 auto;
+    padding: 0 var(--space-5);
+}
+
+.site-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-8);
+    padding: var(--space-9) 0 var(--space-7);
+
+    @include p.below("medium") {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-6);
+        padding-top: var(--space-7);
+    }
+}
+
+.site-hero-title {
+    margin: 0;
+    font-size: clamp(2.25rem, 6vw, 3.75rem);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+}
+
+.site-hero-accent {
+    background: linear-gradient(90deg, var(--accent), var(--site-hot) 55%, var(--site-warm));
+    background-clip: text;
+    color: transparent;
+}
+
+.site-lead {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-lg);
+}
+
+.site-section {
+    padding: var(--space-7) 0;
+    scroll-margin-top: var(--site-anchor-room);
+}
+
+// The desk on the landing page: strips of a knob, two meters beside a
+// fader, and a name.
+.site-console {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-5) var(--space-4) var(--space-4);
+    background: var(--site-desk);
+    border: 1px solid var(--site-desk-edge);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 24px 60px -20px var(--site-glow), 0 0 0 6px var(--site-glow);
+}
+
+.site-strip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+    flex: 1 1 0;
+    max-width: 4.5rem;
+    padding: var(--space-3) var(--space-1);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--site-desk-edge) 45%, transparent);
+}
+
+.site-strip-main {
+    background: color-mix(in srgb, var(--accent) 28%, var(--site-desk));
+}
+
+.site-strip-body {
+    display: flex;
+    gap: var(--space-2);
+    height: 11rem;
+}
+
+.site-strip-name {
+    color: var(--site-desk-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+}
+
+.site-meter {
+    display: flex;
+    gap: 3px;
+}
+
+.site-meter-bar {
+    width: 6px;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--site-meter);
+    clip-path: inset(calc(100% - var(--site-level) * 100%) 0 0 0);
+    animation: site-bounce var(--site-beat) ease-in-out infinite alternate;
+}
+
+@keyframes site-bounce {
+    0% {
+        clip-path: inset(calc(100% - var(--site-level) * 45%) 0 0 0);
+    }
+
+    35% {
+        clip-path: inset(calc(100% - var(--site-level) * 100%) 0 0 0);
+    }
+
+    70% {
+        clip-path: inset(calc(100% - var(--site-level) * 70%) 0 0 0);
+    }
+
+    100% {
+        clip-path: inset(calc(100% - var(--site-level) * 92%) 0 0 0);
+    }
+}
+
+.site-fader {
+    position: relative;
+    width: 6px;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--site-desk-edge);
+}
+
+.site-fader-cap {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--site-fader) * 100% - 0.5rem);
+    width: 1.6rem;
+    height: 1rem;
+    translate: -50% 0;
+    border-radius: 3px;
+    background: linear-gradient(#e9e6f2, #a7a1bb);
+    box-shadow: 0 2px 4px rgb(0 0 0 / 0.5), inset 0 -2px 0 rgb(0 0 0 / 0.25);
+}
+
+// A knob, turned by `--site-turn`.
+.site-knob {
+    position: relative;
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #f4f1fb, #8d86a6);
+    box-shadow: 0 0 0 3px var(--site-glow), 0 2px 4px rgb(0 0 0 / 0.35);
+    rotate: var(--site-turn);
+
+    &::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        left: 50%;
+        width: 3px;
+        height: 40%;
+        translate: -50% 0;
+        border-radius: 2px;
+        background: var(--accent);
+    }
+}
+
+// A waveform scrolling across the page between the hero and the rest.
+.site-waveform {
+    overflow: hidden;
+    height: 4rem;
+    margin: 0 calc(var(--space-5) * -1);
+    mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
+}
+
+.site-waveform-track {
+    width: 200%;
+    height: 100%;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    animation: site-scroll 14s linear infinite;
+}
+
+@keyframes site-scroll {
+    to {
+        translate: -50% 0;
+    }
+}
+
+// The signal flow: stages one after another with an arrow between them,
+// stacked on a phone with the arrows pointing down.
+.site-flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    @include p.below("medium") {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.site-flow-stage {
+    height: 100%;
+    padding: var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.site-flow-arrow {
+    justify-self: center;
+    color: var(--accent);
+    font-size: var(--text-xl);
+    font-weight: 700;
+
+    @include p.below("medium") {
+        rotate: 90deg;
+    }
+}
+
+.site-flow-node {
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+// A shell session or command: light text on a dark ground in either theme.
+.site-terminal {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    background: var(--terminal-bg);
+    color: var(--terminal-text);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+}
+
+// A command beside the button that copies it.
+.site-command {
+    max-width: 48rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .site-meter-bar,
+    .site-waveform-track {
+        animation: none;
+    }
+}
+
+// The manual: its contents beside the page, above it on a phone.
+.site-manual {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+    gap: var(--space-7);
+    max-width: var(--site-width);
+    margin: 0 auto;
+    padding: var(--space-6) var(--space-5);
+
+    @include p.below("medium") {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.site-manual-nav {
+    position: sticky;
+    top: var(--site-anchor-room);
+    align-self: start;
+    max-height: calc(100vh - var(--site-anchor-room));
+    overflow-y: auto;
+
+    @include p.below("medium") {
+        position: static;
+        max-height: none;
+    }
+}
+
+.site-manual-page {
+    min-width: 0;
+    max-width: 48rem;
+}
+
+// A manual page rendered from markdown, whose elements carry no classes: its
+// own parts are styled by element.
+.site-markdown {
+    h1,
+    h2,
+    h3,
+    h4 {
+        line-height: 1.25;
+        margin: var(--space-7) 0 var(--space-3);
+        scroll-margin-top: var(--site-anchor-room);
+    }
+
+    h2 {
+        font-size: var(--text-xl);
+        padding-bottom: var(--space-1);
+        border-bottom: 1px solid var(--border);
+    }
+
+    h3 {
+        font-size: var(--text-lg);
+    }
+
+    > :first-child {
+        margin-top: 0;
+    }
+
+    code {
+        padding: 0.1em 0.3em;
+        border-radius: var(--radius-xs);
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+        font-size: 0.9em;
+    }
+
+    pre {
+        padding: var(--space-3) var(--space-4);
+        overflow-x: auto;
+        background: var(--terminal-bg);
+        color: var(--terminal-text);
+        border-radius: var(--radius-sm);
+        font-size: var(--text-sm);
+        line-height: 1.5;
+    }
+
+    pre code {
+        padding: 0;
+        background: none;
+        font-size: inherit;
+    }
+
+    img {
+        max-width: 100%;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+    }
+
+    table {
+        border-collapse: collapse;
+        display: block;
+        overflow-x: auto;
+    }
+
+    th,
+    td {
+        padding: var(--space-1) var(--space-3);
+        border: 1px solid var(--border);
+        text-align: left;
+    }
+
+    blockquote {
+        margin: 0;
+        padding-left: var(--space-4);
+        border-left: 3px solid var(--border);
+        color: var(--muted);
+    }
+
+    // Where livemix's Help has an interactive example.
+    aside {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+        margin: var(--space-4) 0;
+        padding: var(--space-3) var(--space-4);
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius-sm);
+        background: color-mix(in srgb, var(--accent) 9%, transparent);
+    }
+}

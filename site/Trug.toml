@@ -1,0 +1,7 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[watch]
+watch = [".", "../crates/web/assets/help"]
+ignore = ["target", "dist"]
