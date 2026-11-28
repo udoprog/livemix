@@ -1,7 +1,15 @@
 [package]
 name = "system"
 version = "0.0.0"
+authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+description = "Low-level OS and platform integration primitives for livemix."
+documentation = "https://docs.rs/livemix"
+readme = "README.md"
+repository = "https://github.com/udoprog/livemix"
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "epoll", "eventfd", "ipc", "system"]
+categories = ["no-std", "os", "os::unix-apis"]
 
 [features]
 default = ["std"]

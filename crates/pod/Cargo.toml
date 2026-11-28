@@ -1,7 +1,15 @@
 [package]
 name = "pod"
 version = "0.0.0"
+authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
+description = "Pure Rust implementation of PipeWire's SPA POD binary serialization format."
+documentation = "https://docs.rs/livemix"
+readme = "README.md"
+repository = "https://github.com/udoprog/livemix"
+license = "MIT OR Apache-2.0"
+keywords = ["audio", "pipewire", "pod", "serialization", "spa"]
+categories = ["encoding", "multimedia::audio", "no-std"]
 
 [features]
 default = ["std"]

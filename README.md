@@ -1,17 +1,25 @@
 # livemix
 
+[<img alt="github" src="https://img.shields.io/badge/github-udoprog/livemix-8da0cb?style=for-the-badge&logo=github" height="20">](https://github.com/udoprog/livemix)
+[<img alt="crates.io" src="https://img.shields.io/crates/v/livemix.svg?style=for-the-badge&color=fc8d62&logo=rust" height="20">](https://crates.io/crates/livemix)
+[<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-livemix-66c2a5?style=for-the-badge&logoColor=white&logo=data:image/svg+xml;base64,PHN2ZyByb2xlPSJpbWciIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgdmlld0JveD0iMCAwIDUxMiA1MTIiPjxwYXRoIGZpbGw9IiNmNWY1ZjUiIGQ9Ik00ODguNiAyNTAuMkwzOTIgMjE0VjEwNS41YzAtMTUtOS4zLTI4LjQtMjMuNC0zMy43bC0xMDAtMzcuNWMtOC4xLTMuMS0xNy4xLTMuMS0yNS4zIDBsLTEwMCAzNy41Yy0xNC4xIDUuMy0yMy40IDE4LjctMjMuNCAzMy43VjIxNGwtOTYuNiAzNi4yQzkuMyAyNTUuNSAwIDI2OC45IDAgMjgzLjlWMzk0YzAgMTMuNiA3LjcgMjYuMSAxOS45IDMyLjJsMTAwIDUwYzEwLjEgNS4xIDIyLjEgNS4xIDMyLjIgMGwxMDMuOS01MiAxMDMuOSA1MmMxMC4xIDUuMSAyMi4xIDUuMSAzMi4yIDBsMTAwLTUwYzEyLjItNi4xIDE5LjktMTguNiAxOS45LTMyLjJWMjgzLjljMC0xNS05LjMtMjguNC0yMy40LTMzLjd6TTM1OCAyMTQuOGwtODUgMzEuOXYtNjguMmw4NS0zN3Y3My4zek0xNTQgMTA0LjFsMTAyLTM4LjIgMTAyIDM4LjJ2LjZsLTEwMiA0MS40LTEwMi00MS40di0uNnptODQgMjkxLjFsLTg1IDQyLjV2LTc5LjFsODUtMzguOHY3NS40em0wLTExMmwtMTAyIDQxLjQtMTAyLTQxLjR2LS42bDEwMi0zOC4yIDEwMiAzOC4ydi42em0yNDAgMTEybC04NSA0Mi41di03OS4xbDg1LTM4Ljh2NzUuNHptMC0xMTJsLTEwMiA0MS40LTEwMi00MS40di0uNmwxMDItMzguMiAxMDIgMzguMnYuNnoiPjwvcGF0aD48L3N2Zz4K" height="20">](https://docs.rs/livemix)
+[<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/udoprog/livemix/ci.yml?branch=main&style=for-the-badge" height="20">](https://github.com/udoprog/livemix/actions?query=branch%3Amain)
+
 A low-latency audio and MIDI mixer with a Rust audio engine and a browser
 interface. Connect devices and applications, mix with buses and effects, record
 tracks, and map hardware controllers.
 
 Open **Help** in the toolbar's windows menu for the
-[getting-started guide](crates/web/assets/help/00-introduction.md) and manual.
+[getting-started guide](https://github.com/udoprog/livemix/blob/main/crates/web/assets/help/00-introduction.md)
+and manual.
+
+<br>
 
 ## Development
 
 The server and the web frontend run as two processes. In separate terminals:
 
-```
+```sh
 # Backend: use the fixed address expected by trug's proxies.
 LIVEMIX_DEV_ORIGIN=http://localhost:8080 cargo run -p livemix -- --bind localhost:8140
 
@@ -59,13 +67,15 @@ trug serve --config Trug.secondary.toml --port 8081 --no-watch
 Stop both processes when finished and remove `Trug.secondary.toml`. Keep the
 scratch directory if you want to retain that desk's database and recordings.
 
+<br>
+
 ## Shipping a single binary
 
 The `bundle` feature embeds the compiled frontend (`crates/web/dist`) into the
 server so it ships as one self-contained executable. Build the frontend first,
 then the binary with the feature:
 
-```
+```sh
 trug build --release
 cargo build -p livemix --release --features bundle
 ```
@@ -80,29 +90,39 @@ On Linux, `livemix --install` installs the desktop launcher and D-Bus
 activation files. The launcher, tray icon and subsequent `livemix` commands
 open the running interface.
 
+<br>
+
 ## Documentation
 
-The manual lives in [crates/web/assets/help/](crates/web/assets/help/), with one
-Markdown file per page. It is embedded in the frontend. Add a file to add a page;
-the filename's numeric prefix determines its position in the contents.
+The manual lives in
+[crates/web/assets/help/](https://github.com/udoprog/livemix/tree/main/crates/web/assets/help),
+with one Markdown file per page. It is embedded in the frontend. Add a file to
+add a page; the filename's numeric prefix determines its position in the
+contents.
 
 Write labels as short names or actions. Use hints to explain the choice or next
 step, and the manual for procedures and reference material. Keep UI terms
 consistent across all three.
 
+<br>
+
 ## Examples
 
-* [capture_sine](crates/client/examples/capture_sine/main.rs) is a PipeWire
-  client that records its input to a WAV file.
+* [capture_sine](https://github.com/udoprog/livemix/blob/main/crates/client/examples/capture_sine/main.rs)
+  is a PipeWire client that records its input to a WAV file.
+
+<br>
 
 ## Timing diagnostics
 
 To include detailed timing logs:
 
-```
+```sh
 cargo run --bin livemix --features timings --release
 ```
 
+<br>
+
 ## Project history
 
-* [First ever recorded sample](docs/sample.ogg).
+* [First ever recorded sample](https://github.com/udoprog/livemix/blob/main/docs/sample.ogg).
