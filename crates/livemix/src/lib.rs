@@ -1,10 +1,49 @@
-//! A low-latency audio and MIDI mixer with a Rust audio engine and a browser
-//! interface. Connect devices and applications, mix with buses and effects, record
-//! tracks, and map hardware controllers.
+//! Push the faders, hear it now. 🎚️
 //!
-//! Open **Help** in the toolbar's windows menu for the
-//! [getting-started guide](https://github.com/udoprog/livemix/blob/main/crates/web/assets/help/00-introduction.md)
-//! and manual.
+//! livemix is a low-latency audio and MIDI mixer you play from the browser. Plug
+//! in microphones, instruments and applications, mix them on buses with effects,
+//! record what you hear, and reach for a MIDI controller when a mouse won't do.
+//! It runs on Linux with PipeWire and on Windows with WASAPI.
+//!
+//! * **Low latency, all the way.** A real-time Rust audio engine, with buffer
+//!   size, sample rate and per-device latency compensation under your control.
+//! * **A whole desk in a tab.** Channels, buses, sends, DCAs, solo and tap-point
+//!   metering in your browser. Close the tab and the audio keeps flowing.
+//! * **Effects built in.** Compressors, de-essers, saturation, chorus, phaser,
+//!   stereo width and synthesizers on every strip, pre or post fader.
+//! * **Record and edit.** Record audio and MIDI takes from any tap, then trim,
+//!   crossfade, quantize and play them back on the timeline.
+//! * **Hands on.** Map MIDI controllers to faders and parameters with motorised
+//!   feedback, or gather what you touch most on an on-screen control surface.
+//! * **Plays well with others.** Share controllers, MIDI and audio with livemix
+//!   on other machines, and drive it from scripts or the HTTP API.
+//!
+//! **[Visit the site 🎛️][site]** and **[read the manual 📖][manual]**, the same
+//! one livemix shows under **Help** in the toolbar's windows menu.
+//!
+//! <br>
+//!
+//! ## Getting started
+//!
+//! Install the latest release on Linux x86_64:
+//!
+//! ```sh
+//! curl -fsSL https://udoprog.github.io/livemix/install.sh | sh
+//! ```
+//!
+//! It installs into `~/.local/bin`; set `LIVEMIX_INSTALL_DIR` to change that and
+//! `LIVEMIX_VERSION` to pin a release. On Windows, download the zip from
+//! [releases]. To build from source, see [Shipping a single
+//! binary](#shipping-a-single-binary).
+//!
+//! Then run `livemix --open` to start the mixer and open it in your browser, and
+//! follow [Welcome to livemix][introduction] to connect your first source. On
+//! Linux, `livemix --install` adds a desktop launcher.
+//!
+//! [site]: https://udoprog.github.io/livemix/
+//! [manual]: https://udoprog.github.io/livemix/#/manual/
+//! [introduction]: https://udoprog.github.io/livemix/#/manual/introduction
+//! [releases]: https://github.com/udoprog/livemix/releases
 //!
 //! <br>
 //!
@@ -73,8 +112,9 @@
 //! cargo build -p livemix --release --features bundle
 //! ```
 //!
-//! `kick install` builds the frontend and installs this binary with `cargo
-//! install`, as configured in the `[install]` section of `Kick.toml`.
+//! To install it from a checkout instead, build the frontend and run `cargo
+//! install --path crates/livemix --locked --features bundle`. `kick install`
+//! does both, as configured in the `[install]` section of `Kick.toml`.
 //!
 //! The binary serves the UI and `/ws` on localhost at an automatically selected
 //! port, logged at startup. Change it in **Settings > Address**.
