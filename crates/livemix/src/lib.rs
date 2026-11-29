@@ -79,7 +79,8 @@
 //!
 //! It installs `livemix` and `livemixctl` into `~/.local/bin` (set
 //! `LIVEMIX_INSTALL_DIR` to change that, or `LIVEMIX_VERSION` to pin a
-//! release). On Windows, download the zip from [releases].
+//! release). On Windows, download the zip from [releases]. Later,
+//! `livemix update` replaces `livemix` with the latest release.
 //!
 //! Run `livemix --open` to start livemix and open the mixer in your browser;
 //! the tray icon reopens it. On Linux, `livemix --install` adds a desktop

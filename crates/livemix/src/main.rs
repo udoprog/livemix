@@ -8,10 +8,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use autostart::Autostart;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use livemix::{Application, Exit};
 use systray::Systray;
 use tokio::net::TcpListener;
+
+mod update;
 
 /// How long a blocking task gets between the application having finished and
 /// the process going away.
@@ -24,8 +26,13 @@ fn audio_backend(name: &str) -> Result<api::AudioBackendKind, String> {
 }
 
 #[derive(Parser)]
-#[command(version = buildinfo::describe(env!("CARGO_PKG_VERSION")))]
+#[command(
+    version = buildinfo::describe(env!("CARGO_PKG_VERSION")),
+    args_conflicts_with_subcommands = true
+)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     #[clap(long, default_value = "localhost:0")]
     bind: String,
     /// Listen here whatever address is stored, and lock it in settings.
@@ -64,6 +71,16 @@ struct Args {
     uninstall: bool,
     #[clap(long, value_name = "SESSION")]
     dump_session: Option<u64>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Replace this livemix with the latest release.
+    Update {
+        /// Install the latest release even if it is not newer.
+        #[clap(long)]
+        force: bool,
+    },
 }
 
 impl Args {
@@ -114,6 +131,12 @@ fn main() -> Result<()> {
     }
 
     let args = Args::parse();
+
+    // Before the log and the single-instance claim, so updating leaves a
+    // running desk's log and instance alone.
+    if let Some(Command::Update { force }) = args.command {
+        return update::update(force);
+    }
 
     let logs = match args.is_query() {
         true => None,
