@@ -53,6 +53,7 @@ impl Widget {
 
     /// Whether two widgets need the same lines, so one can stand in for the
     /// other without the menu being laid out again.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn same_shape(&self, other: &Self) -> bool {
         self.id == other.id
             && match (&self.kind, &other.kind) {

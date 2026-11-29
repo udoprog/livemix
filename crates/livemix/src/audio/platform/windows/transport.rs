@@ -1077,6 +1077,8 @@ enum Handed<'a> {
 struct One<'a>(Option<Handed<'a>>);
 
 impl Deliveries for One<'_> {
+    fn carries_events(&mut self, _: bool) {}
+
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.0.take()? {
             Handed::Block(samples) => Delivery::Block(samples),
