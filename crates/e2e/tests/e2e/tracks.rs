@@ -33,6 +33,7 @@ pub use take_player::{
     a_takes_menu_player_draws_a_waveform_you_can_scrub,
     changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_change,
     loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers,
+    take_player_survives_playing_and_paused_reloads,
     the_space_bar_plays_and_pauses_the_focused_player,
     the_take_player_is_moved_resized_and_docked_like_any_window,
     the_take_player_skips_to_the_previous_and_next_playlist_row,
@@ -67,6 +68,7 @@ pub use track_settings::{
     lane_menu_removal_is_refused_if_recording_starts_after_confirmation,
     most_of_the_lane_menu_moved_to_its_settings_page,
     one_mismatch_policy_follows_takes_taps_and_feeds,
+    tall_lane_controls_fit_across_height_boundaries,
     track_audio_layout_is_changeable_and_survives_reload,
 };
 
@@ -392,7 +394,17 @@ async fn import_take_at(
         .send_keys(&wav.display().to_string())
         .await?;
 
-    driver.wait_count(TAKE, 1).await?;
+    if frames > rate * 60 {
+        driver
+            .wait_until_within(
+                std::time::Duration::from_secs(20),
+                "the imported take to appear",
+                async || Ok(driver.count(TAKE).await? == 1),
+            )
+            .await?;
+    } else {
+        driver.wait_count(TAKE, 1).await?;
+    }
     Ok(())
 }
 
@@ -669,30 +681,11 @@ async fn track_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
 }
 
 #[tracing::instrument(skip_all)]
-pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
+pub async fn track_feed_point_persists_across_tabs_and_fits_narrow_settings(
     driver: &mut TestDriver,
-    session: &mut Session,
+    _: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    driver.windows_run("toolbar-mixers", "mixers-open").await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-    driver.press_nth("[data-test='add-signal-midi']", 0).await?;
-    driver.wait_count(PORT_STRIPS, 2).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.strip_menu(STRIP_MENU, 0, "config").await?;
-    driver
-        .press_nth("[data-test='config-midi-enabled']", 0)
-        .await?;
-    driver.reload().await?;
-    driver
-        .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
-        .await?;
-    session.stop_server().await?;
-    session.start_server().await?;
-    driver.reload().await?;
-    driver.open_window(TRACKS_ENTRY).await?;
-    driver.wait_count(LANE_HEAD, 1).await?;
     track_points(driver, [false, false]).await?;
     driver.snapshot("track-settings-taps").await?;
 
@@ -780,6 +773,36 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         .wait_count("[data-window='config'] .livemix-form.livemix-narrow", 0)
         .await?;
     driver.snapshot("track-settings-playback-wide").await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.press_nth("[data-test='add-signal-midi']", 0).await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver
+        .press_nth("[data-test='config-midi-enabled']", 0)
+        .await?;
+    driver.reload().await?;
+    driver
+        .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
+        .await?;
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    track_points(driver, [false, false]).await?;
+    driver.choose("config-track-feed", "input1").await?;
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     head.context_click().await?;

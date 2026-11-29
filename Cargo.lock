@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "libc",
@@ -1711,9 +1711,9 @@ dependencies = [
 
 [[package]]
 name = "ipnet"
-version = "2.12.2"
+version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -1890,7 +1890,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "livemix"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "api",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "pod"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pod-macros",
  "protocol",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "pod-macros"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pod",
  "proc-macro2",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "bittle",
  "libspa-sys",
@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "libc",
  "tracing",

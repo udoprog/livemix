@@ -673,14 +673,47 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_menu(
 const HEAD_PARTS: &str =
     "[data-test='lane-head'] :is(.livemix-tracks-title, button, block, rotary)";
 
-/// **A lane head only draws what fits in it.** Every height either side of
-/// where the head changes what it shows, at the narrowest head there is, keeps
-/// its controls inside the head rather than clipped by its bottom edge, and
-/// what the head puts away is still in the lane menu.
+/// **A lane head only draws what fits in it (compact heights).** Every height
+/// either side of where the head changes what it shows across the compact
+/// boundaries, at the narrowest head there is, keeps its controls inside the
+/// head rather than clipped by its bottom edge, survives a reload, and keeps
+/// what the head puts away in the lane menu.
 #[tracing::instrument(skip_all)]
 pub async fn compact_lane_controls_fit_across_height_boundaries(
     driver: &mut TestDriver,
     _: &mut Session,
+) -> Result<()> {
+    assert_lane_controls_fit_at_heights(driver, &[48, 67, 68, 83, 84, 87, 88]).await?;
+
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    ensure!(
+        (lane_height(driver).await? - 88.0).abs() < 1.0,
+        "the lane height did not survive a reload"
+    );
+
+    driver.wait_count("[data-test='lane-source']", 0).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(MENU_SOURCE, 1).await?;
+
+    Ok(())
+}
+
+/// **A lane head only draws what fits in it (taller height boundaries).**
+/// Companion to [`compact_lane_controls_fit_across_height_boundaries`] covering
+/// the upper height thresholds so neither test approaches the per-test timeout.
+#[tracing::instrument(skip_all)]
+pub async fn tall_lane_controls_fit_across_height_boundaries(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    assert_lane_controls_fit_at_heights(driver, &[89, 107, 108, 109, 143, 144, 145]).await
+}
+
+async fn assert_lane_controls_fit_at_heights(
+    driver: &mut TestDriver,
+    heights: &[i64],
 ) -> Result<()> {
     one_lane(driver).await?;
 
@@ -693,7 +726,7 @@ pub async fn compact_lane_controls_fit_across_height_boundaries(
 
     let mut clipped = Vec::new();
 
-    for height in [48, 67, 68, 83, 84, 87, 88, 89, 107, 108, 109, 143, 144, 145] {
+    for &height in heights {
         set_lane_height(driver, height).await?;
 
         let head = driver.find_one_by(LANE_HEAD).await?.rect().await?;
@@ -722,39 +755,23 @@ pub async fn compact_lane_controls_fit_across_height_boundaries(
     }
 
     ensure!(clipped.is_empty(), "clipped by the lane head: {clipped:#?}");
-
-    set_lane_height(driver, 88).await?;
-    driver.reload().await?;
-    driver.wait_count(LANE_HEAD, 1).await?;
-
-    ensure!(
-        (lane_height(driver).await? - 88.0).abs() < 1.0,
-        "the lane height did not survive a reload"
-    );
-
-    driver.wait_count("[data-test='lane-source']", 0).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(MENU_SOURCE, 1).await?;
-
     Ok(())
 }
 
-/// Drag the lane's grip until the lane is `height` pixels tall, by way of a
-/// height past every one tested so each drag starts from a known one.
+/// Drag the lane's grip directly from its current height to `height`.
 async fn set_lane_height(driver: &TestDriver, height: i64) -> Result<()> {
-    let current = lane_height(driver).await? as i64;
-    driver
-        .find_one_by(LANE_GRIP)
-        .await?
-        .drag_by(0, 300 - current)
-        .await?;
-    driver.drop_held().await?;
-    driver
-        .find_one_by(LANE_GRIP)
-        .await?
-        .drag_by(0, height - 300)
-        .await?;
-    driver.drop_held().await?;
+    let current = lane_height(driver).await?.round() as i64;
+    let delta = height - current;
+
+    if delta != 0 {
+        driver
+            .find_one_by(LANE_GRIP)
+            .await?
+            .drag_by(0, delta)
+            .await?;
+        driver.drop_held().await?;
+    }
+
     driver
         .wait_until("the lane to reach the height asked for", async || {
             Ok((lane_height(driver).await? - height as f64).abs() < 1.0)

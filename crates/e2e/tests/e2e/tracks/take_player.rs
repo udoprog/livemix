@@ -1408,18 +1408,19 @@ pub async fn a_players_state_survives_a_page_reload(
 /// (the position must move on, past where it stood, never back to zero) --
 /// and the playlist and its current row survive every one of those reloads,
 /// on both tabs, along with the route and feed chosen at the very start.
-#[tracing::instrument(skip_all)]
-pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
+/// Set up a two-entry playlist with the longer take playing, routed off its
+/// default bus and feed, and seeked just past the start. Returns
+/// `(loaded_file, chosen_bus, chosen_feed)`.
+async fn setup_routed_playlist_player(
     driver: &mut TestDriver,
     session: &mut Session,
-) -> Result<()> {
+) -> Result<(String, String, String)> {
     const PLAYER_BUS: &str = "[data-test='take-player-bus']";
     const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const POSITION: &str = "[data-test='take-player-position']";
     const RECORDING: &str = "[data-test='take-player-recording']";
     const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const ROW: &str = "[data-test='take-playlist-row']";
-    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
     const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
     const OPTION: &str = "menu [data-test='select-option']";
     const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.livemix-active)";
@@ -1429,10 +1430,9 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
 
-    // Long enough that the whole two-tab dance below -- several waits, four
-    // page reloads -- cannot plausibly run the take out before the last of
-    // them, which would otherwise read as a frozen or reset clock rather
-    // than what it actually is: nothing left to advance.
+    // Long enough that the waits and reloads cannot plausibly run the take
+    // out before the last check, which would otherwise read as a frozen or
+    // reset clock rather than nothing left to advance.
     import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 30).await?;
     driver
         .wait_count(&format!("{TAKE}.livemix-recording"), 0)
@@ -1453,13 +1453,9 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     driver.raise_tab("Tracks").await?;
 
     // A two-entry playlist, built before anything is loaded, with the longer
-    // take added first so pressing its row is unambiguous: the point of this
-    // test is what a second view sees once something is playing, not how the
-    // playlist itself is assembled -- that is the other tests' job, and DOM
-    // order for takes on the same lane is not something to lean on. Adding
-    // the first one opens the player window and reflows the page, so the
-    // second is reached by index through `context_press_nth` rather than a
-    // handle taken before that reflow, which would otherwise go stale.
+    // take added first so pressing its row is unambiguous. Adding the first
+    // opens the player window and reflows the page, so the second is reached
+    // by index through `context_press_nth`.
     let mut indices = Vec::new();
     for (index, take) in driver.find_all(By::Css(TAKE)).await?.iter().enumerate() {
         let len: u64 = take.attr("data-len").await?.parse()?;
@@ -1469,10 +1465,6 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     for (_, index) in &indices {
         driver.context_press_nth(TAKE, *index).await?;
         driver.find_one_by(TAKE_ADD).await?.click().await?;
-        // Adding to the playlist opens the player window, floating over the
-        // middle of the timeline -- exactly where the other take can sit,
-        // which swallows its right-click. Close it before reaching for the
-        // next one; the playlist entry it just added stays regardless.
         close_player(driver).await?;
     }
     driver.open_window("toolbar-player").await?;
@@ -1495,21 +1487,26 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
 
     // Move it off its default bus and default feed -- a fresh load coming
     // back on the defaults instead of what was actually chosen is exactly
-    // what these checks below are for.
-    let default_bus = player_route(driver).await?.0;
+    // what these checks below are for. Keep the Output menu open across both
+    // picks so we don't pay redundant Escape/reopen round-trips.
     open_player_output(driver).await?;
+    let default_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let default_feed = driver
+        .find_one_by(PLAYER_FEED)
+        .await?
+        .attr("data-point")
+        .await?;
+
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(OPTION, 2).await?;
     driver.find_one_by(OTHER_OPTION).await?.click().await?;
     driver
         .wait_until("the route reading to change", async || {
-            Ok(player_route(driver).await?.0 != default_bus)
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != default_bus)
         })
         .await?;
-    let chosen_bus = player_route(driver).await?.0;
+    let chosen_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
 
-    let default_feed = player_route(driver).await?.1;
-    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
     // Post-FX because the point here is a feed that is not the default one,
@@ -1521,10 +1518,20 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         .await?;
     driver
         .wait_until("the feed reading to change", async || {
-            Ok(player_route(driver).await?.1 != default_feed)
+            Ok(driver
+                .find_one_by(PLAYER_FEED)
+                .await?
+                .attr("data-point")
+                .await?
+                != default_feed)
         })
         .await?;
-    let chosen_feed = player_route(driver).await?.1;
+    let chosen_feed = driver
+        .find_one_by(PLAYER_FEED)
+        .await?
+        .attr("data-point")
+        .await?;
+    driver.close_menu().await?;
 
     // Seek near the start, then let it play on a little: a reload that
     // silently restarted from zero would otherwise read no differently from
@@ -1547,18 +1554,35 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         })
         .await?;
 
+    Ok((loaded_file, chosen_bus, chosen_feed))
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const POSITION: &str = "[data-test='take-player-position']";
+    const RECORDING: &str = "[data-test='take-player-recording']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+
+    let (loaded_file, chosen_bus, chosen_feed) =
+        setup_routed_playlist_player(driver, session).await?;
+
     driver
         .in_new_tab("player", async || {
             ensure!(
                 driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file,
                 "the second tab loaded a different recording than the first"
             );
+            let (bus, feed) = player_route(driver).await?;
             ensure!(
-                player_route(driver).await?.0 == chosen_bus,
+                bus == chosen_bus,
                 "the second tab did not see the route chosen in the first"
             );
             ensure!(
-                player_route(driver).await?.1 == chosen_feed,
+                feed == chosen_feed,
                 "the second tab did not see the feed chosen in the first"
             );
             ensure!(
@@ -1607,8 +1631,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                 "reloading the second tab while paused lost which recording was loaded"
             );
             ensure!(
-                player_route(driver).await?.0 == chosen_bus
-                    && player_route(driver).await?.1 == chosen_feed,
+                player_route(driver).await? == (chosen_bus.clone(), chosen_feed.clone()),
                 "reloading the second tab while paused lost its route or feed"
             );
             ensure!(
@@ -1652,8 +1675,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                  continuing it: was {before_reload}, now {after_reload}"
             );
             ensure!(
-                player_route(driver).await?.0 == chosen_bus
-                    && player_route(driver).await?.1 == chosen_feed,
+                player_route(driver).await? == (chosen_bus.clone(), chosen_feed.clone()),
                 "reloading the second tab while playing lost its route or feed"
             );
             driver.wait_count(ROW, 2).await?;
@@ -1677,22 +1699,36 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         "the first tab does not agree on which recording is loaded"
     );
     ensure!(
-        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed,
+        player_route(driver).await? == (chosen_bus.clone(), chosen_feed.clone()),
         "the first tab does not agree on the route or feed the second tab left it on"
     );
     driver.wait_count(ROW, 2).await?;
     driver.wait_count(CURRENT_ROW, 1).await?;
 
-    // Now put the first tab itself through the same two reloads.
-    driver
-        .wait_until(
-            "the clock to move on a little before reloading",
-            async || {
-                let text = driver.find_one_by(POSITION).await?.text().await?;
-                Ok(parse_position(&text)?.0 > 2.0)
-            },
-        )
-        .await?;
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **Reloading the tab that started playback preserves playing and paused
+/// state, route, feed, and playlist.** Companion to
+/// [`two_tabs_stay_in_sync_and_each_survives_its_own_reload`] so each test
+/// stays comfortably under the per-test timeout on slower CI runners.
+#[tracing::instrument(skip_all)]
+pub async fn take_player_survives_playing_and_paused_reloads(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const POSITION: &str = "[data-test='take-player-position']";
+    const RECORDING: &str = "[data-test='take-player-recording']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+
+    let (loaded_file, chosen_bus, chosen_feed) =
+        setup_routed_playlist_player(driver, session).await?;
+
     let (before_first_reload, _) =
         parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
 
@@ -1714,9 +1750,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
          was {before_first_reload}, now {after_first_reload}"
     );
     ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
-    ensure!(
-        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed
-    );
+    ensure!(player_route(driver).await? == (chosen_bus.clone(), chosen_feed.clone()));
     driver.wait_count(ROW, 2).await?;
     driver.wait_count(CURRENT_ROW, 1).await?;
 
@@ -1747,9 +1781,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         "reloading the first tab while paused moved its position"
     );
     ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
-    ensure!(
-        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed
-    );
+    ensure!(player_route(driver).await? == (chosen_bus.clone(), chosen_feed.clone()));
     driver.wait_count(ROW, 2).await?;
     driver.wait_count(CURRENT_ROW, 1).await?;
 
@@ -3624,8 +3656,12 @@ pub async fn two_tabs_agree_when_a_take_reaches_its_end(
     const RECORDING: &str = "[data-test='take-player-recording']";
     const TAKE_RATE: u32 = 48_000;
 
+    // Long enough that opening a second tab and loading the dev wasm bundle
+    // under CI load cannot outrun the take before the second tab checks that
+    // playback is running; once it has seen playback running, it seeks near
+    // the end so the test still finishes quickly.
     ensure_take_plays(TAKE_RATE)?;
-    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 2).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 15).await?;
     driver
         .wait_count(&format!("{TAKE}.livemix-recording"), 0)
         .await?;
@@ -3657,6 +3693,11 @@ pub async fn two_tabs_agree_when_a_take_reaches_its_end(
                     .await?,
                 "the second tab did not see playback running"
             );
+
+            driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+            let waveform = driver.find_one_by(TAKE_PLAYER_WAVEFORM).await?;
+            let width = waveform.rect().await?.width;
+            waveform.click_by((width * 0.4) as i64, 0).await?;
 
             driver
                 .wait_until_within(
