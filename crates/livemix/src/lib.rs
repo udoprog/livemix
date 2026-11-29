@@ -77,9 +77,9 @@
 //! curl -fsSL https://udoprog.github.io/livemix/install.sh | sh
 //! ```
 //!
-//! It installs into `~/.local/bin` (set `LIVEMIX_INSTALL_DIR` to change that,
-//! or `LIVEMIX_VERSION` to pin a release). On Windows, download the zip from
-//! [releases].
+//! It installs `livemix` and `livemixctl` into `~/.local/bin` (set
+//! `LIVEMIX_INSTALL_DIR` to change that, or `LIVEMIX_VERSION` to pin a
+//! release). On Windows, download the zip from [releases].
 //!
 //! Run `livemix --open` to start livemix and open the mixer in your browser;
 //! the tray icon reopens it. On Linux, `livemix --install` adds a desktop
@@ -98,6 +98,7 @@
 //! cd livemix
 //! trug build --release
 //! cargo install --path crates/livemix --locked --features bundle
+//! cargo install --path crates/cli --locked
 //! ```
 //!
 //! <br>

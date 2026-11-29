@@ -191,15 +191,15 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reinstallme"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "311015cf42c7e048eb203e480bb9769eb77cc37a32af954811f7c9c9a2688968"
+checksum = "f0e907259e3c757576225340767cf1c006d52c9526f5b67c201cc0755847ab94"
 
 [[package]]
 name = "reinstallme-trug"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7510eebcc7808f56f6c3333e21ae54c0a6dd61e7029cf07af2c2f6d2f566e084"
+checksum = "f1c4d935fc8085d28df5342c70497b21d124cd8fb61e7aa661950ba0449add8f"
 dependencies = [
  "reinstallme",
  "trug-module",

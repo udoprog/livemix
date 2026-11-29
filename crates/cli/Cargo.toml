@@ -1,7 +1,10 @@
 [package]
-name = "cli"
+name = "livemixctl"
 edition = "2024"
 publish = false
+
+[lib]
+name = "cli"
 
 [[bin]]
 name = "livemixctl"

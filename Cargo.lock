@@ -457,27 +457,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "cli"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "api",
- "buildinfo",
- "clap",
- "dsp",
- "livemix",
- "musli-web",
- "tokio",
- "tokio-dbus",
- "tokio-dbus-codegen",
- "tokio-dbus-runtime",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "client"
-version = "0.0.3"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -1890,7 +1871,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "livemix"
-version = "0.0.3"
+version = "0.0.5"
 dependencies = [
  "anyhow",
  "api",
@@ -1936,6 +1917,25 @@ dependencies = [
  "tracing-subscriber",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "livemixctl"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "api",
+ "buildinfo",
+ "clap",
+ "dsp",
+ "livemix",
+ "musli-web",
+ "tokio",
+ "tokio-dbus",
+ "tokio-dbus-codegen",
+ "tokio-dbus-runtime",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "pod"
-version = "0.0.3"
+version = "0.0.0"
 dependencies = [
  "pod-macros",
  "protocol",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "pod-macros"
-version = "0.0.3"
+version = "0.0.0"
 dependencies = [
  "pod",
  "proc-macro2",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.0.3"
+version = "0.0.0"
 dependencies = [
  "bittle",
  "libspa-sys",
@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.0.3"
+version = "0.0.0"
 dependencies = [
  "libc",
  "tracing",

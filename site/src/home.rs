@@ -13,7 +13,8 @@ const INSTALL: &str = "curl -fsSL https://udoprog.github.io/livemix/install.sh |
 const FROM_SOURCE: &str = "git clone https://github.com/udoprog/livemix
 cd livemix
 trug build --release
-cargo install --path crates/livemix --locked --features bundle";
+cargo install --path crates/livemix --locked --features bundle
+cargo install --path crates/cli --locked";
 
 /// What livemix is good at, each with the turn of the knob drawn beside it.
 const STRENGTHS: &[(i32, &str, &str)] = &[
