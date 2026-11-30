@@ -7,11 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
 use sockel::{Align, Gap, Justify, cluster, stack};
-use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{Clamped, JsCast, UnwrapThrowExt};
-use web_sys::{
-    CanvasRenderingContext2d, Element, HtmlCanvasElement, ImageData, MouseEvent, ResizeObserver,
-};
+use wasm_bindgen::{Clamped, JsCast};
+use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement, ImageData, MouseEvent};
 use yew::prelude::*;
 
 use crate::class;
@@ -24,7 +21,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, SizeWatch};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -707,8 +704,7 @@ pub(crate) struct Rta {
     requested_bands: usize,
     plot_width: Option<f64>,
     registered: bool,
-    resize_observer: Option<ResizeObserver>,
-    resize_callback: Option<Closure<dyn FnMut()>>,
+    size: SizeWatch,
 }
 
 impl Component for Rta {
@@ -760,8 +756,7 @@ impl Component for Rta {
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
             plot_width: None,
             registered: false,
-            resize_observer: None,
-            resize_callback: None,
+            size: SizeWatch::new(),
         }
     }
 
@@ -840,7 +835,7 @@ impl Component for Rta {
                     "bands",
                     api::Value::i64(bands as i64),
                 );
-                return false;
+                return resized;
             }
             Msg::RemoveSource(target) => {
                 match target {
@@ -932,38 +927,13 @@ impl Component for Rta {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
-        if self.resize_observer.is_none() {
-            let svg_ref = self.svg_ref.clone();
-            let link = ctx.link().clone();
-            let callback = Closure::new(move || {
-                let Some(element) = svg_ref.cast::<Element>() else {
-                    return;
-                };
-
-                link.send_message(Msg::Resize(element.get_bounding_client_rect().width()));
-            });
-            let observer = ResizeObserver::new(callback.as_ref().unchecked_ref())
-                .expect_throw("resize observer");
-
-            self.resize_observer = Some(observer);
-            self.resize_callback = Some(callback);
-        }
-
-        if let (Some(observer), Some(element)) = (
-            self.resize_observer.as_ref(),
-            self.svg_ref.cast::<Element>(),
-        ) {
-            observer.observe(&element);
-        }
-
+        self.size
+            .measure(&self.svg_ref, ctx.link().callback(Msg::Resize));
         self.paint_spectrogram();
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        if let Some(observer) = self.resize_observer.take() {
-            observer.disconnect();
-        }
-
+        self.size.disconnect();
         self.global.remove_analyzer_view(self.view_id);
     }
 

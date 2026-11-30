@@ -578,13 +578,19 @@ const RTA_FREQUENCY_LABEL: &str = "[data-window='rta'] .livemix-rta-frequency-la
 
 /// The texts and horizontal extents of the frequency labels, left to right.
 async fn frequency_labels(driver: &TestDriver) -> Result<Vec<(String, f64, f64)>> {
-    let mut labels = Vec::new();
+    let script = r#"
+        return Array.from(document.querySelectorAll(arguments[0])).map(el => {
+            const rect = el.getBoundingClientRect();
+            return [el.textContent.trim(), rect.x, rect.x + rect.width];
+        });
+    "#;
 
-    for label in driver.find_all(By::Css(RTA_FREQUENCY_LABEL)).await? {
-        let rect = label.rect().await?;
-        labels.push((label.text().await?, rect.x, rect.x + rect.width));
-    }
+    let value = driver
+        .webdriver()
+        .execute(script, vec![serde_json::json!(RTA_FREQUENCY_LABEL)])
+        .await?;
 
+    let mut labels: Vec<(String, f64, f64)> = serde_json::from_value(value.json().clone())?;
     labels.sort_by(|a, b| a.1.total_cmp(&b.1));
     Ok(labels)
 }
@@ -633,11 +639,9 @@ pub async fn the_frequency_labels_stand_apart_docked_and_wide(
     );
 
     driver
-        .wait_until("the frequency labels", async || {
-            Ok(!driver
-                .find_all(By::Css(RTA_FREQUENCY_LABEL))
-                .await?
-                .is_empty())
+        .wait_until("the docked frequency labels", async || {
+            let count = frequency_labels(driver).await?.len();
+            Ok(count > 0 && count < 4)
         })
         .await?;
 
@@ -649,7 +653,7 @@ pub async fn the_frequency_labels_stand_apart_docked_and_wide(
 
     driver
         .wait_until("every frequency label on the wide plot", async || {
-            Ok(driver.find_all(By::Css(RTA_FREQUENCY_LABEL)).await?.len() == 4)
+            Ok(frequency_labels(driver).await?.len() == 4)
         })
         .await?;
 
