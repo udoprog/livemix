@@ -7,7 +7,14 @@ use yew::prelude::*;
 /// A group of a band's controls that holds blocks: they stand bare in the
 /// band rather than as a segmented row.
 pub(crate) fn band_part(ruled: bool) -> Classes {
-    classes!(sockel::toolbar_part(ruled), class::BAND_PART)
+    classes!(
+        sockel::ToolbarPartProps {
+            ruled,
+            ..Default::default()
+        }
+        .classes(),
+        class::BAND_PART
+    )
 }
 
 /// The line over a section: its title, an optional detail standing at the end

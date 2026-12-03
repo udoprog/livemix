@@ -1,6 +1,6 @@
 //! The transport: rewind, play, stop, record, and where the playhead is.
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use yew::prelude::*;
@@ -388,7 +388,7 @@ impl Component for TransportBar {
         let seconds = self.seconds();
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TRANSPORT, ctx.props().class.clone())}>
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::TRANSPORT, ctx.props().class.clone())}>
                 {block_row_of([rewind, play, stop, record, returns], classes!(class::TRANSPORT_KEYS))}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}

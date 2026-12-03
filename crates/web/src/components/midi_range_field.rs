@@ -10,7 +10,7 @@
 //! which without moving the band, and the whole-travel press is the way back to
 //! a mapping nobody has narrowed.
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -97,7 +97,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
                 <div class={classes!(class::RANGE_FIELD_BAND, inverted.then_some(class::INVERTED))} style={style} data-test="midi-range-band" />
             </div>
 
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::RANGE_FIELD_ENDS)}>
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::RANGE_FIELD_ENDS)}>
                 <span class={class::RANGE_FIELD_END}>{span.0}</span>
                 <span class={class::RANGE_FIELD_END}>{span.1}</span>
             </div>

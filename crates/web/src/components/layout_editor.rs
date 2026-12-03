@@ -1,7 +1,7 @@
 //! Building a strip out of rows and columns, by pressing them, and putting the
 //! rows in order by dragging them.
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -249,7 +249,7 @@ impl Component for LayoutEditor {
 
             let class = classes!(
                 class::LAYOUT_ROW,
-                cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false),
+                ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(),
                 self.row_drag
                     .is_some_and(|drag| drag.source == index)
                     .then_some(class::DRAGGING),

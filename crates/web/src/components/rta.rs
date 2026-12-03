@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, Insertion, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement, ImageData, MouseEvent};
 use yew::prelude::*;
@@ -1303,7 +1303,7 @@ impl Component for Rta {
 
             let key = waterfall.then(|| {
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RTA_KEY)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RTA_KEY)}>
                         <span class={class::RTA_KEY_LABEL}>{fmt_level(-floor as f32)}</span>
                         <span
                             class={class::RTA_KEY_RAMP}
@@ -1341,7 +1341,7 @@ impl Component for Rta {
                     let rows = series.iter().map(|s| {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
-                        <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
+                        <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                             <span class={class::RTA_SWATCH} style={format!("background: {}", s.color)} />
                             <span class={class::RTA_READOUT_NAME}>{s.name.clone()}</span>
                             <span class={class::RTA_READOUT_DB}>{fmt_level(db)}</span>
@@ -1492,7 +1492,7 @@ impl Component for Rta {
 
                     html! {
                         <div
-                            class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false))}
+                            class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes())}
                             data-test="rta-source"
                         >
                             <Toggle

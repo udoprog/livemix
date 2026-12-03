@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -422,7 +422,7 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_REMOVED_ROW, picked.then_some(class::SELECTED))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                <div key={format!("{file}#{:?}", take.recording_id)} class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LIBRARY_REMOVED_ROW, picked.then_some(class::SELECTED))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class={class::LIBRARY_REMOVED_NAME} data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class={class::LIBRARY_RECORDING_NAME}>{self.shown(&key)}</span>
                     </button>
@@ -437,7 +437,7 @@ impl Component for LibraryRemoved {
                     } else {
                         <span class={classes!(class::SORT_CELL, class::SORT_CELL_SIZE)} data-test="library-removed-size">{size(take.bytes)}</span>
                     }
-                    <span class={sockel::action_row(true, false)}>
+                    <span class={sockel::ActionRowProps { overlay: true, ..Default::default() }.classes()}>
                         <TakeLocation
                             path={AttrValue::from(take.path.clone())}
                             folder={TakeFolder::Retired}

@@ -2,7 +2,7 @@
 //! own that asks which parts of the desk to take.
 
 use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSection, MixId};
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::class;
@@ -96,7 +96,7 @@ fn mixer_switches(
             html! {
                 <div class={class::FORM_FIELD} data-test="desk-export-mixer" data-mixer={id.to_string()}>
                     <label class={classes!(class::FORM_LABEL, class::CONTAIN)}>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::INDENT)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::INDENT)}>
                         <Swatch color={mix_view.color_of(id)} />
                         <span class={class::TRUNCATE} data-test="desk-export-mixer-name">{name}</span>
                         </div>
@@ -248,7 +248,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                     }
                     {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::End, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     <sockel::Button
                         class={classes!(class::DESK_FILE_GO, disabled.then_some(class::DISABLED))}
                         icon={html! { <icon name="arrow-down-tray" /> }}
@@ -352,7 +352,7 @@ fn undo_body(
                     {l10n.text("desk-import-done")}
                 </span>
             </div>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::End, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                 <sockel::Button
                     class={classes!(class::DESK_FILE_UNDO, disabled.then_some(class::DISABLED))}
                     icon={html! { <icon name="arrow-uturn-left" /> }}
@@ -551,7 +551,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     <span class={class::FORM_HINT}>{l10n.text("desk-import-lead")}</span>
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Stretch, false, false), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::End, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), sockel::class::DIALOG_FOOT)} data-test="desk-file-footer">
                     {first}
                     {last}
                 </div>

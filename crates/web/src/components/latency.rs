@@ -5,7 +5,7 @@ use api::{Direction, PortId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::Global;
@@ -324,14 +324,14 @@ impl LatencyList {
             html! {
                 <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="latency-external-device"
                     data-device={device.name.clone()} key={device.name.clone()}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_CELL)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::LATENCY_CELL)}>
                         <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME, (!counts).then_some(class::OFF))}
                             title={device.description.clone()}>{device.description.clone()}</span>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS, class::LATENCY_FACTS)}>
                             <span class={class::JOINED_FACT} data-test="latency-external-reading">{reading}</span>
                         </div>
                     </div>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DEVICE_SWITCH)}
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::LATENCY_DEVICE_SWITCH)}
                         title={self.l10n.msg("latency-device-use", &named)}>
                         <sockel::Switch on={device.active} testid="latency-device-include" disabled={!enabled}
                             label={self.l10n.msg("latency-device-use", &named)}
@@ -417,14 +417,14 @@ impl LatencyList {
                 style={port.style.port_style()}
                 key={id.to_string()}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
                     <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME)} data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
                             class={class::STRIP_REF_TEXT}
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
                         <span class={classes!(class::JOINED_FACT, class::LATENCY_DEVICE)} data-test="latency-device">
                             {device}
                         </span>
@@ -441,7 +441,7 @@ impl LatencyList {
                         {Self::effects_fact(effects)}
                     </div>
                 </div>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::LATENCY_DELAY)} title={self.l10n.text("config-output-delay")}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::LATENCY_DELAY)} title={self.l10n.text("config-output-delay")}>
                     <NumberField<u32>
                         number={
                             Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
@@ -493,14 +493,14 @@ impl LatencyList {
                 style={port.style.port_style()}
                 key={port.id.to_string()}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::COLOURED, class::LATENCY_CELL)}>
                     <span class={classes!(class::JOINED_NAME, class::LATENCY_NAME)} data-test="latency-name">
                         <StripName
                             target={StripTarget::Port(port.direction, port.id)}
                             class={class::STRIP_REF_TEXT}
                             name={AttrValue::from(port.name.clone())} />
                     </span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS, class::LATENCY_FACTS)} title={facts_title}>
                         <span class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG)} data-test="latency-told">
                             {told}
                         </span>

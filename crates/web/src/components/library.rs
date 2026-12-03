@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
@@ -1164,7 +1164,7 @@ impl Library {
                         if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRelink(None)) } else { None }
                     })} />
                 </label>
-                <div class={sockel::action_row(false, false)}>
+                <div class={sockel::ActionRowProps { ..Default::default() }.classes()}>
                     <button type="submit" class={classes!(sockel::class::BUTTON, sockel::class::PRIMARY, (blank || relink.busy).then_some(class::DISABLED))} disabled={blank || relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-save">
                         {operation_icon("link", relink.busy && relink.length.is_none())}
                         <span>{self.l10n.text("library-relink-save")}</span>
@@ -1721,19 +1721,19 @@ impl Library {
                         {self.relink_form(ctx, relink)}
                     }
                     if recording.too_loud {
-                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-too-loud" role="status">
+                        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes()} data-test="library-too-loud" role="status">
                             <span class={classes!(class::STATUS_LABEL, class::WARNING)}>{self.l10n.text("library-too-loud-label")}</span>
                             <span class={class::LIBRARY_CHECK_SUMMARY}>{self.l10n.text("library-too-loud")}</span>
                         </div>
                     }
                     if recording.clipped {
-                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-clipped" role="status">
+                        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes()} data-test="library-clipped" role="status">
                             <span class={classes!(class::STATUS_LABEL, class::WARNING)}>{self.l10n.text("library-clipped-label")}</span>
                             <span class={class::LIBRARY_CHECK_SUMMARY}>{self.l10n.text("library-clipped")}</span>
                         </div>
                     }
                     if let Some(check) = check {
-                        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, true, false)} data-test="library-check-result" role="status">
+                        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes()} data-test="library-check-result" role="status">
                             <span class={classes!(class::STATUS_LABEL, if check.issues.is_empty() { class::SUCCESS } else { class::WARNING })}>
                                 {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
                             </span>
@@ -1780,7 +1780,7 @@ impl Library {
                                 }
                                 {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
                                 if history_pages > 1 {
-                                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_HISTORY_PAGINATION)} data-test="library-history-pagination">
+                                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LIBRARY_HISTORY_PAGINATION)} data-test="library-history-pagination">
                                         <sockel::Button class={class::LIBRARY_HISTORY_PREV} icon={html! { <icon name="chevron-left" /> }} testid="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))} />
                                         <span class={class::LIBRARY_HISTORY_RANGE} data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
                                         <sockel::Button class={class::LIBRARY_HISTORY_NEXT} icon={html! { <icon name="chevron-right" /> }} testid="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))} />
@@ -1979,7 +1979,7 @@ impl Library {
         };
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::INSET)} data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::INSET)} data-test="library-scope" data-project={self.project.as_ref().map(|project| project.name.clone())} title={hint}>
                 <icon name={if self.project.is_some() { "folder-open" } else { "archive-box" }} aria-hidden="true" />
                 <strong class={class::FILL} data-test="library-scope-title">{text}</strong>
             </div>
@@ -3833,13 +3833,13 @@ impl Component for Library {
                         (!on_item).then_some(Msg::ClearPicks)
                     })}>
                     if let Some(problem) = &self.import_problem {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_IMPORT_ALERT)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LIBRARY_IMPORT_ALERT)}>
                             <ProblemMark message={problem.clone()} test="library-import-problem" />
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
                         </div>
                     }
                     if let Some(problem) = &self.move_problem {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_IMPORT_ALERT)} role="alert" data-test="library-move-problem">
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LIBRARY_IMPORT_ALERT)} role="alert" data-test="library-move-problem">
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </div>
                     }
@@ -3867,7 +3867,7 @@ impl Component for Library {
                         } else if self.load_failed {
                             <p class={class::LIBRARY_EMPTY} role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::LIBRARY_EMPTY)} role="status" data-test="library-loading">
+                            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LIBRARY_EMPTY)} role="status" data-test="library-loading">
                                 <icon name="arrow-path" class={classes!(class::HINT, class::LIBRARY_SPINNER)} aria-hidden="true" />
                                 {self.l10n.text("library-loading")}
                             </div>

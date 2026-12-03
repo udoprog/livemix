@@ -1,7 +1,7 @@
 use api::{Direction, Kind, PortId, Signal};
 use musli_web::web03::prelude::*;
 
-use sockel::{Align, Gap, Justify, PanelGround, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, PanelGround, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -392,7 +392,7 @@ impl Component for Mix {
                                     <span class={class::GROUP_NAME}>{title}</span>
                                 </h4>
 
-                                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
+                                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIPS)}>
                                     {self.page_column(ctx, group, page, strips.len())}
                                     {for on_page.iter().cloned()}
                                 </div>
@@ -422,7 +422,7 @@ impl Component for Mix {
                                             </span>
                                         </h4>
 
-                                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
+                                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIPS)}>
                                             {self.page_column(ctx, group, page, strips.len())}
                                             {for on_page.iter().cloned()}
                                         </div>
@@ -462,7 +462,7 @@ impl Component for Mix {
                         <span class={class::GROUP_NAME}>{self.l10n.text(direction.long())}</span>
                     </h4>
 
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIPS)}>
                         {self.page_column(ctx, group, page, of_direction.len())}
 
                         {for on_page.iter().map(|p| self.strip(ctx, StripTarget::Port(direction, p.id)))}
@@ -504,7 +504,7 @@ impl Component for Mix {
                     if config.show_config {
                         <ConfigStrip />
                     }
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::GROUPS)}>{inner}</div>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::GROUPS)}>{inner}</div>
                     {self.view_menu(ctx, &config)}
                     {self.file_menu(ctx)}
                     {self.file_dialogs(ctx)}
@@ -523,7 +523,7 @@ impl Component for Mix {
                         <icon name={Group::Buses.icon()} aria-hidden="true" />
                         <span class={class::GROUP_NAME}>{self.l10n.text("mix-group-buses")}</span>
                     </h4>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIPS)}>
                         {self.page_column(ctx, Group::Buses, bus_page, all_buses.len())}
                         {for bus_group}
                         if config.show_buses && editing {
@@ -552,7 +552,7 @@ impl Component for Mix {
                             <icon name={Group::Dcas.icon()} aria-hidden="true" />
                             <span class={class::GROUP_NAME}>{self.l10n.text("mix-group-dcas")}</span>
                         </h4>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIPS)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIPS)}>
                             {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
                             {for shown_dcas.iter().map(|d| self.strip(ctx, StripTarget::Dca(d.id)))}
                             if editing {
@@ -576,7 +576,7 @@ impl Component for Mix {
                     <ConfigStrip />
                 }
 
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::GROUPS)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::GROUPS)}>
                     {inner}
                 </div>
 
@@ -1089,7 +1089,7 @@ impl Mix {
         };
 
         html! {
-            <div class={sockel::panel(PanelGround::Sunk, false, false)} data-test="mix-bar">
+            <div class={sockel::PanelProps { ground: PanelGround::Sunk, ..Default::default() }.classes()} data-test="mix-bar">
                 {showing_row}
             </div>
         }

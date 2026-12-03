@@ -2198,7 +2198,6 @@ impl Component for App {
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<Phrases> context={self.l10n.clone()}>
                     <ContextProvider<crate::ui::Manual> context={self.manual.clone()}>
-                        <sockel::Styles css={crate::STYLESHEET} />
                         <section class={class::CONTAINER}>
                             <Toolbar
                                 key="toolbar"

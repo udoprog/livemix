@@ -6,7 +6,7 @@ use api::{
     BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
     Direction, Insertion, MeterTaps, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -3112,7 +3112,7 @@ impl Component for Strip {
                 }
 
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::STRIP_ROW, adding.then_some(class::ADDING))} data-grow={grow}>{for cells}</div>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::STRIP_ROW, adding.then_some(class::ADDING))} data-grow={grow}>{for cells}</div>
                 }
             })
             .collect::<Vec<_>>();

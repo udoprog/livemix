@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::ProjectId;
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
@@ -584,7 +584,7 @@ impl Projects {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <div ref={remove_anchor.clone()} class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), class::FILL, class::PROJECT_TEXT)} draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
+                        <div ref={remove_anchor.clone()} class={classes!(ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::FILL, class::PROJECT_TEXT)} draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
                             <span class={class::PROJECT_NAME} data-test="project-name">{name.clone()}</span>
                         </div>
                         if let Some(problem) = problem {

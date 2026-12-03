@@ -1,6 +1,6 @@
 //! The controls pinned to the system tray, as Settings > Systray lists them.
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::Global;
@@ -61,11 +61,11 @@ pub(crate) fn SystrayList() -> Html {
 
         html! {
             <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="systray-pinned" data-address={text.clone()} key={text.clone()}>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL)} title={text.clone()}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL)} title={text.clone()}>
                     <span class={classes!(class::JOINED_NAME, class::SYSTRAY_NAME, missing.then_some(class::OFF))} data-test="systray-name">{name.clone()}</span>
 
                     if missing {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS)}>
                             <span class={class::JOINED_FACT} data-test="systray-missing">
                                 {l10n.text("systray-missing")}
                             </span>

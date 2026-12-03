@@ -9,7 +9,7 @@ use api::{
 };
 use musli_web::web03::prelude::*;
 
-use sockel::{Align, Gap, Justify, PanelGround, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, PanelGround, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -3650,7 +3650,7 @@ impl Routing {
 
         html! {
             <div
-                class={cluster(Gap::Snug, Justify::Start, Align::Center, true, false)}
+                class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes()}
                 data-test="routing-filters"
                 data-axis={axis.test()}
             >
@@ -3690,7 +3690,7 @@ impl Routing {
     /// inset and is left-aligned with it.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class={classes!(sockel::panel(PanelGround::Bare, false, true), sockel::class::SMALL)} data-test="routing-filter-bar">
+            <section class={classes!(sockel::PanelProps { ground: PanelGround::Bare, centered: true, ..Default::default() }.classes(), sockel::class::SMALL)} data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

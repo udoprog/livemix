@@ -2,6 +2,20 @@
 target = "crates/web/index.html"
 dist = "crates/web/dist"
 
+[style]
+classes = "src/style.rs"
+prefix = "livemix-"
+dynamic = [
+    "livemix-pre",
+    "livemix-pre-fx",
+    "livemix-post",
+    "livemix-post-fx",
+    "livemix-connected",
+    "livemix-refused",
+    "livemix-window-resize-*",
+    "livemix-window-resizing-*",
+]
+
 # The generated Sass name lists are written by the pre_build hook below; ignore
 # them so rewriting them doesn't retrigger the watcher into a rebuild loop.
 [watch]
@@ -20,10 +34,7 @@ command = "cargo"
 command_arguments = ["run", "-p", "tools", "--", "scss"]
 
 [[proxy]]
-rewrite = "/ws"
 backend = "ws://localhost:8140/ws"
-ws = true
 
 [[proxy]]
-rewrite = "/tracks"
 backend = "http://localhost:8140/tracks"

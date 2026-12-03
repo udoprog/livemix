@@ -45,7 +45,7 @@ use api::{
     ChainHost, Channel as ChannelLabel, Direction, GlobalId, Insertion, Kind, MeterLevels,
     PluginId, PluginKind, Polarity, PortId, SampleTarget, Signal, Style,
 };
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
@@ -607,7 +607,7 @@ fn InspectorDemo() -> Html {
 fn SoloDemo() -> Html {
     html! {
         <Bench>
-            <div class={classes!(cluster(Gap::Normal, Justify::End, Align::Center, false, false), class::DEMO_TOOLBAR)}>
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::End, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::DEMO_TOOLBAR)}>
                 <ClearSolo ready={true} />
             </div>
             <div class={class::DEMO_STRIPS}>

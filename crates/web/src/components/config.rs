@@ -3,7 +3,7 @@ use api::{
     Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackId, TrackTarget,
 };
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -742,7 +742,7 @@ impl Component for Config {
                 "config-polarity",
                 self.l10n.text("control-polarity-hint").into(),
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::JOINED, class::JOINED_TOGGLES)}>{for rows}</div>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::JOINED, class::JOINED_TOGGLES)}>{for rows}</div>
                 },
                 ctx.link().callback(|()| Msg::ClearPolarity),
             )
@@ -780,7 +780,7 @@ impl Component for Config {
             let blocks = switch_buttons.into_iter().flatten().chain(record_button);
 
             html! {
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::FORM_WIDE)} data-test="config-transport-buttons">
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::FORM_WIDE)} data-test="config-transport-buttons">
                     <block-row class={classes!(class::SEGMENTED, class::STRIP_PRESS_ROW)} data-test="config-transport-switches">
                         {for blocks.map(Block::render)}
                     </block-row>
@@ -952,7 +952,7 @@ impl Component for Config {
                         "config-channel",
                         "config-channel-hint",
                         html! {
-                            <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false)}>
+                            <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, ..Default::default() }.classes()}>
                                 <ChannelSelect class={sockel::class::BUTTON} value={port.channel} onchange={onchannel} />
                             </div>
                         },
@@ -1403,7 +1403,7 @@ impl Component for Config {
             self.setting(
                 "config-track-capture",
                 self.l10n.text("config-track-capture-hint").into(),
-                html! { <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::CHOICE_TRACK)}>{for api::TrackCapture::ALL.map(toggle)}</div> },
+                html! { <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::CHOICE_TRACK)}>{for api::TrackCapture::ALL.map(toggle)}</div> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
             )
@@ -3029,7 +3029,7 @@ fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html 
     let travel = Travel::new(knob, gain::BALANCE_MIN, gain::BALANCE_MAX, 0);
 
     html! {
-        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
+        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
             <input
                 class={classes!(class::FORM_RANGE_INPUT, class::BANDED, class::BIPOLAR)}
                 type="range"
@@ -3065,7 +3065,7 @@ fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callba
     let travel = Travel::new(knob, gain::TRIM_MIN, gain::TRIM_MAX, 0);
 
     html! {
-        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
+        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
             <input
                 class={classes!(class::FORM_RANGE_INPUT, class::BANDED, class::BIPOLAR)}
                 type="range"

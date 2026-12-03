@@ -348,7 +348,7 @@ impl Component for Logs {
             <div class={classes!(stack(Gap::Tight), class::LOGS_PAGE)}>
                 {self.command_bar(ctx, level)}
 
-                <div class={sockel::tool_band(false, true)}>
+                <div class={sockel::ToolbarProps { band: true, search: true, ..Default::default() }.classes()}>
                     <TextInput
                         class={class::FILL}
                         value={self.search.clone()}

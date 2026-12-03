@@ -18,7 +18,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use api::RecordingId;
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent};
 
@@ -1022,7 +1022,7 @@ impl WindowManager {
         html! {
             <div class={class::PLAYER_PAGE} tabindex="-1" {onkeydown}>
                 {toolbar}
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::INSET)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::INSET)}>
                     <data class={class::PLAYER_TITLE} data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
                             <strong class={class::PLAYER_TRACK} data-test="take-player-name">
@@ -1036,7 +1036,7 @@ impl WindowManager {
                     </data>
                 </div>
                 {self.player_waveform_view(ctx)}
-                <div class={sockel::tool_band(false, false)}>
+                <div class={sockel::ToolbarProps { band: true, ..Default::default() }.classes()}>
                     {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
                     <button type="button" class={classes!(sockel::class::BUTTON, sockel::class::ICON, (not_ready || pending).then_some(class::DISABLED))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}
@@ -1242,7 +1242,7 @@ impl WindowManager {
                                 class={class::FILL} />
                         </menu-item>
                         if deaf {
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::PLAYER_DEAF)} data-test="take-player-feed-deaf">
+                            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::PLAYER_DEAF)} data-test="take-player-feed-deaf">
                                 <icon name="exclamation-triangle" class={class::PLAYER_DEAF_ICON} aria-hidden="true" />
                                 <span>{self.l10n.text("tracks-take-player-feed-deaf")}</span>
                                 <Help text={self.l10n.text("tracks-take-player-feed-deaf-detail")} />
@@ -1645,7 +1645,7 @@ impl WindowManager {
             >
                 <button type="button" class={class::TAKE_PLAYLIST_LOAD} data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                     {marker}
-                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
+                    <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                         if entry.color != api::Color::EMPTY {
                             <Swatch color={entry.color} />
                         }

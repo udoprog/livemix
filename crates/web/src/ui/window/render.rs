@@ -12,7 +12,7 @@ use super::{
     classes, controllers, html, menu_key, nodes,
 };
 use crate::class;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 
 impl WindowManager {
     /// The window's own menu, put up by a right-click on its titlebar or on a
@@ -415,7 +415,7 @@ impl WindowManager {
 
         let title = tabs.is_none().then(|| {
             html! {
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::WINDOW_TITLE_LONE)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::WINDOW_TITLE_LONE)}>
                     {self.window_icon(kind)}
                     <span class={classes!(class::WINDOW_TITLE_TEXT, class::LONE)}>{self.window_title(kind)}</span>
                 </div>
@@ -512,7 +512,7 @@ impl WindowManager {
                 <div class={classes!(stack(Gap::None), class::WINDOW_PANEL)} onmousedown={on_focus}>
                     <div
                         class={classes!(
-                            cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
+                            ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(),
                             class::WINDOW_TITLE,
                             joining.then_some(class::WINDOW_JOINING))}
                         ref={self.title_ref(id)}
@@ -947,7 +947,7 @@ impl WindowManager {
             .and_then(|drag| self.kind(drag.id))
             .map(|kind| {
                 html! {
-                    <div key="tab-ghost" class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TAB, class::TAB_GHOST)} aria-hidden="true">
+                    <div key="tab-ghost" class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::TAB, class::TAB_GHOST)} aria-hidden="true">
                         {self.window_icon(kind)}
                         <span class={class::TAB_TEXT}>{self.window_title(kind)}</span>
                     </div>
@@ -1031,7 +1031,7 @@ impl WindowManager {
                     tabindex="0"
                     ref={self.tab_ref(id)}
                     class={classes!(
-                        cluster(Gap::Normal, Justify::Start, Align::Center, false, false),
+                        ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(),
                         class::TAB,
                         (front == Some(id)).then_some(class::ACTIVE),
                         (carried == Some(id)).then_some(class::TAB_DRAGGING))}
@@ -1069,7 +1069,7 @@ impl WindowManager {
             <div
                 ref={strip.clone()}
                 class={classes!(
-                    cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false),
+                    ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(),
                     class::WINDOW_TABS,
                     fit.and_then(|fit| fit.class()),
                     hidden.classes())}

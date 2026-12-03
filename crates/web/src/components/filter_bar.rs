@@ -2,7 +2,7 @@
 //! page it narrows.
 
 use api::Style;
-use sockel::{PanelGround, panel};
+use sockel::{PanelGround, PanelProps};
 use yew::prelude::*;
 
 use crate::class;
@@ -66,7 +66,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
     html! {
         <div
             class={classes!(
-                panel(props.ground, true, false),
+                PanelProps { ground: props.ground, line: true, ..Default::default() }.classes(),
                 (props.ground == PanelGround::Tint).then_some(sockel::class::SMALL),
                 props.class.clone()
             )}

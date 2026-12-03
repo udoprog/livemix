@@ -23,7 +23,7 @@ pub(crate) fn phrasebook() -> Phrasebook {
                 .map(|locale| (lang(*locale), locale.label())),
         )
         .catalog(&L10N)
-        .catalog(&sockel::phrasebookcatalog01::L10N)
+        .catalog(&sockel::l10n::CATALOG)
         .build()
 }
 

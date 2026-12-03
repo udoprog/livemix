@@ -10,7 +10,7 @@ use api::{
     PortId, Rule, Span, Style, crossing, crossing::Standing,
 };
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -492,7 +492,7 @@ impl Rules {
 
         html! {
             <div class={classes!(stack(Gap::Tight), class::RULES_SECTION)} data-test="rules-devices">
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::RULES_HEADING)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RULES_HEADING)}>
                     <Channel
                         class={class::RULES_PORT}
                         style={p.style}
@@ -731,7 +731,7 @@ impl Rules {
                     .callback(move |_: MouseEvent| Msg::Remap(link, node_id));
 
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RULES_WIRE)} data-test="rule-wires" key={node.id.to_string()}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RULES_WIRE)} data-test="rule-wires" key={node.id.to_string()}>
                         <span class={class::RULES_WIRE_DEVICE}>{name}</span>
                         <span class={classes!(class::RULES_WIRE_TEXT, class::FILL)} data-test="rule-wire-text">{text}</span>
                         if !wired.is_empty() {
@@ -1005,7 +1005,7 @@ impl Rules {
 
         html! {
             <div class={classes!(stack(Gap::Tight), class::RULES_SECTION)}>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::RULES_HEADING)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RULES_HEADING)}>
                     <Channel
                         class={classes!(class::RULES_PORT, (!present).then_some(class::RULES_PORT_ABSENT))}
                         {style}
@@ -1028,7 +1028,7 @@ impl Rules {
                 </div>
                 {for rows}
                 if only.is_none() && present {
-                    <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false)}>
+                    <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes()}>
                         <button
                             type="button"
                             class={classes!(class::RULES_GHOST, class::FILL)}
@@ -1214,7 +1214,7 @@ impl Rules {
 
         html! {
             <div class={classes!(stack(Gap::Tight), class::RULES_RULE, (!enabled).then_some(class::OFF))} key={link.to_string()}>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RULES_RULE_LINE)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RULES_RULE_LINE)}>
                     <input
                         class={classes!(
                             class::INPUT_TEXT,

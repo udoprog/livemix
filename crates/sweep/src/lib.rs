@@ -7,7 +7,7 @@
 //! reading - they are handed the directories to walk and report what they
 //! found, so that one body of code answers both `cargo test -p web` and
 //! `cargo run -p tools -- check-...`. (Which classes are written and styled is
-//! `crates/web/tests/style_classes.rs`, on sockel.)
+//! `trug check`.)
 //!
 //! Nothing here panics and nothing asserts. A sweep that cannot finish says so
 //! as an error, because the caller that has somewhere to print it is the binary

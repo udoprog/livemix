@@ -12,7 +12,7 @@
 //! a reading of the projects' folders too.
 
 use musli::{Decode, Encode};
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
@@ -157,7 +157,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     let empty = folders.is_empty() && contents.is_empty();
     html! {
-        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::EXPLORER_NAV, props.narrow.then_some(class::NARROW), props.flush.then_some(class::FLUSH))} data-test={format!("{test}-explorer")}>
+        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::EXPLORER_NAV, props.narrow.then_some(class::NARROW), props.flush.then_some(class::FLUSH))} data-test={format!("{test}-explorer")}>
             <sockel::Button icon={html! { <icon name="arrow-left" /> }} testid={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }} />
             <nav ref={path_ref} class={class::EXPLORER_PATH} aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
@@ -756,7 +756,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     html! {
         <section ref={section} class={classes!(class::FOLDER, props.bare.then_some(class::BARE), props.selected.then_some(class::SELECTED), props.picked.then_some(class::PICKED), over.then_some(class::DROP_TARGET))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
-            <div class={classes!(cluster(Gap::None, Justify::Start, Align::Center, false, false), class::FOLDER_HEADING)} {oncontextmenu}>
+            <div class={classes!(ClusterProps { gap: Gap::None, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::FOLDER_HEADING)} {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class={class::FOLDER_GLYPH} aria-hidden="true" />
                     {editor}

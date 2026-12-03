@@ -364,7 +364,7 @@ impl Keyboard {
         let named = u8::try_from(bottom).map(pitch_name).unwrap_or_default();
 
         html! {
-            <div class={sockel::tool_band(false, false)}>
+            <div class={sockel::ToolbarProps { band: true, ..Default::default() }.classes()}>
                 {step(octave - 1, "chevron-left", "keyboard-lower", "keyboard-lower")}
                 <span class={class::KEYBOARD_OCTAVE} data-test="keyboard-octave">{named}</span>
                 {step(octave + 1, "chevron-right", "keyboard-raise", "keyboard-raise")}

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
@@ -889,7 +889,7 @@ impl MidiMonitor {
                 data-subject={subject_key(device)}
                 key={subject_key(device)}
             >
-                <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
+                <div class={ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                     <Toggle
                         class={classes!(class::MIDI_SOURCE_HEAD, class::FILL, only.then_some(class::ACTIVE))}
                         test="midi-source-only"
@@ -898,7 +898,7 @@ impl MidiMonitor {
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FILL)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::FILL)}>
                             if let Some(id) = device.controller() {
                                 <controllers::ControllerName
                                     controller={id}
@@ -1050,7 +1050,7 @@ impl MidiMonitor {
                         key={id.to_string()}
                     >
                         {label}
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FORM_VALUE)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::FORM_VALUE)}>
                             <span class={classes!(class::FORM_HINT, class::FILL)}>{self.l10n.text(hint)}</span>
                             {detach}
                         </div>
@@ -1088,7 +1088,7 @@ impl MidiMonitor {
                         key={subject_key(subject)}
                     >
                         <span class={class::FORM_LABEL}>{name.clone()}</span>
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::FORM_VALUE)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::FORM_VALUE)}>
                             <span class={classes!(class::FORM_HINT, class::FILL)}>
                                 {self.l10n.text("midi-devices-listening")}
                             </span>
@@ -1111,7 +1111,7 @@ impl MidiMonitor {
 
         html! {
         <div class={class::INSET} data-test="midi-devices">
-            <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
+            <div class={ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                 <h3 class={classes!(class::FORM_HEADING, class::FILL)}>{self.l10n.text("midi-devices-title")}</h3>
 
             </div>
@@ -1262,7 +1262,7 @@ impl MidiMonitor {
                     {ear.unwrap_or_default()}
                 </span>
                 <span class={class::MIDI_SAID}>{said}</span>
-                <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)} data-test="midi-answered">
+                <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()} data-test="midi-answered">
                     { for self.answered(event).into_iter().map(|(id, mapping)| {
                         let off = !mapping.enabled;
 

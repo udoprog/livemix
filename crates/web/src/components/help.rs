@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use api::TutorialConfig;
-use sockel::{Align, Gap, Justify, cluster, stack, use_width};
+use sockel::{Align, ClusterProps, Gap, Justify, stack, use_width};
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
@@ -282,7 +282,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                 </span>
 
                 if !empty {
-                    <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>{walk}</div>
+                    <div class={ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>{walk}</div>
                 }
             </div>
         }
@@ -363,7 +363,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                 ref={panel.clone()}
                 class={classes!(stack(Gap::Tight), class::HELP_PANEL, props.asked.then_some(class::HELP_MANUAL))}
             >
-                <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
+                <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                     <icon
                         name={page.kind.icon()} class={class::HELP_HEADER_GLYPH}
                         aria-hidden="true"
@@ -382,7 +382,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     />
                 </div>
 
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::HELP_CONTENT, (!standing).then_some(class::FOLDED))}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::HELP_CONTENT, (!standing).then_some(class::FOLDED))}>
                     if search.is_some() || rail.is_some() {
                         <div class={classes!(stack(Gap::Tight), class::HELP_NAV)}>
                             {search}
@@ -395,7 +395,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </div>
 
-                <div class={sockel::action_row(false, false)}>
+                <div class={sockel::ActionRowProps { ..Default::default() }.classes()}>
                     {pager}
 
                     <span class={class::FILL} />

@@ -14,7 +14,7 @@ use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use web_sys::{PointerEvent, WheelEvent};
 
 use super::player::PlayerOpen;
@@ -817,7 +817,7 @@ impl WindowManager {
         let follow = self.l10n.text("player-follow");
 
         html! {
-            <div class={cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false)} role="group" aria-label={self.l10n.text("player-zoom")}>
+            <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes()} role="group" aria-label={self.l10n.text("player-zoom")}>
                 {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
                 {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
                 {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
@@ -856,7 +856,7 @@ impl WindowManager {
         let guidance = self.l10n.text(WindowManager::take_player_guidance(*error));
 
         html! {
-            <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, false, false), class::ERROR_CARD)} data-test="take-player-error" role="alert">
+            <div class={classes!(ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::ERROR_CARD)} data-test="take-player-error" role="alert">
                 <icon name="exclamation-triangle" class={class::ERROR_CARD_ICON} aria-hidden="true" />
                 <span class={class::ERROR_CARD_TEXT} title={guidance.clone()}>{guidance}</span>
                 <button

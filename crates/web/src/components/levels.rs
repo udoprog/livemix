@@ -3,7 +3,7 @@
 
 use api::{BusId, ChainHost, Direction, PortId, SampleTarget};
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -95,8 +95,8 @@ impl Levels {
 
     fn row(&self, row: &Row) -> Html {
         html! {
-            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::LEVELS_ROW, class::INSET)} key={format!("{:?}", row.host)} data-test="levels-row">
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::LEVELS_LABEL)}>
+            <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LEVELS_ROW, class::INSET)} key={format!("{:?}", row.host)} data-test="levels-row">
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::LEVELS_LABEL)}>
                     <span class={classes!(class::LEVELS_NAME, row.muted.then_some(class::MUTED))}>{row.name.clone()}</span>
                     if row.muted {
                         <span class={class::LEVELS_MUTED} data-test="levels-muted">{self.l10n.text("levels-muted")}</span>

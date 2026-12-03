@@ -7,7 +7,7 @@ use std::rc::Rc;
 use api::{Direction, GraphConfig, Insertion, SoloConfig};
 use musli::{Decode, Encode};
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -1880,7 +1880,7 @@ impl Settings {
             "peers-own-key",
             "peers-own-key-hint",
             html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::FORM_READING_ROW)}>
                     <span class={class::FORM_READING} data-test="peers-own-key">{key.clone()}</span>
                     <sockel::Button
                         icon={html! { <icon name="clipboard-document" /> }}
@@ -2050,10 +2050,10 @@ impl Settings {
 
             html! {
                 <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="peer" key={id.to_string()}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::PEER_CELL)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::PEER_CELL)}>
                         <span class={class::JOINED_NAME} data-test="peer-name" title={name.clone()}>{name}</span>
 
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS)}>
                             <span
                                 class={classes!(class::JOINED_FACT, class::PEER_STATE, format!("livemix-{}", state.short()))}
                                 data-test="peer-state"
@@ -2408,7 +2408,7 @@ impl Settings {
                 "server-logs",
                 "server-logs-hint",
                 html! {
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FORM_READING_ROW)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::FORM_READING_ROW)}>
                         <sockel::Button
                             icon={html! { <icon name="clipboard-document" /> }}
                             testid="server-logs-copy"
@@ -2576,7 +2576,7 @@ impl Settings {
         } else {
             html! {
                 <div class={stack(Gap::Tight)}>
-                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, true, false)} data-test="solo-monitors">{for monitors}</div>
+                    <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes()} data-test="solo-monitors">{for monitors}</div>
                     <Note
                         test="solo-monitor-listening"
                         text={self.l10n.text("solo-monitor-listening")}
@@ -3736,7 +3736,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
     let fill = f64::from(value - min) / f64::from((max - min).max(1)) * 100.0;
 
     html! {
-        <div class={cluster(Gap::Medium, Justify::Start, Align::Center, false, false)}>
+        <div class={ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
             <input
                 class={classes!(class::FORM_RANGE_INPUT, class::BANDED)}
                 type="range"

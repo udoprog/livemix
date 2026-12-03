@@ -1,7 +1,7 @@
 //! DCAs: which fader this strip is connected to, and which strips a fader connects to.
 
 use api::{DcaId, DcaTarget};
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -157,7 +157,7 @@ impl Dcas {
 
         html! {
             <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="dca-assigned" key={dca_id.to_string()}>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, class::DCA_CELL)} style={dca.style.port_style()}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::COLOURED, class::DCA_CELL)} style={dca.style.port_style()}>
                     <span class={class::DCA_CELL_NAME}>{name.clone()}</span>
                 </div>
 
@@ -246,7 +246,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
             >
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::FILL)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::FILL)}>
                     <span class={classes!(class::MEMBER_TOKEN, class)}>{name}</span>
                 </div>
                 <icon class={class::MENU_GLYPH} name="x-mark" />

@@ -8,7 +8,7 @@ use api::{
 use dsp::{
     ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, position, synth, voice,
 };
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -1092,7 +1092,7 @@ impl Plugins {
         html! {
             <div class={classes!(stack(Gap::Tight), class::PLUGIN_PORT, class::FORM_WIDE)} key={format!("{}:{port}", side.port_name())}>
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::PLUGIN_PORT_ROW)}
+                    class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::PLUGIN_PORT_ROW)}
                     data-test="plugin-port-row"
                     data-side={side.port_name()}
                     data-port={port.to_string()}
@@ -1115,7 +1115,7 @@ impl Plugins {
                     >
                         <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
                     </InlineToggle>
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), sockel::class::GROW)}>{for chips}</div>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, ..Default::default() }.classes(), sockel::class::GROW)}>{for chips}</div>
                 </div>
                 {silent}
                 {self.chain_map(ctx, plugin, side, port)}
@@ -1538,12 +1538,12 @@ impl Plugins {
                 />
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, false, false), class::FORM_WIDE)}>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, true, false), class::EQ_SECTIONS)}>{ for sections }</div>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::FORM_WIDE)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, ..Default::default() }.classes(), class::EQ_SECTIONS)}>{ for sections }</div>
                     {add}
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::FORM_WIDE)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::FORM_WIDE)}>
                     <button
                         class={class::PLUGIN_POWER}
                         onclick={ontoggle}
@@ -1719,7 +1719,7 @@ impl Plugins {
             }
         };
 
-        let beside = html! { <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>{for extra.beside}</div> };
+        let beside = html! { <div class={ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>{for extra.beside}</div> };
 
         let (body, value) = match param.unit {
             Unit::Bool | Unit::Choice(..) => (

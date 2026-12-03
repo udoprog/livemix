@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use musli::{Decode, Encode};
 
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use web_sys::Element;
 use yew::prelude::*;
 
@@ -812,7 +812,7 @@ impl Component for Dsp {
                 l10n,
                 label,
                 html! {
-                    <div class={cluster(Gap::Normal, Justify::Start, Align::Center, false, false)}>
+                    <div class={ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                         {share}
                         <span class={class::FORM_VALUE}>{timing(value)}</span>
                     </div>
@@ -1016,7 +1016,7 @@ impl Dsp {
                 s.name,
                 &format!("{}-hint", s.name),
                 html! {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::DSP_HEALTH_ROW)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::DSP_HEALTH_ROW)}>
                         {lane(s, worst, columns)}
                         <span class={classes!(class::FORM_VALUE, value_color)}>
                             {s.total.to_string()}
@@ -1047,7 +1047,7 @@ impl Dsp {
                 <div class={classes!(stack(Gap::Snug), class::FORM_WIDE)}>
                     {stacked(&series, columns)}
                     if !legend.is_empty() {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, true, false), class::DSP_LEGEND)}>{for legend}</div>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::DSP_LEGEND)}>{for legend}</div>
                     }
                 </div>
 
@@ -1123,7 +1123,7 @@ impl Dsp {
                     s.name,
                     &format!("{}-hint", s.name),
                     html! {
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::DSP_HEALTH_ROW)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::DSP_HEALTH_ROW)}>
                             {lane(s, worst, columns)}
                             <span class={classes!(class::FORM_VALUE, value_color)}>
                                 {s.total.to_string()}
@@ -1498,7 +1498,7 @@ impl Dsp {
                     </span>
                 </div>
 
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Stretch, true, false), class::FORM_WIDE)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Stretch, ..Default::default() }.classes(), class::FORM_WIDE)}>
                     {span_select}
                     {follow}
                 </div>

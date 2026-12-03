@@ -2,7 +2,7 @@
 //! beats.
 
 use api::TracksConfig;
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::Global;
@@ -203,7 +203,7 @@ impl Component for GridMenu {
                     <div class={class::MENU_FIELD}>
                         <span class={class::FORM_HINT}>{self.l10n.text("tracks-tempo-meter")}</span>
 
-                        <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
+                        <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                             <NumberField<u32>
                                 soft=false
                                 class={class::INPUT_NARROW}

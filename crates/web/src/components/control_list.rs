@@ -2,7 +2,7 @@
 //! lists them for the command line and the HTTP API too.
 
 use api::{ControlStrip, EntityKind};
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::Global;
@@ -607,7 +607,7 @@ impl Component for ControlList {
 
         html! {
             <div class={classes!(stack(Gap::Tight), class::CONTROL_LIST_PAGE)}>
-                <div class={sockel::tool_band(false, true)}>
+                <div class={sockel::ToolbarProps { band: true, search: true, ..Default::default() }.classes()}>
                     <TextInput
                         class={class::FILL}
                         value={self.search.clone()}
@@ -677,7 +677,7 @@ impl ControlList {
                 data-name={entity.name.clone()}
             >
                 if let Some(name) = &entity.name {
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::CONTROL_ENTITY_NAME)} data-test="control-entity-name">
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::CONTROL_ENTITY_NAME)} data-test="control-entity-name">
                         <Swatch color={entity.color} />
                         <span class={class::CONTROL_ENTITY_TEXT}>{name.clone()}</span>
                     </div>
@@ -688,7 +688,7 @@ impl ControlList {
                         data-test={child.kind.test()}
                         data-name={child.name.clone()}
                     >
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::CONTROL_CHILD_NAME)} data-test="control-child-name">
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::CONTROL_CHILD_NAME)} data-test="control-child-name">
                             <icon name={child.kind.icon()} class={class::MENU_GLYPH} aria-hidden="true" />
                             <span class={class::CONTROL_ENTITY_TEXT}>{child.name.clone()}</span>
                         </div>

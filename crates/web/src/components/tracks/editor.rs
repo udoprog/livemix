@@ -24,7 +24,7 @@
 use super::*;
 use crate::class;
 use crate::components::band_part;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
@@ -306,11 +306,11 @@ impl Tracks {
         );
 
         html! {
-            <div class={sockel::tool_band(true, false)} data-test="note-editor-bar">
+            <div class={sockel::ToolbarProps { band: true, chrome: true, ..Default::default() }.classes()} data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
-                <span class={classes!(class::TRACKS_EDITOR_SHUT, sockel::toolbar_part(true))}>
+                <span class={classes!(class::TRACKS_EDITOR_SHUT, sockel::ToolbarPartProps { ruled: true, ..Default::default() }.classes())}>
                     {block_row_of(
                         [
                             Block::new(
@@ -472,7 +472,7 @@ impl Tracks {
         html! {
             <div class={classes!(stack(Gap::Snug), class::TRACKS_EDITOR_TAKE_FACTS)} data-test="note-editor-take">
                 if let Some(recording) = recording {
-                    <div class={cluster(Gap::Snug, Justify::Start, Align::Center, false, false)}>
+                    <div class={ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes()}>
                         <data
                             class={classes!(class::TRACKS_EDITOR_FILE, class::FILL)}
                             data-test="note-editor-file"

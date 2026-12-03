@@ -1,6 +1,6 @@
 use super::*;
 use crate::class;
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 
 /// Pack a lane's takes into rows, so two that overlap are both visible.
 pub(crate) fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, usize) {
@@ -401,7 +401,7 @@ impl Tracks {
                     onpointerup={presses.release_head.clone()}
                     onkeydown={presses.keys.clone()}
                 >
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::TRACKS_TITLE)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::TRACKS_TITLE)}>
                         <span class={class::TRACKS_NAME} data-test="lane-name">
                             {self.lane_name(track)}
                         </span>

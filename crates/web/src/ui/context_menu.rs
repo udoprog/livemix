@@ -325,7 +325,7 @@ impl Component for ContextMenu {
         let list = html! {
             <menu
                 class={classes!(
-                    sockel::menu(sockel::MenuWidth::Regular, true, false),
+                    sockel::MenuSurface { width: sockel::MenuWidth::Regular, tight: true, ..Default::default() }.classes(),
                     props.class.clone(),
                 )}
                 data-test={props.test.clone()}

@@ -9,7 +9,7 @@ use api::{
     PluginControl, Polarity, StripControl, TrackControl, ValueExt,
 };
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
@@ -688,14 +688,14 @@ impl Raw {
         html! {
             <div class={class::RAW_ROW} data-test="raw-row" key={key.to_string()}>
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::RAW_KEY)}
+                    class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::RAW_KEY)}
                     data-test="raw-key"
                     data-control={address.clone()}
                     title={address}
                 >
                     {key.to_string()}
                 </div>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_VALUE)} onkeydown={(!json).then_some(typed_keys)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_VALUE)} onkeydown={(!json).then_some(typed_keys)}>
                     {field}
 
                     if misfit {

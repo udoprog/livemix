@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
-use sockel::{Align, Gap, Justify, PanelGround, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify, PanelGround};
 use yew::prelude::*;
 
 use crate::Global;
@@ -834,7 +834,7 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::COLOURED, narrowed.then_some(class::ACTIVE))}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::COLOURED, narrowed.then_some(class::ACTIVE))}>
                     <span class={class::CONTROLLER_DOT} aria-hidden="true" />
                     <ControllerName
                         controller={id}
@@ -949,10 +949,10 @@ impl Controllers {
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL)}>
+                <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL)}>
                     <icon name="globe-alt" aria-hidden="true" />
                     <span class={class::FILL}>{name}</span>
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS)}>
                         <span class={class::JOINED_FACT} data-test="controller-from">
                             {self.l10n.msg(
                                 "controllers-from",

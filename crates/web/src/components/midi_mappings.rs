@@ -1,6 +1,6 @@
 //! Every MIDI mapping there is, as a table.
 
-use sockel::{Align, Gap, Justify, PanelGround, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify, PanelGround};
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -361,7 +361,7 @@ impl Component for MidiMappings {
 
             let heading = html! {
                 <div
-                    class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::ENTITY_HEADING, class::MIDI_GROUP)}
+                    class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::ENTITY_HEADING, class::MIDI_GROUP)}
                     data-test="midi-group"
                     data-controller={controller.to_string()}
                     {style}
@@ -436,8 +436,8 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_CELL)}>
-                        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Stretch, false, false), class::MIDI_SUBJECT)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::MIDI_CELL)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::MIDI_SUBJECT)}>
                             <span class={classes!(class::JOINED_NAME, (!enabled).then_some(class::OFF))} data-test="midi-control">
                                 if let Some(target) = control_strip(address) {
                                     <StripName {target} class={class::STRIP_REF_TEXT} name={control.clone()} />
@@ -445,7 +445,7 @@ impl Component for MidiMappings {
                                     {control}
                                 }
                             </span>
-                            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_FACTS)}>
+                            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_FACTS)}>
                                 <span
                                     class={classes!(class::JOINED_FACT, class::JOINED_FACT_LONG)}
                                     data-test="midi-address"
@@ -497,7 +497,7 @@ impl Component for MidiMappings {
                         </span>
                     </div>
 
-                    <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::MIDI_SWITCH)} title={self.l10n.text("midi-enabled-hint")}>
+                    <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::MIDI_SWITCH)} title={self.l10n.text("midi-enabled-hint")}>
                         <sockel::Switch
                             on={enabled}
                             testid="midi-enabled"
@@ -545,7 +545,7 @@ impl Component for MidiMappings {
 
                 html! {
                     <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} key={dead.to_string()} data-test="midi-orphans">
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL)}>{
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL)}>{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([("count", Value::from(count))]),

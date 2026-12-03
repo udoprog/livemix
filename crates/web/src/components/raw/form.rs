@@ -8,7 +8,7 @@ use api::Value;
 use api::schema::{Field, Schema, Type, Union, Variant};
 use musli::alloc::Global;
 use musli::value::Any;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use yew::prelude::*;
 
 use crate::class;
@@ -638,9 +638,9 @@ impl Form<'_> {
 
                 html! {
                     <>
-                        <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled(&at)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled(&at)}>
                             <span class={class::RAW_FORM_LABEL}>{union.tag.clone()}</span>
-                            <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
+                            <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_FORM_CONTROL)}>
                                 {self.variant(union, variant, path)}
                             </div>
                         </div>
@@ -754,7 +754,7 @@ impl Form<'_> {
 
         let Some(typed) = Typed::of(self.schema, ty) else {
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
                     {label}
                     {presses}
                 </div>
@@ -772,9 +772,9 @@ impl Form<'_> {
             });
 
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_FORM_CONTROL)}>
                         {scalar(self.l10n, typed, present.and_then(Tree::leaf), onset)}
                         {clear}
                         {presses}
@@ -785,9 +785,9 @@ impl Form<'_> {
 
         let Some(tree) = present else {
             return html! {
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, true, false), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled.clone()}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::RAW_FORM_LINE)} data-test="raw-form-field" data-path={spelled.clone()}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_FORM_CONTROL)}>
                         <button
                             type="button"
                             class={classes!(class::RAW_FORM_ADD, class::RAW_FORM_FILL)}
@@ -805,9 +805,9 @@ impl Form<'_> {
 
         html! {
             <div class={classes!(stack(Gap::Snug), class::RAW_FORM_GROUP)} data-test="raw-form-field" data-path={spelled}>
-                <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_LINE)}>
+                <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_FORM_LINE)}>
                     {label}
-                    <div class={classes!(cluster(Gap::Snug, Justify::Start, Align::Center, false, false), class::RAW_FORM_CONTROL, class::RAW_FORM_END)}>
+                    <div class={classes!(ClusterProps { gap: Gap::Snug, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::RAW_FORM_CONTROL, class::RAW_FORM_END)}>
                         {clear}
                         {presses}
                     </div>

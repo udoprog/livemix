@@ -10,3 +10,7 @@ ignore = ["target", "dist"]
 package = "reinstallme-trug"
 version = "0.1.1"
 config = { name = "livemix", binaries = ["livemix", "livemixctl"], repo = "udoprog/livemix", platforms = ["x86_64-linux"], version = "any", windows = "zip" }
+
+[style]
+classes = "src/style.rs"
+prefix = "site-"

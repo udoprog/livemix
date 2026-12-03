@@ -5,7 +5,7 @@
 //! out in markup. Letting somebody change a binding later is then a change to
 //! [`Binding`] and to the one row that draws it, and not a rewrite of the page.
 
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::class;
@@ -745,7 +745,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .map(|row| {
                 html! {
                     <div class={classes!(class::ENTITY_ROW, class::JOINED_ROW)} data-test="shortcuts-row">
-                        <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::JOINED_CELL, class::SHORTCUTS_CELL)}>
+                        <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::JOINED_CELL, class::SHORTCUTS_CELL)}>
                             <span class={class::SHORTCUTS_DOES}>{row.description}</span>
                             <span class={class::SHORTCUTS_CHORD}>{row.chords}</span>
                         </div>

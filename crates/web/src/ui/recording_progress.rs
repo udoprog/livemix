@@ -1,4 +1,4 @@
-use sockel::{Align, Gap, Justify, cluster};
+use sockel::{Align, ClusterProps, Gap, Justify};
 use yew::prelude::*;
 
 use crate::Global;
@@ -53,7 +53,7 @@ pub(crate) fn recording_progress(props: &Props) -> Html {
         .map(|p| (100.0 * p.frames.min(p.total_frames) as f64 / p.total_frames as f64).to_string());
 
     html! {
-        <div class={classes!(cluster(Gap::Medium, Justify::Start, Align::Center, true, false), class::RECORDING_PROGRESS)} data-test="recording-progress" data-recording-id={props.recording_id.to_string()} aria-busy="true">
+        <div class={classes!(ClusterProps { gap: Gap::Medium, justify: Justify::Start, align: Align::Center, ..Default::default() }.classes(), class::RECORDING_PROGRESS)} data-test="recording-progress" data-recording-id={props.recording_id.to_string()} aria-busy="true">
             if !props.compact { <span>{label.clone()}</span> }
             if operation.progress.is_some() {
                 <progress class={class::RECORDING_PROGRESS_BAR} max="100" value={value} aria-label={label} />

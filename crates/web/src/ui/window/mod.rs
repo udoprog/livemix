@@ -9,7 +9,7 @@ use api::{
     BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId, SnippetId,
 };
 use musli_web::web03::prelude::*;
-use sockel::{Align, Gap, Justify, cluster, stack};
+use sockel::{Align, ClusterProps, Gap, Justify, stack};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
@@ -3757,7 +3757,7 @@ impl Component for WindowManager {
                 html! {
                     <div
                         key="ghost"
-                        class={classes!(cluster(Gap::Normal, Justify::Start, Align::Center, false, false), class::WINDOW_GHOST)}
+                        class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Center, nowrap: true, ..Default::default() }.classes(), class::WINDOW_GHOST)}
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >
                         {self.window_icon(kind)}
@@ -3767,9 +3767,9 @@ impl Component for WindowManager {
             });
 
         html! {
-            <div class={classes!(cluster(Gap::Normal, Justify::Start, Align::Stretch, false, false), class::WORKSPACE_ROW)} ref={self.row_ref.clone()}>
+            <div class={classes!(ClusterProps { gap: Gap::Normal, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::WORKSPACE_ROW)} ref={self.row_ref.clone()}>
                 { left }
-                <div key="center" class={classes!(cluster(Gap::None, Justify::Start, Align::Stretch, false, false), class::WORKSPACE_CENTER)}>
+                <div key="center" class={classes!(ClusterProps { gap: Gap::None, justify: Justify::Start, align: Align::Stretch, nowrap: true, ..Default::default() }.classes(), class::WORKSPACE_CENTER)}>
                     { left_seam }
                     { center }
                     { right_seam }
