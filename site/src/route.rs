@@ -47,7 +47,9 @@ impl Route {
 
     pub fn title(&self) -> String {
         match self {
-            Route::Home { .. } => String::from("livemix: a live mixer you play from the browser"),
+            Route::Home { .. } => {
+                String::from("livemix: local audio and MIDI mixer in your browser")
+            }
             Route::Manual { page, .. } if page.is_empty() => String::from("The livemix manual"),
             Route::Manual { page, .. } => match find(page) {
                 Some(page) => format!("{} · livemix manual", page.title),

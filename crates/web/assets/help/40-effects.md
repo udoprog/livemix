@@ -54,16 +54,19 @@ signals.
 compressor
 ```
 
-An expander's **Gate** switch uses an infinite ratio. **Hold** delays closing;
-**Hysteresis** sets how far below the opening threshold the signal must fall
-before it closes. Key filters change the detector signal without filtering
-the audible output.
+An **expander** quiets signals that fall below a threshold, which helps reduce
+background noise between phrases. Its **Gate** switch uses an infinite ratio to
+silence quiet passages completely. **Hold** keeps the gate open briefly before
+closing, and **Hysteresis** sets how far below the opening threshold the signal
+must drop before closing again. Key filters shape what the detector listens to
+without filtering the audible output.
 
 ## Use another signal as a detector key
 
-Compressors and expanders normally detect their own input level.
-Route another strip to the effect's detector input to make that signal control
-the processing. For example, a vocal can reduce the level of background music.
+Compressors and expanders normally listen to their own input level. Route
+another strip to the effect's detector input (often called **sidechaining**) to
+let that signal control the processing—for example, making a vocal automatically
+lower background music.
 
 Choose the source tap to decide which processing on the key source is included.
 The detector is a destination in **Routing**. See [The mixer](mixer) for tap
@@ -103,8 +106,9 @@ A sustain pedal holds the notes you let go of until you lift it. Keys you are
 still holding are unaffected.
 
 **MIDI channel** is normally Omni, which plays everything that reaches the
-chain. Set a channel to play only that one, so two synthesizers on the same
-input can be played apart. A panic on another channel is ignored as well.
+chain. Set a specific channel to play only that channel, so two synthesizers on
+the same input can be played independently. A MIDI panic message on another
+channel is ignored as well.
 
 ## Route inputs and outputs
 
@@ -122,16 +126,17 @@ own meters.
 
 ## Pitch and frequency shifting
 
-The pitch shifter's **12-TET** and **Hertz** modes shift harmonically, preserving
-the ratios between partials. **Frequency** adds the same frequency offset to
-every partial and can produce inharmonic sounds.
+The pitch shifter's **12-TET** and **Hertz** modes shift pitch harmonically,
+preserving the spacing between overtones so notes stay musical. **Frequency**
+mode adds the same fixed number of hertz to every frequency, which breaks
+harmonic ratios and creates metallic or bell-like sounds.
 
 ## Chorus and flanger
 
-The chorus and flanger plays copies of the signal a few milliseconds late,
-with a slow sweep moving how late they are. Choose **Chorus** to thicken a
-sound with slightly detuned copies, or **Flanger** for the rushing sweep of a
-comb filter.
+The chorus and flanger mixes in copies of the signal delayed by a few
+milliseconds, slowly varying the delay time. Choose **Chorus** to thicken a
+sound with slightly detuned copies, or **Flanger** for the sweeping, jet-like
+tone of a comb filter.
 
 **Rate** sets how fast the sweep moves and **depth** how far. **Delay** is the
 centre the copies sweep around: a few milliseconds suits a flanger, ten or more

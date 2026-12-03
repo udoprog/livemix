@@ -19,12 +19,13 @@ You can also choose **Add to a new surface** directly from a control's menu.
 A surface can mix controls from anywhere: here, the Vocal, Guitar and Phones
 mix faders sit beside Vocal's mute and the threshold of its compressor.
 
-Open **All controls** in the windows menu to find any control on the desk. It
-lists inputs, outputs, buses, DCAs, tracks and the desk's own controls, with
-each strip's effects under it. Type to narrow the list by name or address, or
-choose one kind with **Show**. Right-click a row to add it to a surface, control
-it from MIDI or copy its address. A setting in a **Stored settings** window that
-is also a control offers the same menu when you right-click its key.
+Open **All controls** in the windows menu to find any control on the mixer. It
+lists inputs, outputs, buses, DCAs, tracks and the desk's own controls
+(**Desk**), with each strip's effects grouped underneath. Type to filter by name or address (the text
+identifier used by scripts and the HTTP API), or pick a category with **Show**.
+Right-click any row to add it to a surface, map it to MIDI or copy its address.
+In a **Stored settings** window, any key that corresponds to a control offers
+the same menu on right-click.
 
 Each cell is a **live reference** to its original control. Changes in either
 place appear in both. Removing a cell leaves the underlying control intact.

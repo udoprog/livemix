@@ -3,26 +3,28 @@ title: The mixer
 kind: reference
 version: 0.0.0
 
-Each strip controls an input, output, bus, send or DCA. Use its fader for level,
-**Mute** to silence it, and **Solo** to listen to selected audio.
+The mixer is organized into vertical **strips**, one for each input, output,
+bus, send or fader group (DCA). Use a strip's fader to set its volume, **Mute**
+to silence it, and **Solo** to isolate selected audio on a monitor output.
 
-Right-click a strip's name for settings, connections and related windows.
-Unlock the mixer with the pencil button to add, remove or hide strips.
+Right-click a strip's name to open its settings, connections and related
+windows. Unlock the mixer with the pencil button in the mixer's tools row to add, remove
+or hide strips.
 
-The **configuration strip** above the strips holds settings worth reaching
-from the mixer. It shows a switch for each enabled latency device, the same
-switch as under **Devices used for compensation** in Settings > Latency. To hide
-the strip, turn off **Configuration strip** in the **View** menu. Each mixer
-remembers this on its own. The strip does not appear while there is nothing to
-show on it.
+When quick toggles are available—such as switches for enabled
+latency-compensation devices (the same switches as under **Devices used for
+compensation** in **Settings > Latency**)—they appear in the **configuration
+strip** above the mixer. Hide it from the **View** menu (**Configuration
+strip**); each mixer window remembers this setting separately. The bar stays
+hidden when there is nothing to show on it.
 
 ## Audio and MIDI
 
-Channels and buses have **None**, **Mono** or **Stereo** audio channels and an
-independent **MIDI support** switch. Configure these in the strip's settings.
-A strip stays usable while it carries either one, before anything is routed to
-it; with no audio channels and MIDI off, its controls are greyed until one is
-turned back on.
+Channels and buses can have **None**, **Mono** or **Stereo** audio channels and
+an independent **MIDI support** switch, configured in the strip's settings. A
+strip stays active as long as it carries either audio or MIDI, even before
+anything is connected to it. If both audio channels and MIDI are turned off, its
+controls are greyed out until one is re-enabled.
 
 To turn MIDI notes into sound, add a synthesizer to a bus's chain and send the
 notes to that bus, or add one to an input channel that has both MIDI support
@@ -83,22 +85,28 @@ routing
 
 ## Input levels
 
-A strip's meter reads where its **Meter tap** setting says, after the fader by
-default, so a muted or faded down strip shows nothing. An input, output or bus
-strip can tick several taps to show a meter for each, side by side in signal
-order with the tap's glyph beneath; the analyzer and controller meters read the
-last of them. A send's meter has one tap. To check that something
-is still reaching it, open **Input levels** from the windows menu. It lists
-every input, bus and output with a meter of what arrives there, before trim,
-effects, fader and mute, and says which strips are muted.
+A strip's meter reads from the **tap point** (position in its signal chain) set
+in **Meter tap**—after the fader by default, so a muted or turned-down strip
+shows no movement.
+
+An input, output or bus strip can select several tap points to display multiple
+meters side by side in signal order, each marked with its glyph underneath; the
+spectrum analyzer and hardware controller meters read the last selected tap. A
+send's meter has a single tap.
+
+To check whether audio is reaching a muted or faded-down strip, open **Input
+levels** from the windows menu. It shows every input, bus and output with a
+meter of the raw incoming signal (before trim, effects, fader and mute) and marks
+which strips are muted.
 
 ## DCAs
 
-Assign strips to a DCA in their settings. A DCA's gain multiplies the assigned
-strips' gains without moving their faders. Its mute and solo also apply to
-them. Use one to control a group such as all drum channels.
+A **DCA** (Digitally Controlled Amplifier) is a group fader for controlling
+several strips together, such as all drum channels. Assign strips to a DCA in
+their settings. A DCA's gain multiplies the assigned strips' gains without
+moving their individual faders, and its mute and solo apply to them too.
 
-A DCA carries no signal, so it has no meter or effects chain.
+A DCA carries no audio itself, so it has no meter or effects chain.
 
 ## Solo listening
 

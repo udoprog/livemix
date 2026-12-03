@@ -3,16 +3,22 @@ title: Welcome to livemix
 kind: tutorial
 version: 0.0.0
 
-livemix mixes audio from devices and applications. Use channels to adjust
-individual sources, buses to combine them, and outputs to send the mix to
-speakers, headphones or another application.
+livemix is a local audio and MIDI mixer that you control from your browser. It
+routes sound between microphones, instruments, desktop applications, speakers
+and headphones.
+
+Audio moves left to right in three stages: **input channels** adjust individual
+sources, **buses** combine them into mixes, and **outputs** send each mix to
+speakers, headphones or another application. Each one appears on screen as a
+vertical **strip** with its own volume fader and controls.
 
 ```livemix
 signal-path
 ```
 
-A new mixer has four inputs, **Ch 1** to **Ch 4**, feeding the **main** bus.
-That bus feeds **main out**. Connect a source and an output device to hear it.
+A new mixer starts with four input channels (**Ch 1** to **Ch 4**) feeding the
+**main** bus, which feeds **main out**. Connect a source and an output device to
+hear sound.
 
 ## Connect your first source
 
@@ -29,9 +35,9 @@ That bus feeds **main out**. Connect a source and an output device to hear it.
 
    ![Routing with a microphone on Ch 1, a guitar on Ch 2 and main out on the speakers](intro-routing.webp)
 
-5. Go back to the mixer. The strip's meter moves when sound arrives. Adjust
-   Ch 1's fader. **Mute** (**M**) silences it; **Solo** (**S**) lets you
-   listen to it on its own.
+5. Go back to the mixer. The strip's meter moves when sound arrives. Drag Ch 1's
+   fader to set its volume. **Mute** (**M**) silences it; **Solo** (**S**)
+   isolates it on your monitor output once you designate one in output settings.
 
 Use the filters above the matrix if a source or destination is hidden. **Int**
 shows the mixer's own strips and **Ext** your devices and applications.
@@ -41,9 +47,9 @@ is plugged in again or the application restarts.
 
 ## Configure the mixer
 
-Right-click a strip's name to open its menu. The buttons along its top arm
-the strip for recording, open its settings, show its stored settings, hide it
-and remove it. Below them are shortcuts to its connections and effects.
+Right-click a strip's name to open its menu. The buttons along the top prepare
+(arm) the strip for recording, open its settings, show its stored settings, hide
+it and remove it. Below them are shortcuts to its connections and effects.
 
 ![The menu of an input strip](intro-strip-menu.webp)
 

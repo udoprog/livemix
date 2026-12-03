@@ -3,13 +3,17 @@ title: Concepts and vocabulary
 kind: reference
 version: 0.0.0
 
+livemix follows the layout of a mixing console: sources enter on **inputs**,
+combine on **buses** and leave through **outputs**. This page defines the main
+terms used across the mixer and manual.
+
 ## Channels, buses and routes
 
 | Term | Meaning |
 | --- | --- |
 | Input | A port receiving audio or MIDI from a device or application. |
 | Output | A port sending audio or MIDI to a device or application. |
-| Strip | The mixer controls for an input, output, bus, send or DCA. |
+| Strip | A vertical column of controls (fader, mute, solo, meter) for an input, output, bus, send or fader group (DCA). |
 | Bus | Combines its incoming signals into a mix. |
 | Send | A route from an input to a bus, with its own level and channel map. |
 | Direct out | A route from an input straight to an output. |
@@ -25,22 +29,25 @@ The strip menu's **Feeds** view shows sources feeding that strip.
 
 ## Levels and processing
 
-- **Fader:** adjusts level. **Trim** adjusts an input before its processing.
-- **Mute:** silences the post-fader signal.
-- **Solo:** selects audio for listening while normal processing and recording
-  continue.
-- **DCA:** controls the level, mute and solo of assigned strips without
-  carrying audio. Its gain multiplies their gains; their fader positions stay
+- **Fader:** adjusts volume. **Trim** adjusts an input's volume before any
+  effects run.
+- **Mute:** silences the strip's output (after the fader).
+- **Solo:** selects audio for listening on a monitor output while normal
+  processing and recording continue.
+- **DCA (Digitally Controlled Amplifier):** a group fader that adjusts the
+  volume, mute and solo of assigned strips together without carrying audio. Its
+  gain multiplies their gains while their individual fader positions stay
   unchanged.
 - **Plugin:** an effect or sound source. A strip's **chain** lists its plugins
   in processing order. See [Effects](effects).
-- **Tap point:** a position in the signal path used for metering, routing,
-  recording or listening.
+- **Tap point:** a position in a strip's signal path (such as before or after
+  effects and the fader) used for metering, routing, recording or listening.
 
 ## Devices and connection rules
 
-The audio system publishes devices and application streams as **nodes**, with
-**ports** for their audio channels or MIDI endpoints.
+Your operating system's audio server (PipeWire on Linux, WASAPI on Windows)
+publishes devices and application streams as **nodes**, with **ports** for
+their audio channels or MIDI endpoints.
 
 A **connection rule** matches their properties, such as a device name.
 livemix uses it to restore connections when a device returns.

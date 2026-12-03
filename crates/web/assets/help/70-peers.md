@@ -90,9 +90,11 @@ transport. Allow the displayed UDP port through that machine's firewall.
 UDP can lose or reorder packets. If no packets arrive, the peer falls back to
 WebSocket; the **Datagrams** indicator disappears. The log records the fallback.
 
-Set **Jitter buffer** to wait for a chosen number of late blocks. More buffering
-tolerates jitter but adds latency. Start with None on a stable local connection
-and increase it if late blocks are being lost.
+Network packets do not always arrive at perfectly even intervals. Set **Jitter
+buffer** to wait for a chosen number of late blocks before playing them: more
+buffering smooths out uneven arrival times at the cost of extra latency. Start
+with None on a stable local connection and increase it if late blocks are being
+lost.
 
 The loss counter separates missing, late and locally dropped blocks. It resets
 on reconnection.

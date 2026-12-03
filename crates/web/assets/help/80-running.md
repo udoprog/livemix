@@ -76,11 +76,13 @@ This is separate from desktop installation. On Linux, its entry is stored in
 
 ## Realtime scheduling
 
-In **Settings > Audio**, enable **Realtime audio thread** to request scheduling
-priority for audio processing. The status shows whether the request succeeded.
+In **Settings > Audio**, enable **Realtime audio thread** to request higher
+scheduling priority so other busy programs are less likely to delay audio
+processing. The status shows whether the request succeeded.
 
 livemix still works at ordinary priority, but a busy system may cause more
-dropouts. On Linux, availability depends on realtime limits or rtkit.
+dropouts. On Linux, realtime priority requires system realtime limits or
+Linux's realtime permission service (`rtkit`).
 
 This switch applies without restarting. Use `--no-realtime` to start with
 the request disabled.
@@ -89,7 +91,8 @@ the request disabled.
 
 - **No sound:** check the source and output connections in Routing, strip
   mute and fader levels, and any active solo selection.
-- **Dropouts:** inspect DSP health and try a larger buffer in Audio settings.
+- **Dropouts:** open **DSP health** from the windows menu and try a larger
+  buffer in Audio settings.
 - **A control does nothing:** inspect Controllers, Mappings and Traffic.
 - **Server errors:** open Log. Its folder button opens log files on the
   server's machine.

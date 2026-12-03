@@ -62,7 +62,7 @@ pub fn Manual(props: &ManualProps) -> Html {
                 <>
                     <PageHead title={html! { "Page not found" }} />
                     <p>
-                        { "There is no such page in the manual. Start from " }
+                        { "That page does not exist in the manual. Start from " }
                         <a href={href("")}>{ "its contents" }</a>
                         { "." }
                     </p>
@@ -103,8 +103,11 @@ fn contents() -> Html {
         <>
             <PageHead title={html! { "The livemix manual" }} />
             <p>
-                { "The same pages livemix shows under " }<strong>{ "Help" }</strong>
-                { ", for reading before you install it or away from the desk. The source is in " }
+                { "These are the same pages built into livemix under " }<strong>{ "Help" }</strong>
+                { ", available here to read before installing or while away from your mixer. \
+                   Start with " }
+                <a href={href("introduction")}>{ "Welcome to livemix" }</a>
+                { " if you are new, or browse the topics below. The source lives in " }
                 <a href={format!("{GITHUB}/tree/main/crates/web/assets/help")}>{ "the repository" }</a>
                 { "." }
             </p>

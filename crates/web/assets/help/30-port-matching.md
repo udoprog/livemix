@@ -3,9 +3,10 @@ title: Port matching
 kind: reference
 version: 0.0.0
 
-Connection rules restore routes when devices reconnect or applications restart.
-They match published properties, such as a device or port name, rather than
-temporary object identifiers.
+Connection rules restore routes automatically when devices reconnect or
+applications restart. They match stable properties—such as a device or port
+name—rather than temporary system IDs that change every time you unplug a device
+or relaunch an app.
 
 There are two kinds of rule:
 
@@ -43,9 +44,9 @@ External connections carry signal, but livemix will not restore them unless
 you save a rule. A broader rule can connect several ports; changing one cell
 must not silently remove its other connections.
 
-Right-click a crossing and choose **Show rules** to see every rule that makes
-that connection, or would make it if it were enabled or not set aside by port
-rules. Each rule that does not make it now says why.
+Right-click any grid cell and choose **Show rules** to see every rule that
+matches that connection—including disabled rules or device rules currently
+overridden by port rules. Any rule that is not applying explains why.
 
 ## How a device is spread over a strip
 
@@ -138,11 +139,11 @@ microphone, the headset stays in headset mode. Disconnect that strip when you
 are done talking, and after a couple of seconds the headset goes back to full
 quality playback. Connect it again when you need the microphone.
 
-Most strips never need this, so the switch is off until you ask for it. Turn
-on **Disconnect switch** in a strip's settings to offer it. The strip's
-settings then start with **Connected**, its menu gets a **Connected** row, the
-**Connected** part can be put on the strip from its layout, and the desktop
-panel shows a switch for it.
+Most strips never need this, so the switch is hidden by default. Turn on
+**Disconnect switch** in a strip's settings to enable it. The strip's settings
+then start with **Connected**, its menu gets a **Connected** row, the
+**Connected** control can be placed on the strip from its layout, and the
+desktop panel shows a switch for it.
 
 Switching a strip to **Disconnected** drops every connection it has at once.
 All of its rules stop connecting, as if each were disabled, and the connections

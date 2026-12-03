@@ -17,12 +17,12 @@ An address is the thing a control belongs to, a slash, and the control:
   `fx:` or `track:`.
 - `Ch 1/compressor/threshold` is a setting of the compressor on Ch 1. An
   effect is named after the strip it sits on.
-- `route/Ch 1 to main` is the routing crossing from Ch 1 into main.
+- `route/Ch 1 to main` is the routing connection (crossing) from Ch 1 into main.
 - Every crossing of the routing matrix has an address too. Sends, bus outputs
   and direct outs are listed under Routing, a strip's connections to the
   machine's devices under the strip, and an effect's key, tap and chain
-  connections under the effect. A crossing is listed for the whole strip and
-  channel by channel.
+  connections under the effect. Each crossing is listed both for the whole strip
+  and channel by channel.
 - `global/play`, `global/stop` and `global/midi-panic` are the transport and
   the MIDI panic button.
 
@@ -45,9 +45,9 @@ address shown in **Settings > Address**, or set `LIVEMIX_URL`.
 | --- | --- |
 | `livemixctl list` | Everything with controls: inputs, outputs, buses, sends, DCAs, effects, tracks, routing and the desk. |
 | `livemixctl list --kind bus` | Only one kind of thing. |
-| `livemixctl params 'Ch 1'` | Each control of Ch 1 and the effects on it, where it stands, its range and its address. |
-| `livemixctl get 'Ch 1/gain'` | Where one control stands. |
-| `livemixctl set 'Ch 1/gain' -6` | Move one control. |
+| `livemixctl params 'Ch 1'` | Each control on Ch 1 and its effects, with its current value, range and address. |
+| `livemixctl get 'Ch 1/gain'` | Print a control's current value. |
+| `livemixctl set 'Ch 1/gain' -6` | Set a control's value. |
 | `livemixctl toggle 'Ch 1/mute'` | Flip a switch, or press a button such as `global/midi-panic`. |
 | `livemixctl set 'Ch 1' --gain -6 --mute` | Change a strip's fader, mute, solo and balance in one go. |
 
@@ -68,13 +68,13 @@ network you trust. Requests from web pages on other sites are refused.
 | Request | What it does |
 | --- | --- |
 | `GET /api/entities` | Everything with controls, and each control. Add `?kind=input` for one kind. |
-| `GET /api/entities/{name}` | One thing and what stands on it, such as `/api/entities/Ch%201`. |
+| `GET /api/entities/{name}` | One entity and its controls, such as `/api/entities/Ch%201`. |
 | `GET /api/params/{address}` | One control. |
-| `PUT /api/params/{address}` | Move one control. Send `{"value": -6}`, `{"value": "on"}` or `{"value": "-6 dB"}`. |
+| `PUT /api/params/{address}` | Set a control's value. Send `{"value": -6}`, `{"value": "on"}` or `{"value": "-6 dB"}`. |
 | `POST /api/toggle/{address}` | Flip a switch or press a button. |
 
-Write a space in an address as `%20`. Every answer is JSON. A control reads
-like this:
+Write a space in an address as `%20`. Every answer is JSON. Each control is
+returned like this:
 
 ```
 {"address":"in:AAAAAAAAAAE/gain","name":"gain","kind":"number",

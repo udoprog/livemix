@@ -20,39 +20,42 @@ cargo install --path crates/cli --locked";
 const STRENGTHS: &[(i32, &str, &str)] = &[
     (
         -60,
-        "Low latency, all the way",
-        "A real-time Rust audio engine on PipeWire or WASAPI, with buffer size, sample rate and per-device latency compensation under your control.",
+        "Low-latency local engine",
+        "Runs a real-time Rust audio engine on PipeWire (Linux) or WASAPI (Windows), with control over buffer size, sample rate and per-device latency compensation.",
     ),
     (
         -20,
-        "A whole desk in a tab",
-        "Channels, buses, sends, DCAs, solo and tap-point metering, drawn in your browser. Close the tab and the audio keeps flowing.",
+        "Browser interface, local audio",
+        "Control channels, submixes, solo listening and level meters from any browser tab. The audio engine runs in the background, so closing the tab does not interrupt your sound.",
     ),
     (
         20,
-        "Effects built in",
-        "Compressors, de-essers, saturation, chorus, phaser, stereo width and synthesizers on every strip, pre or post fader.",
+        "Built-in effects and synths",
+        "Add EQ, compression, reverb, delay, saturation, de-essing and more to any channel or bus, before or after the fader. Built-in synthesizers turn incoming MIDI notes into audio on inputs and buses.",
     ),
     (
         60,
         "Record and edit",
-        "Record audio and MIDI takes from any tap, then trim, crossfade, quantize and play them back on the timeline.",
+        "Record audio and MIDI clips from any point in a strip's signal path. Trim recordings, crossfade overlaps, snap MIDI notes to a grid and play them back into the mixer.",
     ),
     (
         100,
-        "Hands on",
-        "Map MIDI controllers to faders and parameters with motorised feedback, or gather what you touch most on an on-screen control surface.",
+        "Hardware and custom controls",
+        "Map hardware MIDI knobs, buttons and faders to any mixer control, with feedback for motorised faders and lights. Without hardware, collect the controls you use most onto a custom on-screen grid.",
     ),
     (
         140,
-        "Plays well with others",
-        "Share controllers, MIDI and audio with livemix on other machines, and drive it from scripts with livemixctl or the HTTP API.",
+        "Networking and scripting",
+        "Link livemix instances on your local network to share audio, MIDI and hardware controllers between machines. Automate any control from the command line with livemixctl or over the optional HTTP API.",
     ),
 ];
 
 /// The way a signal goes through livemix, as the introduction draws it.
 const FLOW: &[(&str, &[&str])] = &[
-    ("Inputs", &["Microphone", "Guitar", "Browser", "A peer"]),
+    (
+        "Inputs",
+        &["Microphone", "Guitar", "Browser", "Remote peer"],
+    ),
     ("Buses", &["main", "monitor", "stream"]),
     ("Outputs", &["Speakers", "Headphones", "Streaming app"]),
 ];
@@ -62,32 +65,32 @@ const TOUR: &[(&str, &str, &str)] = &[
     (
         "mixer",
         "The mixer",
-        "Strips, sends, DCAs, solo and where to tap a meter.",
+        "Channel strips, submix sends, fader groups (DCAs), solo listening and metering.",
     ),
     (
         "effects",
         "Effects",
-        "Build a chain, edit parameters, key a compressor from another signal.",
+        "Arrange effects on a strip, edit parameters and trigger a compressor from another signal.",
     ),
     (
         "tracks",
         "Tracks",
-        "Record takes, edit them and MIDI notes, and export the result.",
+        "Record audio and MIDI clips, trim and crossfade takes, edit MIDI notes and export.",
     ),
     (
         "midi",
         "MIDI",
-        "Route notes and map controllers to anything with a value.",
+        "Route musical notes to synths or hardware, and map MIDI controllers to mixer controls.",
     ),
     (
         "control-surfaces",
         "Control surfaces",
-        "An on-screen grid of exactly the controls you need.",
+        "Build a custom on-screen grid containing only the controls you want close at hand.",
     ),
     (
         "peers",
         "Networking",
-        "Connect two machines and share what is plugged into them.",
+        "Connect livemix on another machine to share audio, MIDI and hardware controllers.",
     ),
 ];
 
@@ -132,16 +135,16 @@ pub fn Home() -> Html {
         <main class={class::HOME}>
             <section class={class::HERO}>
                 <Stack gap={Gap::Loose}>
-                    <span class={class::EYEBROW}>{ "Audio and MIDI mixer · PipeWire and Windows" }</span>
+                    <span class={class::EYEBROW}>{ "Audio and MIDI mixer · Linux (PipeWire) and Windows (WASAPI)" }</span>
                     <h1 class={class::HERO_TITLE}>
-                        { "Push the faders. " }
-                        <span class={class::HERO_ACCENT}>{ "Hear it now." }</span>
+                        { "Mix your audio and MIDI " }
+                        <span class={class::HERO_ACCENT}>{ "from a browser." }</span>
                     </h1>
                     <p class={class::LEAD}>
-                        { "livemix is a low-latency mixer you play from the browser. Plug in \
-                           microphones, instruments and applications, mix them on buses with \
-                           effects, record what you hear, and reach for a MIDI controller when \
-                           a mouse won't do." }
+                        { "livemix is a low-latency audio and MIDI mixer that runs locally on your \
+                           machine and opens in your browser. Route microphones, instruments and \
+                           applications to speakers, headphones or other apps, add built-in \
+                           effects, record audio and MIDI, and connect hardware MIDI controllers." }
                     </p>
                     <Cluster>
                         <Button variant={ButtonVariant::Primary} href="#install">{ "Install livemix" }</Button>
@@ -176,9 +179,11 @@ pub fn Home() -> Html {
                 <Stack gap={Gap::Loose}>
                     <SectionHead title={html! { "Follow the signal" }} />
                     <p class={class::MUTED}>
-                        { "Every source lands on a channel strip, strips send to buses, and buses \
-                           feed whatever is listening: speakers, headphones, or another \
-                           application. Connect them all in one routing matrix." }
+                        { "Each source—a microphone, instrument, app or remote peer—arrives on an \
+                           input strip where you adjust its level and effects. Strips send into \
+                           buses that combine them into separate mixes (such as a main mix and a \
+                           headphone mix), and buses feed your speakers, headphones or other apps. \
+                           All connections live in one routing matrix." }
                     </p>
                     <ol class={class::FLOW}>
                         { for FLOW.iter().enumerate().map(|(at, (stage, nodes))| html! {
@@ -222,19 +227,19 @@ pub fn Home() -> Html {
             <section class={class::SECTION} id="install">
                 <Stack gap={Gap::Loose} flush=true>
                     <SectionHead title={html! { "Install" }} />
-                    <p>{ "On Linux, install the latest release:" }</p>
+                    <p>{ "On Linux (x86_64), install the latest release of livemix and livemixctl:" }</p>
                     <Cluster nowrap=true class={class::COMMAND}>
                         <CodeSnippet code={INSTALL} class={classes!(class::TERMINAL, sockel::class::GROW)} />
                         <CopyButton text={INSTALL} />
                     </Cluster>
                     <p class={class::MUTED}>
-                        { "On Windows, download it from the " }
+                        { "On Windows, download the zip archive from the " }
                         <a href={format!("{GITHUB}/releases")}>{ "releases" }</a>
-                        { ". Then run " }<code>{ "livemix --open" }</code>
-                        { " to start it and open the mixer in your browser; the tray icon reopens it." }
+                        { ". Start livemix with " }<code>{ "livemix --open" }</code>
+                        { " to launch the local server and open the mixer in your browser; the tray icon reopens it anytime." }
                     </p>
                     <p>
-                        { "Or build it from source with cargo and " }
+                        { "Or build from source with Cargo and " }
                         <a href="https://github.com/udoprog/trug">{ "trug" }</a>
                         { ":" }
                     </p>

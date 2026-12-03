@@ -9,7 +9,8 @@ Several takes can use the same recording.
 
 ## Record a track
 
-1. Arm an input, bus or output on the mixer to create a track for it.
+1. Arm (prepare for recording) an input, bus or output on the mixer to create a
+   track for it.
 2. Open **Tracks** and check the track's recording source and tap.
 3. Choose **Audio**, **MIDI** or **Both**, where available.
 4. Enable Record and start playback.
@@ -18,9 +19,8 @@ You can also add a track with **+** and set its source manually.
 A track without a source records nothing. An unnamed track uses its source's
 name. See [The mixer](mixer) for tap points.
 
-Right-click a track's head along the left to open its menu. The menu holds the
-track's **Colour**, which the head is then drawn in. Clear it and the head
-reads like every other again.
+Right-click a track's header on the left to open its menu. You can set a
+**Colour** for the header, or clear it to return to the default appearance.
 
 Track mute and solo affect recorded playback. They do not mute live input or
 change the mixer's solo selection.
@@ -56,27 +56,28 @@ A take whose format differs from its destination is marked:
 
 ## Library and Player
 
-The **Library** groups recordings in folders. Click a folder to expand it;
-the Import button names the folder new recordings will enter. It takes WAV and
-FLAC audio and livemix MIDI takes (.lmid), and MIDI recordings are listed with a note in
-place of the play button. Use **New folder**
-to add a folder, and its menu to rename or remove it. Folders and names belong
-to the Library: filing or renaming a recording never moves or renames its
-file. Only an empty folder can be removed, and the desk asks before it does;
-move out what a folder holds first. Recordings come into the Library through
-Import; audio files you put in the recordings folder yourself are not added.
+The **Library** organizes recordings into folders. Click a folder to expand it;
+the **Import** button shows which folder new imports will enter. It accepts WAV
+and FLAC audio files as well as livemix MIDI takes (`.lmid`), which appear with
+a musical note icon in place of the play button.
 
-**Activity**, beside **File**, lists what the Library is working on: imports,
-waveform rebuilds and checks. Its button
-turns while something runs and turns red when something fails; open it to
-read why, and press **Clear finished** to put finished lines away.
+Use **New folder** to create a folder, and its menu to rename or remove it.
+Library folders and names do not move or rename the underlying files on disk.
+Only an empty folder can be removed (after confirmation), so move its contents
+out first. Recordings enter the Library through **Import**; files dropped
+directly into the recordings directory on disk are not added automatically.
 
-Click a recording's name to show its details, change its name or folder, check
-its file, rebuild its waveform, or view its history. Rebuild progress stays
-visible across views and page reloads; playback can continue while it runs.
-File history shows work in progress and updates each entry when it finishes.
-Drag a recording's name onto a
-track to place a take. Importing alone does not add anything to the timeline.
+**Activity**, beside **File**, lists background work in the Library: imports,
+waveform rebuilds and file checks. Its button spins while a task runs and turns
+red if one fails; open it to read the reason, and click **Clear finished** to
+dismiss completed items. File history shows work in progress and updates each
+entry when it finishes.
+
+Click a recording's name to view its details, rename it or change its folder,
+verify its file, rebuild its waveform, or inspect its history. Waveform rebuild
+progress stays visible across views and page reloads, and playback can continue
+while it runs. Drag a recording's name onto a track to place a take on the
+timeline (importing alone does not add it to a track).
 
 **Player** previews recordings independently of the transport. Use Play/Pause
 and Restart, click its waveform to seek, or use the arrow keys to skip five
@@ -168,21 +169,20 @@ restores a view of the track's note range.
 
 ### Quantize and enter notes
 
-**Quantize** aligns notes: the selected ones, or all the notes the editor shows
-where nothing is selected. Choose a grid first.
+**Quantize** snaps MIDI notes to a rhythmic or time grid—either the selected
+notes, or all visible notes when nothing is selected. Choose a grid first.
 
-The reading beside the press is the interval it will use, and pressing that
-reading opens the same two modes the grid offers. Under a clock-time grid,
-choose an interval in seconds. Under a beat grid, choose a note value - whole,
-half, 1/4, 1/8, 1/16 and finer - and whether it is **Straight** or a
-**Triplet**. A triplet is two thirds of the note it is named after, so three
-1/8-note triplets fill one 1/4 note. **Follow the grid** puts the choice back on
-the lines that are drawn.
+The label beside **Quantize** shows the interval it will use. Click that label
+to pick an interval directly: in seconds under a clock-time grid, or by note
+value (whole, half, 1/4, 1/8, 1/16 and finer, **Straight** or **Triplet**)
+under a beat grid. A triplet fits three notes in the space of two, so three
+1/8-note triplets fill one 1/4 note. Choose **Follow the grid** to match the
+visible grid lines again.
 
-**Starts** and **Lengths** beside it choose what it aligns - where each note
-begins, how long it is held, or both. A note already on a line stays where it
-was played, so pressing twice is pressing once, and a note held for less than
-one step is held for one step rather than disappearing.
+**Starts** and **Lengths** choose whether quantization aligns where each note
+begins, how long it lasts, or both. Notes already on a grid line stay put (so
+clicking **Quantize** twice has the same effect as clicking once), and notes
+shorter than one step are stretched to one step rather than deleted.
 
 Hold a key on the editor's keyboard to write a note at the playhead for the
 duration of the press. The playhead must be inside a visible take.
@@ -229,36 +229,31 @@ events separately. All sessions share these recordings. Each file is named
 after a code livemix gives the recording rather than after what the Library
 calls it.
 
-**Keep new takes as** chooses how audio takes are kept. **FLAC, compressed
-after Stop** records each take as a WAV, as always, and then turns it into a
-FLAC file of about half the size once it stops. The FLAC is checked against
-the WAV before the WAV is removed, so a take is never left without its audio.
-A FLAC holds 24-bit samples, far finer than anything you can hear; a take
-louder than full scale stays a WAV, because a FLAC cannot hold it without
-clipping, and its details in the Library say **Kept as WAV**. Takes recorded
-before the change stay as they are; to convert one, choose **Convert to
-FLAC** on its menu in the Library. Its WAV goes to **Trash**, and restoring
-it from there brings it back as a recording of its own beside the FLAC one.
+**Keep new takes as** chooses how new audio takes are stored:
 
-**FLAC, recorded compressed** writes each take as a FLAC while it records,
-so no WAV is ever written and a take needs about half the space from the
-start. Because a FLAC cannot go louder than full scale, anything louder is
-cut off at full scale, and the take's details in the Library say
-**Clipped**. If livemix stops unexpectedly while recording, at most the last
-moment of the take is lost: the next time it starts, the take is cut back to
-the last part that was written in full, and its history says what was
-dropped.
+- **FLAC, compressed after Stop** records as 32-bit float WAV first, then
+  converts to a 24-bit FLAC file (roughly half the size) once recording stops.
+  The FLAC is verified before the WAV is removed. If the take peaks above full
+  scale (0 dBFS, the loudest level a fixed-bit format can hold without
+  clipping), it stays as WAV and its Library details show **Kept as WAV**.
+  Existing takes stay untouched; to convert one later, choose **Convert to
+  FLAC** from its Library menu (its original WAV moves to **Trash** and can be
+  restored as a separate recording).
+- **FLAC, recorded compressed** writes FLAC directly while recording, saving
+  space from the start. Because FLAC cannot represent peaks above full scale,
+  anything louder is clipped and the take's details show **Clipped**. If
+  livemix stops unexpectedly during recording, at most the last moment is lost:
+  on the next start, the take trims back to the last complete block and logs
+  what was dropped in its history.
 
-Waveforms are kept apart from the recordings, in the waveforms folder set
-below the recordings folder. They are made from the recordings, so a change
-takes effect at once: the new folder fills again as waveforms are shown, and
-the old folder is left as it was, to remove yourself when you no longer need
-it.
+Waveforms are stored separately in the waveforms folder configured below the
+recordings folder. Changing that folder takes effect right away: new waveforms
+build in the new folder as needed, while the old folder is left on disk for you
+to remove whenever you like.
 
-Edits change which parts of a recording play, not the source file. Removing
-a take, a track or a project never removes its recordings: livemix never sets
-a recording aside by itself. A recording stays in the Library until you remove
-it there.
+Edits change which parts of a recording play, not the source file. Removing a
+take, track or project never deletes its underlying recordings automatically; a
+recording stays in the Library until you remove it there.
 
 A recording you remove from the Library goes to **Trash**, at the foot of
 the Library, and its audio file stays where it was recorded. Restore an entry

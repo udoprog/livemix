@@ -22,8 +22,9 @@ Audio channels and MIDI support are independent. Choose **None** for audio
 channels to make a MIDI-only port. The add menu's **MIDI** option creates this
 configuration directly.
 
-The MIDI meter is drawn because the switch is on, not because something arrived.
-A channel with no audio channels shows no audio bar.
+Enabling MIDI support displays a yellow MIDI meter on the strip right away,
+even before any notes arrive. A channel with no audio channels shows no audio
+bar.
 
 An input channel's effects receive the notes it takes, so a synthesizer in that
 chain plays them, as long as the channel also has audio channels to sound
@@ -135,8 +136,9 @@ with **+**, or open an existing mapping's settings.
 | Toggle | Each press changes on/off state; release is ignored. |
 | Momentary | On while pressed, off when released. |
 
-Learning defaults to Position. If an endless encoder jumps to one end, select
-the encoding its hardware uses.
+Learning defaults to Position. If an endless encoder (a knob that turns
+continuously without stops) jumps straight to one end, select the encoding its
+hardware uses.
 
 ### Takeover and range
 

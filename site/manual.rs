@@ -261,8 +261,8 @@ fn demo_html(name: &str) -> String {
 
     format!(
         "<aside data-demo=\"{escaped}\"><strong>Try it in livemix</strong>\
-         <span>This page has an interactive example here. Open <b>Help</b> in \
-         livemix to play with it.</span></aside>\n"
+         <span>This section includes an interactive example in the app. Open <b>Help</b> in \
+         livemix to try it.</span></aside>\n"
     )
 }
 

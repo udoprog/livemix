@@ -5,12 +5,13 @@
 [<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/udoprog/livemix/ci.yml?branch=main&style=for-the-badge" height="20">](https://github.com/udoprog/livemix/actions?query=branch%3Amain)
 [<img alt="manual" src="https://img.shields.io/badge/manual-livemix-e8590c?style=for-the-badge&logo=mdbook&logoColor=white" height="20">](https://udoprog.github.io/livemix/#/manual/)
 
-**Push the faders. Hear it now.** 🎚️
+**Mix your audio and MIDI from a browser.** 🎚️
 
-livemix is a low-latency audio and MIDI mixer you play from the browser — on
-Linux with PipeWire and on Windows with WASAPI. Plug in microphones,
-instruments and applications, mix them on buses with effects, record what
-you hear, and reach for a MIDI controller when a mouse won't do.
+livemix is a low-latency audio and MIDI mixer that runs locally on your
+machine — on Linux with PipeWire and on Windows with WASAPI — and opens in
+your browser. Route microphones, instruments and applications to speakers,
+headphones or other apps, add built-in effects, record audio and MIDI, and
+connect hardware MIDI controllers.
 
 **[Visit the site 🎛️][site]** · **[Read the manual 📖][manual]** · **[Download releases][releases]**
 
@@ -20,31 +21,40 @@ you hear, and reach for a MIDI controller when a mouse won't do.
 
 ## Why livemix
 
-* **Low latency, all the way.** A real-time Rust audio engine on PipeWire or
-  WASAPI, with buffer size, sample rate and per-device latency compensation
-  under your control.
-* **A whole desk in a tab.** Channels, buses, sends, DCAs, solo and tap-point
-  metering, drawn in your browser. Close the tab and the audio keeps flowing.
-* **Effects built in.** Compressors, de-essers, saturation, chorus, phaser,
-  stereo width and synthesizers on every strip, pre or post fader.
-* **Record and edit.** Record audio and MIDI takes from any tap, then trim,
-  crossfade, quantize and play them back on the timeline.
-* **Hands on.** Map MIDI controllers to faders and parameters with motorised
-  feedback, or gather what you touch most on an on-screen control surface.
-* **Plays well with others.** Share controllers, MIDI and audio with livemix
-  on other machines, and drive it from scripts with `livemixctl` or the HTTP
-  API.
+* **Low-latency local engine.** Runs a real-time Rust audio engine on
+  PipeWire (Linux) or WASAPI (Windows), with control over buffer size,
+  sample rate and per-device latency compensation.
+* **Browser interface, local audio.** Control channels, submixes, solo
+  listening and level meters from any browser tab. The audio engine runs in
+  the background, so closing the tab does not interrupt your sound.
+* **Built-in effects and synths.** Add EQ, compression, reverb, delay,
+  saturation, de-essing and more to any channel or bus, before or after the
+  fader. Built-in synthesizers turn incoming MIDI notes into audio on inputs
+  and buses.
+* **Record and edit.** Record audio and MIDI clips from any point in a
+  strip's signal path. Trim recordings, crossfade overlaps, snap MIDI notes
+  to a grid and play them back into the mixer.
+* **Hardware and custom controls.** Map hardware MIDI knobs, buttons and
+  faders to any mixer control, with feedback for motorised faders and
+  lights. Without hardware, collect the controls you use most onto a custom
+  on-screen grid.
+* **Networking and scripting.** Link livemix instances on your local network
+  to share audio, MIDI and hardware controllers between machines. Automate
+  any control from the command line with `livemixctl` or over the optional
+  HTTP API.
 
 <br>
 
 ## Follow the signal
 
-Every source lands on a channel strip, strips send to buses, and buses feed
-whatever is listening: speakers, headphones, or another application. Connect
-them all in one routing matrix.
+Each source—a microphone, instrument, app or remote peer—arrives on an input
+strip where you adjust its level and effects. Strips send into buses that
+combine them into separate mixes (such as a main mix and a headphone mix),
+and buses feed your speakers, headphones or other apps. All connections live
+in one routing matrix.
 
 ```text
-Inputs  (Microphone, Guitar, Browser, A peer)
+Inputs  (Microphone, Guitar, Browser, Remote peer)
   → Buses   (main, monitor, stream)
     → Outputs (Speakers, Headphones, Streaming app)
 ```
@@ -56,25 +66,27 @@ and taps fit together.
 
 ## Take the tour
 
-The [manual] covers every part of the desk, and is built right into livemix
+The [manual] covers every part of the mixer, and is built right into livemix
 under **Help** in the toolbar's windows menu:
 
-* **[The mixer][mixer]** — Strips, sends, DCAs, solo and where to tap a meter.
-* **[Effects][effects]** — Build a chain, edit parameters, key a compressor
-  from another signal.
-* **[Tracks][tracks]** — Record takes, edit them and MIDI notes, and export
-  the result.
-* **[MIDI][midi]** — Route notes and map controllers to anything with a value.
-* **[Control surfaces][control-surfaces]** — An on-screen grid of exactly the
-  controls you need.
-* **[Networking][peers]** — Connect two machines and share what is plugged
-  into them.
+* **[The mixer][mixer]** — Channel strips, submix sends, fader groups
+  (DCAs), solo listening and metering.
+* **[Effects][effects]** — Arrange effects on a strip, edit parameters and
+  trigger a compressor from another signal.
+* **[Tracks][tracks]** — Record audio and MIDI clips, trim and crossfade
+  takes, edit MIDI notes and export.
+* **[MIDI][midi]** — Route musical notes to synths or hardware, and map MIDI
+  controllers to mixer controls.
+* **[Control surfaces][control-surfaces]** — Build a custom on-screen grid
+  containing only the controls you want close at hand.
+* **[Networking][peers]** — Connect livemix on another machine to share
+  audio, MIDI and hardware controllers.
 
 <br>
 
 ## Install
 
-On Linux x86_64, install the latest release:
+On Linux (x86_64), install the latest release of `livemix` and `livemixctl`:
 
 ```sh
 curl -fsSL https://udoprog.github.io/livemix/install.sh | sh
@@ -82,14 +94,14 @@ curl -fsSL https://udoprog.github.io/livemix/install.sh | sh
 
 It installs `livemix` and `livemixctl` into `~/.local/bin` (set
 `LIVEMIX_INSTALL_DIR` to change that, or `LIVEMIX_VERSION` to pin a
-release). On Windows, download the zip from [releases]. Later,
+release). On Windows, download the zip archive from [releases]. Later,
 `livemix update` replaces `livemix` with the latest release.
 
-Run `livemix --open` to start livemix and open the mixer in your browser;
-the tray icon reopens it. On Linux, `livemix --install` adds a desktop
-launcher. Follow [Welcome to livemix][introduction] to connect your first
-source, or see [Running livemix][running] for startup, storage and network
-access.
+Start livemix with `livemix --open` to launch the local server and open the
+mixer in your browser; the tray icon reopens it anytime. On Linux,
+`livemix --install` adds a desktop launcher. Follow
+[Welcome to livemix][introduction] to connect your first source, or see
+[Running livemix][running] for startup, storage and network access.
 
 <br>
 
