@@ -8,7 +8,7 @@ anyhow = "1.0.98"
 blocking = { path = "../blocking" }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
-version = "0.61.2"
+version = "0.101.0"
 features = [
     "Win32_Foundation",
     "Win32_System_Registry",

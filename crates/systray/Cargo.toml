@@ -26,7 +26,7 @@ tokio-dbus-codegen = "0.2.1"
 # A message-only window, a shell notification, and an icon built from the
 # pixmaps the caller already decoded.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
