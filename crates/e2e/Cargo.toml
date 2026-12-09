@@ -23,7 +23,7 @@ api = { path = "../api" }
 [dev-dependencies]
 zip = { version = "9.5.1", default-features = false, features = ["deflate"] }
 png = "0.18.1"
-musli-web = { version = "0.6.0", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.7.0", default-features = false, features = ["tungstenite029", "format-descriptive", "format-json"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [[test]]

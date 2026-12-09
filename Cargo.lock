@@ -2136,9 +2136,9 @@ dependencies = [
 
 [[package]]
 name = "musli-web"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f64895a828e159ae193686835f80632cfccdcc9c9b202743c755ae35cde60b57"
+checksum = "6a11e7428da8cf80822e68bd23c59704f97e69e91ce5cfcb273cb49038c2cf39"
 dependencies = [
  "axum",
  "axum-core",
@@ -2161,9 +2161,9 @@ dependencies = [
 
 [[package]]
 name = "musli-web-macros"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5944cdee0c526a6fc18ca2e28d13ae110089f2f957c6ce0284cde8f357abeff3"
+checksum = "caceb40d37987b68ebd6702827a771ef62a0aa9de4b9bc5c6585a6e5ab7bed14"
 dependencies = [
  "proc-macro2",
  "quote",

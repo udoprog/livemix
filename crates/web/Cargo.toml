@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli-web = { version = "0.6.0", default-features = false, features = ["web03", "yew023", "format-descriptive", "format-json"] }
+musli-web = { version = "0.7.0", default-features = false, features = ["web03", "yew023", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["yew"] }
 musli = { version = "0.2.0", default-features = false, features = ["alloc", "std", "value", "json"] }
 dsp = { path = "../dsp" }

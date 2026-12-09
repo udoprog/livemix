@@ -21,7 +21,7 @@ bench = []
 
 [dependencies]
 system = { path = "../system" }
-musli-web = { version = "0.6.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.7.0", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 peer = { path = "../peer" }
 dsp = { path = "../dsp" }

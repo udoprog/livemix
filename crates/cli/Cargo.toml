@@ -14,7 +14,7 @@ path = "src/main.rs"
 api = { path = "../api" }
 buildinfo = { path = "../buildinfo" }
 dsp = { path = "../dsp" }
-musli-web = { version = "0.6.0", default-features = false, features = ["tungstenite029", "format-descriptive"] }
+musli-web = { version = "0.7.0", default-features = false, features = ["tungstenite029", "format-descriptive"] }
 
 anyhow = "1.0.98"
 clap = { version = "4.5", features = ["derive", "env", "string"] }
