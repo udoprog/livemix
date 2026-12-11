@@ -1,9 +1,9 @@
 //! Real-browser visual regressions for the Canvas waveform renderer.
 //!
-//! Card 690e53b8 replaced the shared `Waveform` component's SVG renderer with
-//! Canvas after the user confirmed Firefox drew only an initial prefix of a
-//! long recording -- and kept drawing an incomplete prefix after reload --
-//! while the same recording rendered correctly in the in-app browser. Large
+//! The shared `Waveform` component's SVG renderer was replaced with Canvas
+//! because Firefox drew only an initial prefix of a long recording -- and kept
+//! drawing an incomplete prefix after reload -- while the same recording
+//! rendered correctly in the in-app browser. Large
 //! SVG viewBox/points coordinates are the leading mechanism (Mozilla bug
 //! 1544413). Every check here reads the canvas's own drawn pixels through
 //! `TestDriver::canvas_columns`/`canvas_size`, never SVG DOM or pure
@@ -92,8 +92,8 @@ const ZOOM_STOP: &str = "[data-test='zoom-stop']";
 /// span control's own menu, so this drives `Msg::SetSpan` on a lane that is
 /// already mounted and already drawing. Seeding `tracks-view` before load,
 /// which every other test here does, would instead mount the lane at the
-/// span under test and never exercise a change at all -- and a change is the
-/// whole of what card 3ce9f723 is about.
+/// span under test and never exercise a change at all -- and a stale drawing
+/// after a change is the whole of what this guards against.
 async fn zoom_to_stop(driver: &TestDriver, stop: usize) -> Result<()> {
     driver.find_one_by(SPAN).await?.context_click().await?;
     driver.wait_count(ZOOM_FIT, 1).await?;
@@ -155,8 +155,8 @@ async fn drawn(driver: &TestDriver) -> Result<Drawn> {
 }
 
 /// Long enough to be well past the roughly six-minute prefix the reported
-/// incident showed (a rough estimate, not a measured boundary -- see card
-/// d996e53e), without making the fixture or its peak build slow.
+/// incident showed (a rough estimate, not a measured boundary), without making
+/// the fixture or its peak build slow.
 const LONG_RECORDING_SECONDS: u32 = 8 * 60;
 // `Tracks::rate()`'s own fallback when no audio backend has ever reported
 // the graph's real sample rate -- which this test, using no backend, never
@@ -347,14 +347,14 @@ async fn settled_columns(driver: &TestDriver, len: u64) -> Result<Vec<(f64, f64)
     last.context("no columns read")
 }
 
-/// **A take growing inside a zoomed-out view leaves what it already drew
-/// where it was.** A take still recording ends inside a zoomed-out view, so
-/// each update widens its canvas by a fraction of a pixel. The canvas used to
-/// learn its new width a frame late and only past half a pixel, and drew in
-/// between through the stale one, squeezing the waveform and moving its steps
-/// on every update: card 46b4c956's flicker. Grown here through the resize
-/// API a third of a pixel at a time, every device column already drawn must
-/// read the same after each growth.
+/// **A take growing inside a zoomed-out view leaves what it already drew where
+/// it was.** A take still recording ends inside a zoomed-out view, so each
+/// update widens its canvas by a fraction of a pixel. The canvas used to learn
+/// its new width a frame late and only past half a pixel, and drew in between
+/// through the stale one, squeezing the waveform and moving its steps on every
+/// update, so the waveform flickered while recording. Grown here through the
+/// resize API a third of a pixel at a time, every device column already drawn
+/// must read the same after each growth.
 #[tracing::instrument(skip_all)]
 pub async fn a_growing_take_redraws_nothing_it_already_drew(
     driver: &mut TestDriver,
@@ -579,9 +579,9 @@ const ZOOM_RECORDING_SECONDS: u32 = 4 * 60;
 const ZOOM_RECORDING_FRAMES: u32 = LONG_RECORDING_RATE * ZOOM_RECORDING_SECONDS;
 
 /// **Zooming and panning redraw the waveform for the view they moved to, at
-/// that view's own resolution.** Card 3ce9f723: zoomed out the waveform
-/// carried no information and a zoom or a pan left the previous drawing
-/// standing, while playing appeared to put it right.
+/// that view's own resolution.** Zoomed out, the waveform used to carry no
+/// information, and a zoom or a pan left the previous drawing standing,
+/// while playing appeared to put it right.
 ///
 /// Both halves were in `crates/web`. `Tracks::want_peaks` is the only thing
 /// that asks the desk for peaks and every field of its `Ask` comes from the
@@ -826,8 +826,8 @@ const COVERING_MAXIMIZE: &str = "[data-window='settings'] [data-test='window-max
 
 /// **Reload with the covering window already maximized, then read the covered
 /// waveform canvas's backing buffer against its own box.** The canvas mounts
-/// for the first time with something drawn over it, which is the state card
-/// 9c4794ef's sighting was in.
+/// for the first time with something drawn over it, which is the state the
+/// 1x1 canvas was first seen in.
 ///
 /// Reads the box first and only asks about the buffer if there is a box to
 /// disagree with: a canvas whose own box is genuinely zero is the case
@@ -849,7 +849,7 @@ async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result
             .await?
             .is_empty(),
         "at {at} a maximized window left no .livemix-tracks-wave in the document at \
-         all, so the covered canvas of card 9c4794ef cannot arise this way -- \
+         all, so the covered 1x1 canvas cannot arise this way -- \
          the sighting read a real bounding box off one"
     );
 
@@ -892,9 +892,9 @@ async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result
 
     if settled.is_err() {
         bail!(
-            "reproduced 9c4794ef at {at}: a waveform canvas that mounted under \
-             a maximized window is still {}x{} device pixels inside its own \
-             {}x{} CSS box at devicePixelRatio {} -- {} the pre-measurement \
+            "reproduced the covered 1x1 canvas at {at}: a waveform canvas that \
+             mounted under a maximized window is still {}x{} device pixels \
+             inside its own {}x{} CSS box at devicePixelRatio {} -- {} the pre-measurement \
              fallback Waveform::draw paints when css_size was never set",
             size.device_width,
             size.device_height,
@@ -915,7 +915,7 @@ async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result
 /// **A waveform canvas that mounts while its window is covered still sizes
 /// its backing buffer to its own box, and still does once uncovered.**
 ///
-/// Card 9c4794ef: driving the live desk, a `.tracks-wave` under a window
+/// Seen driving the live desk: a `.tracks-wave` under a window
 /// stacked over the tracks window was read at a 1197.99x99.60 CSS box with
 /// `canvas.width`/`height` of 1x1, unchanged over about a minute, while
 /// `data-peak-count` showed real peaks had arrived and been drawn. 1x1 is

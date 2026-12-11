@@ -37,7 +37,7 @@ fn silence_with_a_burst(rate: u32, frames: u32, burst_at: u32, burst_frames: u32
 }
 
 /// **The recording branch's own reading path, watched live rather than
-/// reasoned about.** Every earlier attempt at this card's bug drove one real
+/// reasoned about.** Every earlier test of misplaced live peaks drove one real
 /// layer against one simulated one -- a real `PeakWriter` answering a real
 /// handler, or the real client `absorb` path against a hand-built response.
 /// Nobody had recorded into a running desk and watched the lane. This drives
@@ -48,7 +48,7 @@ fn silence_with_a_burst(rate: u32, frames: u32, burst_at: u32, burst_frames: u32
 /// known moment, found again at that same recording frame in the live lane,
 /// not merely somewhere in it.
 ///
-/// Crossing this card's live decimation boundary (`LIVE_MAX_BUCKETS *
+/// Crossing the live decimation boundary (`LIVE_MAX_BUCKETS *
 /// PEAK_BUCKET` = 33,554,432 frames) needs about 700 seconds of continuous
 /// real-time recording under `internal_audio`'s fixed, wall-clock-paced
 /// 48 kHz -- there is no test-only override and no way to run it faster than

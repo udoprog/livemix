@@ -953,11 +953,11 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     // practice -- one whole lane, or one long take -- and is the shape that
     // used to render entirely into one `Vec<u8>` before anything was sent: a
     // three-hour stereo take is a single ~4.4 GiB allocation on a machine
-    // that is also running a live audio desk (5e7edfd8). Render it straight
+    // that is also running a live audio desk. Render it straight
     // to a file and stream the response from there instead. A selection of
     // several used to bundle through `gather`/`zip` in memory the same way;
     // it now renders every item to its own scratch file too and streams a
-    // hand-built zip back from those, for the same reason (d97bac75) -- each
+    // hand-built zip back from those, for the same reason -- each
     // member of a bundle is one lane or take a person chose deliberately, not
     // the accidental multi-hour case this guards against, but a bundle can
     // still be large and nothing here may assume storage is a filesystem.
@@ -1241,7 +1241,7 @@ impl std::io::Write for ChannelWriter {
 /// Render every item of a selection to its own scratch file on real storage,
 /// keeping what came out and why the rest did not -- the file-backed twin of
 /// what used to render into memory, so a bundle of several items is never
-/// fully resident either (d97bac75).
+/// fully resident either.
 ///
 /// **One item failing is not the selection failing.** Rendering used to stop at
 /// the first error and hand back nothing, so one lane of notes among a dozen
@@ -5382,7 +5382,7 @@ pub(crate) fn recording_file_problem(
 ///
 /// Refused while any snippet is still writing this recording; see
 /// [`recording_is_live`]. Every other take is safe to reread unconditionally
-/// -- `wav::Reader` (in place of `hound` since df2d95ff) recovers a
+/// -- `wav::Reader` (in place of `hound` since RF64 support) recovers a
 /// plain-RIFF file's true length itself whenever its header undercounts, so a
 /// rebuild here always sees the whole file rather than whatever a wrapped
 /// 32-bit header claims.
@@ -6740,7 +6740,7 @@ mod tests {
 
     /// **A finished take whose file has no audio data loads like any other
     /// finished take -- it is not an error, just nothing to play.** The take
-    /// player (93dd7ee4) tells this state apart from a load failure by
+    /// player tells this state apart from a load failure by
     /// `TakePlayerState::frames` being zero on an answer that carries no
     /// error at all, so the load itself has to stay clean for a file this
     /// empty, not fail the way an unreadable one does.
@@ -6783,7 +6783,7 @@ mod tests {
 
     /// **A take whose file is genuinely unreadable fails the same way every
     /// time it is tried, word for word** -- unlike the empty-but-valid case
-    /// above, this is a real load error (70741b5e). That stability is what a
+    /// above, this is a real load error. That stability is what a
     /// client-side "report it once" can key on: comparing this message
     /// against the last one it saw for the recording is enough to tell a
     /// repeat of the same failure from a new, different one.
@@ -6824,7 +6824,7 @@ mod tests {
 
     /// **A burst of concurrent asks for the same take, all landing on its
     /// broken `.peaks` summary at once, warns about it once, not once per
-    /// asker** (70741b5e). This is the actual repeating source behind "a
+    /// asker**. This is the actual repeating source behind "a
     /// persistent error being repeated in the log": the lane sends one
     /// `SnippetPeaks` ask per `(snippet, part)` a take is drawn as, and
     /// nothing coalesces them, so a multi-part take with a summary that
@@ -7427,7 +7427,7 @@ mod tests {
     }
 
     /// **A recording whose audio is already gone from the tracks directory
-    /// still leaves the library when asked** -- the desk the card was
+    /// still leaves the library when asked** -- the desk this was
     /// reported from listed recordings whose files had been set aside long
     /// before, and every removal of one failed on setting aside a file that
     /// was no longer there, so the row could never go.
@@ -7980,8 +7980,8 @@ mod tests {
 
     /// **A check on a take whose header wrapped or went stale finds the
     /// mismatch, and repair fixes it and updates the recording's own frame
-    /// count** -- the whole path 47adc740's example (a 4.4 GB take whose
-    /// header claimed ~109 MB) would go through, built small enough to run
+    /// count** -- the whole path a 4.4 GB take whose header wrapped to claim
+    /// ~109 MB would go through, built small enough to run
     /// as an ordinary test.
     #[tokio::test]
     async fn a_check_finds_a_wrapped_header_and_repair_fixes_it() {
@@ -8604,14 +8604,14 @@ mod tests {
     }
 
     /// **A recording take still answers past its SECOND real decimation.**
-    /// Every prior regression test on this card -- this file's other two and
-    /// `crates/web`'s client-side pair -- crosses exactly one bucket change
+    /// Every other regression test of live decimation -- this file's other two
+    /// and `crates/web`'s client-side pair -- crosses exactly one bucket change
     /// and stops there. This desk's own removed takes
-    /// (`20260910T171314-Xhrth4BYiTM`, three hours long, five decimations
-    /// deep by the time it was closed) went well past that, so this drives
-    /// the writer through two republishes in a row -- 64 to 128 to 256 -- and
-    /// asks past the second one, to see whether the shape/closed/since
-    /// republish protocol survives being run more than once.
+    /// (`20260910T171314-Xhrth4BYiTM`, three hours long, five decimations deep
+    /// by the time it was closed) went well past that, so this drives the
+    /// writer through two republishes in a row -- 64 to 128 to 256 -- and asks
+    /// past the second one, to see whether the shape/closed/since republish
+    /// protocol survives being run more than once.
     #[tokio::test]
     async fn a_recording_take_still_answers_past_its_second_real_decimation() {
         use crate::shared::Shared;

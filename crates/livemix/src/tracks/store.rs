@@ -424,18 +424,17 @@ fn capture(
 /// runs the two in turn against two takes that share nothing but a lane and a
 /// playhead.
 ///
-/// Also where a take too close to what a WAV's byte count can actually
-/// describe is closed out and a fresh one opened in its place -- see
-/// [`file::max_take_frames`] -- checked once per call against the take
-/// already on the lane, before this call's own frames are added to it. Now
-/// that RF64 can describe far more than the old 4 GiB, no ordinary session
-/// reaches it; the check stays as the last-resort guard 47adc740 established,
-/// not a routine occurrence. It is also enough for every frame that reaches a
-/// take the ordinary way, one ring-bounded drain at a time, but not for the
-/// unbounded run of silence the backdating below can write in a single call
-/// if a take
-/// falls far enough behind the playhead first; closing that gap too would
-/// need the write to roll over mid-call, which nothing here does.
+/// Also where a take too close to what a WAV's byte count can actually describe
+/// is closed out and a fresh one opened in its place -- see
+/// [`file::max_take_frames`] -- checked once per call against the take already
+/// on the lane, before this call's own frames are added to it. Now that RF64
+/// can describe far more than the old 4 GiB, no ordinary session reaches it;
+/// the check stays as the last-resort guard against a header wrapping, not a
+/// routine occurrence. It is also enough for every frame that reaches a take
+/// the ordinary way, one ring-bounded drain at a time, but not for the
+/// unbounded run of silence the backdating below can write in a single call if
+/// a take falls far enough behind the playhead first; closing that gap too
+/// would need the write to roll over mid-call, which nothing here does.
 #[allow(clippy::too_many_arguments)]
 fn capture_audio(
     state: &crate::shared::SharedState<'_>,
@@ -2335,10 +2334,10 @@ mod tests {
     /// RF64, rather than being closed and rolled over.** Before RF64 existed
     /// this same fixture proved the opposite: a take had to be split before
     /// reaching 4 GiB, or `hound`'s header would wrap and corrupt the audio
-    /// on read-back (47adc740). Now [`wav::Writer`] can describe a take of
+    /// on read-back. Now [`wav::Writer`] can describe a take of
     /// any size, so [`file::max_take_frames`] sits far above 4 GiB and never
-    /// fires here -- this is the better test the card that raised it asked
-    /// for. Drives an actual recording past 4 GiB the ordinary way, one
+    /// fires here -- the take crossing 4 GiB is what this proves instead.
+    /// Drives an actual recording past 4 GiB the ordinary way, one
     /// ring-bounded drain at a time, the same path a multi-hour take on the
     /// live desk goes through.
     ///

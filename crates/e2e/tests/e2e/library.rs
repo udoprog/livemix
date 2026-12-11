@@ -2720,8 +2720,7 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
 /// open, so it is never a page navigation away, and finishing it reconciles
 /// into whichever page it belongs on instead of resetting the reader to the
 /// newest. Long diagnostic text wraps and is height-capped rather than
-/// growing the row, and stays selectable the way d211728c's own history text
-/// does, at docked and floating widths.
+/// growing the row, and stays selectable, at docked and floating widths.
 pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
     driver: &mut TestDriver,
     session: &mut Session,

@@ -1264,7 +1264,7 @@ pub async fn a_takes_menu_opens_the_library_on_that_takes_own_recording(
     Ok(())
 }
 
-/// The take's own name, edited in place from its context menu (3f97091a).
+/// The take's own name, edited in place from its context menu.
 const TAKE_RENAME: &str = "[data-test='take-rename']";
 
 /// **A take is called something of its own, and the name survives a reload.**
@@ -1742,10 +1742,9 @@ pub async fn a_takes_rebuild_control_is_refused_while_recording(
     Ok(())
 }
 
-/// **A take whose file genuinely fails to read -- not merely empty, which
-/// 93dd7ee4 covers in the player -- gets a lasting mark in the lane, and
-/// retrying its rebuild does not add a second line to the log for the same
-/// failure** (70741b5e).
+/// **A take whose file genuinely fails to read -- not merely empty, which the
+/// player covers on its own -- gets a lasting mark in the lane, and retrying
+/// its rebuild does not add a second line to the log for the same failure**.
 ///
 /// The import picker refuses a file this broken before it ever becomes a
 /// take (`tracks::import::describe_wav` bails on an unreadable header), so
@@ -2373,8 +2372,8 @@ pub async fn the_readout_says_bars_and_opens_the_grid(
 }
 
 /// **A lane names its channel in the channel's own colour, both ways
-/// through.** The feed's own way through moved to the settings page
-/// (345c0a66); its default, following the tap, is what most lanes never
+/// through.** The feed's own way through moved to the settings page; its
+/// default, following the tap, is what most lanes never
 /// change away from, so that default is checked explicitly rather than only
 /// an explicit pick.
 #[tracing::instrument(skip_all)]
@@ -4147,8 +4146,8 @@ pub async fn open_greys_out_while_a_lane_is_recording(
 /// **A project the desk will not open says so on the row that was pressed.**
 ///
 /// A lane still writing a take refuses the whole open -- the timeline cannot
-/// be pulled out from under a running recording. Before cfa7db16 the browser
-/// read that refusal as an ordinary reply: the busy mark cleared, the list was
+/// be pulled out from under a running recording. The browser used to read
+/// that refusal as an ordinary reply: the busy mark cleared, the list was
 /// asked for again, and somebody who had just agreed to lose their unsaved
 /// work watched nothing happen and had no way to find out why.
 ///
@@ -10115,8 +10114,8 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
 /// The window is held at the size
 /// [`a_key_keeps_its_name_in_the_pane_a_person_usually_has`] asks its question
 /// at, so the two numbers can be read against each other. It guards only that
-/// there is something to measure; what the numbers should be is the question
-/// the card reading them is about.
+/// there is something to measure; what the numbers should be is for whoever
+/// reads them to judge.
 #[tracing::instrument(skip_all)]
 pub async fn the_roll_says_what_the_bands_above_it_cost(
     driver: &mut TestDriver,
@@ -10258,7 +10257,7 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
 /// It also says what the list still has to draw with: how tall one lane row is,
 /// and how many of them fit in the room the list is left with. That is the
 /// number which decides whether the list is merely smaller or actually
-/// unusable, and it is the question the card reading this is really about. A
+/// unusable, and it is the question this measurement is really about. A
 /// lane row is measured at its head, because `.tracks-lane` is `display:
 /// contents` and measures zero -- the row's height is on the head that carries
 /// `--lane-height`.
@@ -10284,7 +10283,7 @@ pub async fn the_tracks_split_says_what_each_half_gets(
     const EDITOR_PANE_RULER: &str = "[data-test='note-editor-ruler']";
     const EDITOR_BODY: &str = ".livemix-tracks-editor-body";
 
-    /// How far each step moves the seam, which is the step the card is about.
+    /// How far each step moves the seam.
     const STEP: usize = 20;
     /// How many steps to walk, counting the one the window starts at.
     const STEPS: usize = 4;
@@ -12838,7 +12837,7 @@ pub async fn the_librarys_import_creates_no_take(
 /// there**, driven by real pointer actions rather than dispatched events, so
 /// anything that stops the browser starting the drag, or the lane taking it,
 /// fails here. Chrome keeps a drag's data back until the drop, which is what
-/// broke this on 2026-09-19 (de74f2ad) while the dispatched test above kept
+/// broke this on 2026-09-19 while the dispatched test above kept
 /// passing: its made-up events carry readable data.
 #[tracing::instrument(skip_all)]
 pub async fn a_library_recording_is_carried_onto_a_lanes_timeline_with_the_pointer(
@@ -13037,7 +13036,7 @@ pub async fn import_failures_mark_both_upload_surfaces(
 }
 
 /// **A library recording whose file genuinely fails to read gets a mark on
-/// its row you can click to see why** (ec58a3ae, 245e219a) -- the same shape
+/// its row you can click to see why** -- the same shape
 /// `a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why` proved
 /// for a take's own menu, now for the library's rebuild and check buttons,
 /// which used to leave no visible sign at all beyond a toast that scrolled
@@ -13093,7 +13092,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         .await?;
     ensure!(!first.is_empty(), "the library row's mark names no reason");
 
-    // **A failed check (245e219a) marks the row the same way**, through the
+    // **A failed check marks the row the same way**, through the
     // same shared store: the library's check button used to leave nothing
     // but a tooltip on the check button itself.
     driver
@@ -13266,12 +13265,11 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
 }
 
 /// **Removing a recording still in use warns first, naming what plays it and
-/// what happens to it** (3a5b818d) -- the reporter's want was that a
-/// recording never leaves the library out from under a lane without saying
-/// so first. The take is left exactly where it was; only the recording
-/// leaves the library, which is what the row losing its own listing here
-/// stands in for -- the take turning visibly broken on its lane is
-/// ae467b7e's own mark, proved by its own test.
+/// what happens to it** -- a recording never leaves the library out from under
+/// a lane without saying so first. The take is left exactly where it was; only
+/// the recording leaves the library, which is what the row losing its own
+/// listing here stands in for -- the take turning visibly broken on its lane is
+/// the no-audio mark, proved by its own test.
 #[tracing::instrument(skip_all)]
 pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     driver: &mut TestDriver,
@@ -13327,7 +13325,8 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     driver.wait_count(LIBRARY_ROW, 0).await?;
     driver.wait_count(TAKE, 1).await?;
 
-    // ae467b7e's own mark, but the reason has to be this card's: a removed
+    // The take wears the same no-audio mark a missing file gives it, but the
+    // reason has to be its own: a removed
     // recording is not a file that wandered off, and saying so would send
     // the user to put a file back in a folder rather than to the retired
     // list that actually has it.

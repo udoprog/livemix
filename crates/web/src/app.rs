@@ -2330,12 +2330,12 @@ mod tests {
 /// a bare `Err` cannot represent), fail outright, or open, and a queue
 /// standing in for `Global`'s `pending`.
 ///
-/// This is not a browser reproduction of the Firefox incident or of any
-/// other observed stall -- see the card (`54133097`) for what was actually
-/// checked before writing this: the source at `app.rs:604-631` (pre-fix)
-/// sent CONNECT exactly once per `Open` and never retried a failed or lost
-/// attempt, which these tests exercise directly against the fixed policy
-/// above rather than inheriting numbers from an unrelated model.
+/// This is not a browser reproduction of the Firefox incident or of any other
+/// observed stall. What was checked before writing this: the source at
+/// `app.rs:604-631` (pre-fix) sent CONNECT exactly once per `Open` and never
+/// retried a failed or lost attempt, which these tests exercise directly
+/// against the fixed policy above rather than inheriting numbers from an
+/// unrelated model.
 #[cfg(test)]
 mod channel_retry_tests {
     /// One simulated attempt's outcome. `Lost` is the case a real

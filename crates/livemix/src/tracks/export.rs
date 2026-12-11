@@ -12,11 +12,11 @@ use crate::storage::Storage;
 use super::{file, wav};
 
 /// One track, rendered whole into memory. Nothing in the running server calls
-/// this anymore -- an HTTP export always renders to a scratch file and
-/// streams the response instead ([`render_to_file`]/[`take_to_file`], 5e7edfd8
-/// and d97bac75) -- but store.rs's tests still render this way directly, to
-/// check what came out without going through storage and a file at all, so
-/// it and [`render`]/[`take`] stay for that.
+/// this anymore -- an HTTP export always renders to a scratch file and streams
+/// the response instead ([`render_to_file`]/[`take_to_file`]) -- but store.rs's
+/// tests still render this way directly, to check what came out without going
+/// through storage and a file at all, so it and [`render`]/[`take`] stay for
+/// that.
 #[cfg(test)]
 pub(crate) struct Rendered {
     pub(crate) name: String,
@@ -378,7 +378,7 @@ fn take_into<S: Write + Seek>(
 /// and read by any ordinary zip reader.
 ///
 /// **Every entry carries zip64 fields, unconditionally.** RF64 lifted the
-/// 4 GiB cap on a single take (1457cef8, df2d95ff), so a take -- and an
+/// 4 GiB cap on a single take (1457cef8), so a take -- and an
 /// archive of several -- past 4 GiB is now ordinary, and a plain zip's 32-bit
 /// sizes and offsets wrap silently past that point. Zip64 fixes it: a local
 /// header's and central directory entry's size fields hold the sentinel
@@ -786,7 +786,7 @@ mod tests {
     /// render** -- the scratch file `render_to_file` creates up front, before
     /// it knows that, must not survive an answer of `None`. This is what a
     /// long export actually relies on now that it writes to real storage
-    /// instead of a `Vec<u8>`: see 5e7edfd8.
+    /// instead of a `Vec<u8>`.
     #[test]
     fn a_file_backed_render_of_nothing_leaves_no_file_behind() -> anyhow::Result<()> {
         use std::path::PathBuf;

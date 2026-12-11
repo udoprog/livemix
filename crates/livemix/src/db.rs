@@ -5099,7 +5099,7 @@ mod tests {
     /// a payload stored before they existed has to keep loading its other
     /// settings rather than being dropped like the version-1 payload above --
     /// dropping it here would silently wipe an existing insertion, exclusive
-    /// and level back to their defaults for no reason tied to this card.
+    /// and level back to their defaults for no reason at all.
     #[tokio::test]
     async fn a_solo_payload_from_before_summing_and_ducking_keeps_loading() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();

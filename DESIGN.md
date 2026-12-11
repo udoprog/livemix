@@ -1,8 +1,8 @@
 # Design
 
-Current UI patterns for the Yew frontend. Project policy and architecture live
-in the livemix kanban description; usage belongs in the in-app Help. Prefer an
-existing component before adding another implementation of the same behavior.
+Current UI patterns for the Yew frontend. Development setup lives in
+`CONTRIBUTING.md`; usage belongs in the in-app Help. Prefer an existing
+component before adding another implementation of the same behavior.
 
 ## Placement
 

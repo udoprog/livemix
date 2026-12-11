@@ -34,7 +34,7 @@ async fn player(handle: &ws::Handle, bus_id: api::BusId) -> Result<api::TakePlay
 }
 
 /// Exercise the real websocket, control reconciliation and internal audio pass.
-/// The browser imports the take; the player UI belongs to its separate card.
+/// The browser imports the take; the player UI is covered by its own tests.
 pub async fn a_take_player_feeds_a_bus_without_starting_transport(
     driver: &mut TestDriver,
     session: &mut Session,
@@ -516,9 +516,8 @@ fn elapsed_seconds(readout: &str) -> Result<f64> {
 /// The fixture is written at 48kHz, matching the engine's own rate:
 /// `Playback::inject` silently declines to advance a take recorded at any
 /// other rate (its `rate != self.player.rate` guard), so a mismatched
-/// fixture would never move no matter what `Seek` does -- this is what sent
-/// this card's e2e test back from review in the first place, misread as the
-/// player never having started at all.
+/// fixture would never move no matter what `Seek` does -- easily misread as
+/// the player never having started at all.
 #[tracing::instrument(skip_all)]
 pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
     driver: &mut TestDriver,
@@ -3539,17 +3538,16 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
 
 /// **A load whose one destination disappears while it is still in flight
 /// closes the player rather than leaving it stuck, and a second tab opened
-/// afterwards agrees there is nothing there either.** Deferred here from
-/// `24fad50f` rather than left homeless, per the note on this card: the
-/// destination is removed the same deterministic way the second half of
+/// afterwards agrees there is nothing there either.** The destination is
+/// removed the same deterministic way the second half of
 /// `loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers`
 /// removes the one it is standing on -- a second, protocol-level connection,
 /// while the browser's own request is delayed -- except here it is the very
 /// first load that answers to a target already gone, not a move away from
 /// one still standing, and `Msg::Changed` reacts to the target vanishing on
 /// its own rather than waiting on the load's own response to say so. The
-/// stale-response race that same card deferred does not need an in-browser
-/// demonstration: the server-side guard is
+/// stale-response race does not need an in-browser demonstration: the
+/// server-side guard is
 /// `crates/livemix/src/tracks/player.rs`'s revision check, already covered
 /// by a livemix unit test.
 #[tracing::instrument(skip_all)]
@@ -3643,8 +3641,8 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
 }
 
 /// **A take that simply runs out reads the same way in a second tab as the
-/// first: stopped at its own last frame, not as an error.** Deferred here
-/// from `24fad50f` alongside the failed-load case above --
+/// first: stopped at its own last frame, not as an error.** Alongside the
+/// failed-load case above --
 /// `a_live_take_player_follows_recording_and_stops_at_its_final_frame`
 /// already proves this for a take still being recorded; this is the same
 /// invariant for a finished one, watched from two tabs rather than one.

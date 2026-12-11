@@ -50,7 +50,7 @@ const PLUGIN: &str = "[data-window^='plugin:']";
 
 /// The session's own settings, reached from the picker rather than the windows
 /// menu. It stands the same run of squares a strip's settings does, and is the
-/// one window of this card's five whose squares are there in a bare session
+/// one window of these five whose squares are there in a bare session
 /// rather than only when the window is narrowed, so it is the one the tour can
 /// actually look at.
 const SESSION: &str = "[data-window='session']";

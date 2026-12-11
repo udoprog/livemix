@@ -824,10 +824,10 @@ fn take_player_sums_with_lane_playback_without_seeking_it() {
     assert_eq!(rig.published(0, 0), [0.75; 4]);
 }
 
-/// Card 37cad26f: measure a take-player load on a take long enough to matter,
-/// against a short one, to tell a fixed per-open cost from one that grows
-/// with the take. The full decode loop is what the load used to wait on
-/// before finished takes streamed (card 332ae0c3). Writes a real WAV to disk -- decode speed
+/// Measure a take-player load on a take long enough to matter, against a
+/// short one, to tell a fixed per-open cost from one that grows with the take.
+/// The full decode loop is what the load used to wait on before finished takes
+/// streamed. Writes a real WAV to disk -- decode speed
 /// on an in-memory `Cursor` does not reflect a real read -- so needs real
 /// scratch disk and is slow; run it explicitly.
 ///
@@ -871,8 +871,8 @@ fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
         writer.finalize()
     }
 
-    // A short take (5s) for the fixed cost, and one sized to the 4.4 GB take
-    // named on the card -- at 48kHz stereo float32, ~191 minutes of it.
+    // A short take (5s) for the fixed cost, and one sized to a 4.4 GB take
+    // whose load was slow -- at 48kHz stereo float32, ~191 minutes of it.
     let short_path = dir.path().join("short.wav");
     let short_frames = u64::from(rate) * 5;
     build(&short_path, rate, channels, short_frames)?;

@@ -5,7 +5,7 @@
 //! anchor against, such as a track's settings page, has none of. These
 //! functions build the same grouped list of strips a [`Choice`] list, which
 //! `Select` -- already portable, already used by Config for `TapSelect` --
-//! can draw anywhere, no anchor of its own required. See 345c0a66.
+//! can draw anywhere, no anchor of its own required.
 
 use api::TrackTarget;
 use yew::prelude::*;

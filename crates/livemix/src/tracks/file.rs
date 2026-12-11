@@ -544,18 +544,19 @@ pub(crate) fn spec(rate: u32, channels: u8) -> wav::WavSpec {
 /// How many bytes of audio a take's WAV is let hold before it is closed out and
 /// a fresh one started in its place.
 ///
-/// [`wav::Writer`] can describe a take of any size RF64 allows -- a 64-bit
-/// byte count -- so this is no longer the 4 GiB `hound` left behind, and no
-/// ordinary session gets anywhere near it. It still exists because 47adc740's
-/// lesson outlives the ceiling that prompted it: a writer must never silently
-/// describe a size it cannot hold. This is that guard, carried up to the size
-/// RF64 can actually describe rather than deleted -- the margin below the
-/// true `u64::MAX` ceiling is the same generous headroom as before, for the
-/// header itself and for however much a single drain of the capture ring adds
-/// in one pass, so the take that (in practice, never) trips this closes with
-/// a valid, fully readable header rather than one right at the edge. Should a
-/// caller's bookkeeping somehow disagree with this and ask for more anyway,
-/// [`wav::Writer::write_sample`] refuses outright rather than wrapping.
+/// [`wav::Writer`] can describe a take of any size RF64 allows -- a 64-bit byte
+/// count -- so this is no longer the 4 GiB `hound` left behind, and no ordinary
+/// session gets anywhere near it. It still exists because the lesson of
+/// `hound`'s wrapping header outlives the ceiling that prompted it: a writer
+/// must never silently describe a size it cannot hold. This is that guard,
+/// carried up to the size RF64 can actually describe rather than deleted -- the
+/// margin below the true `u64::MAX` ceiling is the same generous headroom as
+/// before, for the header itself and for however much a single drain of the
+/// capture ring adds in one pass, so the take that (in practice, never) trips
+/// this closes with a valid, fully readable header rather than one right at the
+/// edge. Should a caller's bookkeeping somehow disagree with this and ask for
+/// more anyway, [`wav::Writer::write_sample`] refuses outright rather than
+/// wrapping.
 const WAV_SAFE_DATA_BYTES: u64 = u64::MAX - 64 * 1024 * 1024;
 
 /// The most frames of `channels`-wide, 32-bit-float audio one take's WAV is let
@@ -870,7 +871,7 @@ pub(crate) fn rebuild_peaks_with_progress(
 /// summary). Checking and recording happen under the one lock as a single
 /// step, so this also still coalesces a burst of concurrent asks racing the
 /// same broken summary -- one per visible part of a take, all landing on the
-/// same disk read within the same moment (70741b5e: a lane sends one
+/// same disk read within the same moment (a lane sends one
 /// `SnippetPeaks` ask per `(snippet, part)`, and none of them coalesce on
 /// their own). Whichever asker's check-and-record runs first is the one that
 /// logs; every other one, however soon after, already finds its own
@@ -880,7 +881,7 @@ pub(crate) fn rebuild_peaks_with_progress(
 /// when a `load_peaks` call ends. A take whose audio cannot be rebuilt never
 /// gets a stored summary, so without this the same broken read would warn
 /// again on every later ask -- a pan, a zoom, the lane's `MAX_EMPTY_RETRIES`
-/// re-asks, a reload (ef1eb8fc).
+/// re-asks, a reload.
 static WARNED: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, Signature>>,
 > = std::sync::LazyLock::new(Default::default);
@@ -962,7 +963,7 @@ pub(crate) fn store_peaks(storage: &dyn Storage, path: &Path, peaks: &Peaks) -> 
 pub(crate) enum FileIssue {
     /// The WAV header's own declared length disagrees with the audio really
     /// in the file, in frames -- a 32-bit RIFF size a take past 4 GiB
-    /// wrapped before RF64 existed (df2d95ff), or one a crash left stale
+    /// wrapped before RF64 existed, or one a crash left stale
     /// before it was ever patched to the real size. Every read of this take
     /// already looks past this silently (see [`wav::Reader::header_mismatch`]);
     /// what is wrong is that the file on disk still says otherwise, which is
@@ -1151,7 +1152,7 @@ pub(crate) fn is_stale_loss_preview(error: &anyhow::Error) -> bool {
 /// under a temporary name, swapped in for the original once it is complete.
 ///
 /// Never patches the original file's header in place: a take written before
-/// RF64 existed (df2d95ff) reserves no room for the `ds64` chunk RF64 needs,
+/// RF64 existed reserves no room for the `ds64` chunk RF64 needs,
 /// so a header that has to upgrade past RIFF's 4 GiB ceiling has nowhere to
 /// put one without moving the audio that follows it. A fresh file always
 /// reserves that room, the same way every take livemix now writes does (see
@@ -1668,13 +1669,13 @@ mod tests {
     }
 
     /// **A broken summary's warning does not repeat across separate asks,
-    /// only within a burst of concurrent ones.** 70741b5e's guard coalesces a
-    /// burst of concurrent asks racing the same broken summary, but releases
-    /// its claim the moment one `load_peaks` call ends -- so a second,
+    /// only within a burst of concurrent ones.** The first guard coalesced a
+    /// burst of concurrent asks racing the same broken summary, but released
+    /// its claim the moment one `load_peaks` call ended -- so a second,
     /// *later* call for a file that is still exactly as broken used to warn
     /// all over again. This is the sequential case that guard never covered;
     /// see `concurrent_asks_for_a_broken_summary_warn_only_once`
-    /// (`crate::web::tests`) for the concurrent one (ef1eb8fc).
+    /// (`crate::web::tests`) for the concurrent one.
     #[test]
     fn a_broken_summarys_warning_does_not_repeat_across_separate_asks() {
         use crate::storage::{Memory, Storage};
@@ -1730,7 +1731,7 @@ mod tests {
     /// [`super::Signature`] a repeated error message alone would miss: the
     /// corrupt bytes here read differently each time, so only the content
     /// hash, not the (identically-worded) decode error, tells the second
-    /// break from the first (ef1eb8fc).
+    /// break from the first.
     #[test]
     fn a_changed_summary_warns_again_even_though_the_wav_did_not_change() {
         use crate::storage::{Memory, Storage};
@@ -1816,7 +1817,7 @@ mod tests {
         /// Write an ordinary take of `frames` stereo frames straight to
         /// `storage`, then patch its data chunk's declared size down --
         /// **a fixture with a wrapped or stale header**, standing in for a
-        /// take past the old 4 GiB ceiling (47adc740) without writing
+        /// take past the old 4 GiB ceiling without writing
         /// gigabytes to build one.
         fn write_wrapped_fixture(storage: &Memory, name: &str, frames: u32) {
             let mut cursor = std::io::Cursor::new(Vec::new());

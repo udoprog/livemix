@@ -1045,9 +1045,8 @@ pub async fn forgetting_a_mapping_is_asked_about_first(
 
 /// The single-mapping window's own File menu, the clear row hung from it, and
 /// the question it asks -- distinct ids from the list window's row and
-/// `MIDI_CLEAR_CONFIRM` above, guarding against 51867dad's parent card
-/// (77c40b87), where both windows once asked the same question under the same
-/// id.
+/// `MIDI_CLEAR_CONFIRM` above, since both windows once asked the same
+/// question under the same id.
 const CONFIG_FILE: &str = "[data-test='midi-config-file']";
 const CONFIG_CLEAR: &str = "[data-test='midi-config-clear']";
 const CONFIG_CLEAR_CONFIRM: &str = "[data-test='midi-config-clear-confirm']";
@@ -1056,8 +1055,8 @@ const CONFIG_CLEAR_CONFIRM: &str = "[data-test='midi-config-clear-confirm']";
 /// questions**, with both windows open together. Every menu on the desk
 /// dismisses on an outside click, so the two confirms can never stand open at
 /// once; this arms each in turn instead and checks it is found only by its
-/// own selector, never the other window's -- which is exactly how 77c40b87
-/// collided, when both windows marked their Confirm `midi-clear-confirm`.
+/// own selector, never the other window's -- which is exactly how the two
+/// once collided, when both windows marked their Confirm `midi-clear-confirm`.
 #[tracing::instrument(skip_all)]
 pub async fn each_windows_clear_confirm_is_found_by_its_own_selector(
     driver: &mut TestDriver,

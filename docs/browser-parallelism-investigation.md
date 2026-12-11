@@ -1,6 +1,6 @@
 # Browser parallelism investigation
 
-Card `3d05b2ae`, baseline measured on revision
+Baseline measured on revision
 `67d91d4feff6ad866ecc2abde884394f18f17fd5` with Firefox 156 and
 geckodriver 0.36.0. The matrix used one already-built debug frontend at
 `target/e2e-dist`; no cold Trunk build was part of a measured run.
@@ -13,8 +13,8 @@ cgroup OOM events. The e2e environment had `E2E_SCALE`, `E2E_BROWSER`,
 `E2E_HEADED`, `GDK_SCALE`, and `GDK_DPI_SCALE` unset. It did inherit
 `RUST_LOG=warn`; that fact was discovered after the initial matrix and is
 material to the Logs test below. Baseline records are in
-`/tmp/livemix-3d05b2ae/baseline.json` and
-`/tmp/livemix-3d05b2ae/browser-env.json`.
+`/tmp/livemix-browser-parallelism/baseline.json` and
+`/tmp/livemix-browser-parallelism/browser-env.json`.
 
 `peak_sum_rss_gib` below is a sum of descendant RSS measurements. It counts
 shared pages more than once and is a pressure indicator, not physical memory
@@ -23,7 +23,7 @@ use. `min_available_gib` is the system's available-memory minimum.
 ## Controlled cohort matrix
 
 The measured summary is
-`/tmp/livemix-3d05b2ae/matrix-summary.json`.
+`/tmp/livemix-browser-parallelism/matrix-summary.json`.
 
 | Cohort | Parallel | Pass / fail | Wall seconds | Peak summed RSS GiB | Minimum available GiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -51,20 +51,19 @@ resource ceiling.
 
 ## Prior local concurrency work
 
-The three prior local changes named in the card were reviewed as scope
-boundaries rather than treated as an explanation for this run.
+Three prior local changes were reviewed as scope boundaries rather than
+treated as an explanation for this run.
 
-* `69841a4e` addressed parallel build timeouts. This investigation built the
-  matching debug distribution before its measured browser windows, so no cold
-  build or build timeout is included in the browser-resource results.
-* `4f6a5e89` scoped the e2e run lock to the build directory (now represented by
-  local commit `902a66d7`). Its rationale records that profiles, downloads,
-  sessions, ports, and the desk are already per-run; this matches the isolation
-  inspected here. It therefore does not explain the per-browser accumulated
-  history observed inside a single run.
-* `31123f2a` covered Trunk cache warmup. The present measurements deliberately
-  reused a prebuilt matching `target/e2e-dist`, so Trunk cache behaviour was
-  held outside the measured interval and cannot account for its resource rise.
+* One addressed parallel build timeouts. This investigation built the matching
+  debug distribution before its measured browser windows, so no cold build or
+  build timeout is included in the browser-resource results.
+* Commit `902a66d7` scoped the e2e run lock to the build directory. Its
+  rationale records that profiles, downloads, sessions, ports, and the desk are
+  already per-run; this matches the isolation inspected here. It therefore does
+  not explain the per-browser accumulated history observed inside a single run.
+* One covered Trunk cache warmup. The present measurements deliberately reused
+  a prebuilt matching `target/e2e-dist`, so Trunk cache behaviour was held
+  outside the measured interval and cannot account for its resource rise.
 
 ## Recovered sessions
 
@@ -110,13 +109,12 @@ close it, then make the new tab active.
 The exact validation command was:
 
 ```sh
-CARGO_TARGET_DIR=/home/me/.codex/worktrees/card-3d05b2ae/livemix/target \
-  cargo test -p e2e --lib -- --ignored a_reset_discards_the_preceding_document
+cargo test -p e2e --lib -- --ignored a_reset_discards_the_preceding_document
 ```
 
 It passed with the candidate in
-`/tmp/livemix-3d05b2ae/reset-fresh-tab-green.log`. Replacing the reset body
-with the former `goto`-only body fails the changed-handle assertion
+`/tmp/livemix-browser-parallelism/reset-fresh-tab-green.log`. Replacing the
+reset body with the former `goto`-only body fails the changed-handle assertion
 (`reset-old-goto-red.log`). Removing only `close_window` fails the sole-open-tab
 assertion (`reset-leaves-old-tab-red.log`). Those two mutations separately
 exercise the retained-context and disposal parts of the invariant.
@@ -184,15 +182,15 @@ measured memory growth before the signal remains valid.
 The controlled candidate full-16 run used the same debug frontend and inherited
 `RUST_LOG=warn` setting. It completed in 144.06 seconds without invoking the
 memory guard: 639 passed and two Logs tests failed, with 27.21 GiB peak summed
-RSS, 37.78 GiB minimum available memory, 197 processes, and 4702 threads.
-Swap remained about 86 MiB. Its session is
-`20260920-233934-round-note-f939`, with sampler outputs at
-`/tmp/livemix-3d05b2ae/full-p16-fresh-tab.{log,json}`. The two failures were
-the known filtered INFO marker and a stale-element result. The subsequent
-integrated runs above isolated the shared-log problem. The memory comparison
-supports closing previous browser contexts to bound memory growth; it does not
-identify a specific retained allocation or prove the original timeouts were
-caused by that memory.
+RSS, 37.78 GiB minimum available memory, 197 processes, and 4702 threads. Swap
+remained about 86 MiB. Its session is `20260920-233934-round-note-f939`, with
+sampler outputs at
+`/tmp/livemix-browser-parallelism/full-p16-fresh-tab.{log,json}`. The two
+failures were the known filtered INFO marker and a stale-element result. The
+subsequent integrated runs above isolated the shared-log problem. The memory
+comparison supports closing previous browser contexts to bound memory growth; it
+does not identify a specific retained allocation or prove the original timeouts
+were caused by that memory.
 
 Lowering parallelism and a blanket timeout increase are not the remediation:
 they leave the retained-document growth and the independently diagnosed scale,
@@ -254,12 +252,12 @@ production diagnostic capture was needed.
 
 On `578e7993`, all **641 browser tests passed at parallelism 16** in 141.33
 seconds with `RUST_LOG=warn`, Firefox 156, and the same matching debug frontend.
-Session: `20260921-003342-fair-cue-7654`. All tests used the ordinary parallel scheduler.
-The resource sampler recorded 27.60 GiB peak summed RSS,
-37.28 GiB minimum available memory, 196 processes,
-and 4697 threads. The 8 GiB guard never fired; swap-out did not
-increase. Evidence: `/tmp/livemix-3d05b2ae/full-p16-scoped-final.{log,json}`.
-This demonstrates a successful full run at 16 on this machine, not a universal
+Session: `20260921-003342-fair-cue-7654`. All tests used the ordinary parallel
+scheduler. The resource sampler recorded 27.60 GiB peak summed RSS, 37.28 GiB
+minimum available memory, 196 processes, and 4697 threads. The 8 GiB guard never
+fired; swap-out did not increase. Evidence:
+`/tmp/livemix-browser-parallelism/full-p16-scoped-final.{log,json}`. This
+demonstrates a successful full run at 16 on this machine, not a universal
 parallelism limit or a guarantee against all future timing failures.
 
 The integrated backend sweep passed 1203 library tests (seven ignored), plus
