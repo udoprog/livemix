@@ -5,9 +5,9 @@ use core::ops::Deref;
 
 use std::rc::Rc;
 
-use derive_more::Display;
+pub(crate) use because::Context as CustomContext;
 use musli_web::web03::prelude::*;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 use yew::html::ImplicitClone;
 
 /// Where a component sends an error it cannot handle. Provided by the root `App`
@@ -69,6 +69,7 @@ impl Deref for RcError {
     }
 }
 
+#[derive(because::Error)]
 pub(crate) struct Error {
     pub(crate) message: Message,
     source: Option<Box<Source>>,
@@ -80,146 +81,154 @@ pub(crate) struct Error {
 
 /// One variant per distinct operation, so a failure points at exactly what was
 /// being attempted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, because::Message)]
 pub(crate) enum Message {
-    #[display("Connection lost; reconnecting")]
+    #[message("Connection lost; reconnecting")]
     WebSocketError,
-    #[display("Reading viewport")]
+    #[message("Reading viewport")]
     ReadingViewport,
-    #[display("Positioning menu")]
+    #[message("Positioning menu")]
     PositioningMenu,
-    #[display("Decoding state update")]
+    #[message("Decoding state update")]
     DecodingState,
-    #[display("Decoding output samples")]
+    #[message("Decoding output samples")]
     DecodingSamples,
-    #[display("Updating plugin chain")]
+    #[message("Updating plugin chain")]
     UpdatingPlugins,
-    #[display("Updating channel configuration")]
+    #[message("Updating channel configuration")]
     UpdatingConfig,
-    #[display("Setting desktop autostart")]
+    #[message("Setting desktop autostart")]
     SettingAutostart,
-    #[display("Restarting livemix")]
+    #[message("Restarting livemix")]
     Restarting,
-    #[display("Desktop autostart is unavailable")]
+    #[message("Desktop autostart is unavailable")]
     AutostartUnsupported,
-    #[display("Could not resolve the executable for desktop autostart")]
+    #[message("Could not resolve the executable for desktop autostart")]
     AutostartResolvingExecutable,
-    #[display("Could not create the desktop autostart folder")]
+    #[message("Could not create the desktop autostart folder")]
     AutostartCreatingDirectory,
-    #[display("Could not write the desktop autostart entry")]
+    #[message("Could not write the desktop autostart entry")]
     AutostartWritingEntry,
-    #[display("Could not remove the desktop autostart entry")]
+    #[message("Could not remove the desktop autostart entry")]
     AutostartRemovingEntry,
-    #[display("Could not change desktop autostart")]
+    #[message("Could not change desktop autostart")]
     AutostartFailed,
-    #[display("Restoring a retired take")]
+    #[message("Restoring a retired take")]
     RestoringRetiredTake,
-    #[display("Removing a retired take")]
+    #[message("Removing a retired take")]
     RemovingRetiredTake,
-    #[display("Removing retired takes")]
+    #[message("Removing retired takes")]
     RemovingRetiredTakes,
-    #[display("Updating mix state")]
+    #[message("Updating mix state")]
     UpdatingMix,
+    #[message("RemovingTrack")]
     RemovingTrack,
+    #[message("EditingTakes")]
     EditingTakes,
+    #[message("JoiningTakes")]
     JoiningTakes,
+    #[message("CuttingTake")]
     CuttingTake,
-    #[display("Undo partially applied")]
+    #[message("Undo partially applied")]
     UndoPartial,
-    #[display("Undo made no changes")]
+    #[message("Undo made no changes")]
     UndoNothing,
-    #[display("Redo partially applied")]
+    #[message("Redo partially applied")]
     RedoPartial,
-    #[display("Redo made no changes")]
+    #[message("Redo made no changes")]
     RedoNothing,
-    #[display("Updating port")]
+    #[message("Updating port")]
     UpdatingPort,
-    #[display("Updating bus")]
+    #[message("Updating bus")]
     UpdatingBus,
-    #[display("Updating routing")]
+    #[message("Updating routing")]
     UpdatingRouting,
-    #[display("Updating graph links")]
+    #[message("Updating graph links")]
     UpdatingGraphLinks,
-    #[display("Saving mixer layout")]
+    #[message("Saving mixer layout")]
     SavingLayout,
-    #[display("Updating session")]
+    #[message("Updating session")]
     UpdatingSession,
-    #[display("Joining session")]
+    #[message("Joining session")]
     JoiningSession,
-    #[display("Sending to session")]
+    #[message("Sending to session")]
     SendingToSession,
-    #[display("Removing session")]
+    #[message("Removing session")]
     RemovingSession,
-    #[display("The default session cannot be removed")]
+    #[message("The default session cannot be removed")]
     RemovingDefaultSession,
-    #[display("Updating session settings")]
+    #[message("Updating session settings")]
     UpdatingSessionSettings,
-    #[display("Setting the graph quantum")]
+    #[message("Setting the graph quantum")]
     ForcingQuantum,
-    #[display("Importing a take")]
+    #[message("Importing a take")]
     Importing,
-    #[display("Import needs a recordings folder")]
+    #[message("Import needs a recordings folder")]
     ImportNoDirectory,
-    #[display("The file is not a supported take")]
+    #[message("The file is not a supported take")]
     ImportInvalidTake,
-    #[display("The destination lane no longer exists")]
+    #[message("The destination lane no longer exists")]
     ImportNoLane,
-    #[display("Import failed on the server")]
+    #[message("Import failed on the server")]
     ImportFailed,
-    #[display("Drawing a take")]
+    #[message("Drawing a take")]
     Painting,
-    #[display("Placing a library recording")]
+    #[message("Placing a library recording")]
     PlacingLibraryTake,
-    #[display("Reading the log")]
+    #[message("Reading the log")]
     ReadingLogs,
-    #[display("Listing folders")]
+    #[message("Listing folders")]
     ListingFolders,
-    #[display("Listing the desk's controls")]
+    #[message("Listing the desk's controls")]
     ListingControls,
-    #[display("Exporting the desk")]
+    #[message("Exporting the desk")]
     ExportingDesk,
-    #[display("Importing a desk")]
+    #[message("Importing a desk")]
     ImportingDesk,
-    #[display("Reading MIDI traffic")]
+    #[message("Reading MIDI traffic")]
     ReadingMidi,
-    #[display("Reading the removed recordings")]
+    #[message("Reading the removed recordings")]
     ReadingRetired,
-    #[display("Playing a note")]
+    #[message("Playing a note")]
     PlayingNote,
-    #[display("Playing a take")]
+    #[message("Playing a take")]
     PlayingTake,
+    #[message("RevealMissingRecording")]
     RevealMissingRecording,
+    #[message("RevealMissingDirectory")]
     RevealMissingDirectory,
+    #[message("RevealLaunchFailed")]
     RevealLaunchFailed,
-    #[display("Rebuilding a take's waveform")]
+    #[message("Rebuilding a take's waveform")]
     RebuildingPeaks,
-    #[display("Checking a recording's file")]
+    #[message("Checking a recording's file")]
     CheckingRecording,
-    #[display("Repairing a recording's file")]
+    #[message("Repairing a recording's file")]
     RepairingRecording,
-    #[display("Removing a recording from the library")]
+    #[message("Removing a recording from the library")]
     RemovingRecording,
-    #[display("Converting a recording to FLAC")]
+    #[message("Converting a recording to FLAC")]
     ConvertingRecording,
+    #[message("RelinkingRecording")]
     RelinkingRecording,
-    #[display("Reading the library")]
+    #[message("Reading the library")]
     ReadingLibrary,
-    #[display("Reading the projects")]
+    #[message("Reading the projects")]
     ReadingProjects,
-    #[display("Updating a project")]
+    #[message("Updating a project")]
     UpdatingProject,
-    #[display("Updating the library")]
+    #[message("Updating the library")]
     UpdatingLibrary,
-    #[display("MIDI Learn timed out")]
+    #[message("MIDI Learn timed out")]
     MidiLearnTimedOut,
-    #[display("Renaming a recording")]
+    #[message("Renaming a recording")]
     RenamingRecording,
-    #[display("Moving a recording")]
+    #[message("Moving a recording")]
     MovingRecording,
 }
 
 impl Message {
-    /// The Fluent key for this message. The `#[display(...)]` strings above stay
+    /// The Fluent key for this message. The `#[message(...)]` strings above stay
     /// as the English source and the logging/`Debug` text; this is what the UI
     /// renders through [`crate::l10n::Phrases`].
     pub(crate) fn key(&self) -> &'static str {
@@ -325,11 +334,7 @@ mod import_tests {
 impl Error {
     /// Create a user-facing outcome with no duplicate, non-localized cause.
     pub(crate) fn bare(message: Message) -> Self {
-        Self {
-            message,
-            source: None,
-            seq: Cell::new(None),
-        }
+        Self::from(message)
     }
 }
 
@@ -417,41 +422,6 @@ mod tests {
     }
 }
 
-pub(crate) trait CustomContext<T> {
-    fn context(self, message: Message) -> Result<T, Error>;
-}
-
-impl<T, E> CustomContext<T> for Result<T, E>
-where
-    Source: From<E>,
-{
-    #[inline]
-    fn context(self, message: Message) -> Result<T, Error> {
-        match self {
-            Ok(t) => Ok(t),
-            Err(e) => Err(Error {
-                message,
-                source: Some(Box::new(Source::from(e))),
-                seq: Cell::new(None),
-            }),
-        }
-    }
-}
-
-impl<T> CustomContext<T> for Option<T> {
-    #[inline]
-    fn context(self, message: Message) -> Result<T, Error> {
-        match self {
-            Some(value) => Ok(value),
-            None => Err(Error {
-                message,
-                source: None,
-                seq: Cell::new(None),
-            }),
-        }
-    }
-}
-
 impl Error {
     /// An error under a message of our own, keeping what was handed to us as
     /// its cause rather than flattening it to a line. A cause with a chain of
@@ -497,35 +467,6 @@ impl Error {
     }
 }
 
-/// A message we wrote ourselves, so it renders alongside the causes that came
-/// from elsewhere.
-#[derive(Debug)]
-pub(crate) struct Detail(String);
-
-impl fmt::Display for Detail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl core::error::Error for Detail {}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.message.fmt(f)
-    }
-}
-
-impl fmt::Debug for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Error")
-            .field("message", &self.message.to_string())
-            .field("source", &self.source)
-            .field("seq", &self.seq.get())
-            .finish()
-    }
-}
-
 impl From<ws::Error> for Error {
     fn from(e: ws::Error) -> Self {
         Error {
@@ -536,56 +477,53 @@ impl From<ws::Error> for Error {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, because::Source)]
 pub(crate) enum Source {
     Web(ws::Error),
-    Detail(Detail),
-    #[expect(dead_code, reason = "carried for the Debug rendering, never read back")]
-    JsValue(JsValue),
+    #[source(display)]
+    Detail(String),
+    #[source(display)]
+    JsValue(Thrown),
 }
 
-impl From<ws::Error> for Source {
-    fn from(e: ws::Error) -> Self {
-        Source::Web(e)
+/// A value thrown by JavaScript. An `Error` reads as its name and message,
+/// since the stack its `Debug` carries would break the one line a cause gets.
+#[derive(Debug)]
+pub(crate) struct Thrown(JsValue);
+
+impl fmt::Display for Thrown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(error) = self.0.dyn_ref::<js_sys::Error>() {
+            return write!(f, "{}: {}", error.name(), error.message());
+        }
+
+        match self.0.as_string() {
+            Some(text) => f.write_str(&text),
+            None => fmt::Debug::fmt(&self.0, f),
+        }
     }
 }
 
 impl From<JsValue> for Source {
     fn from(e: JsValue) -> Self {
-        Source::JsValue(e)
-    }
-}
-
-impl From<String> for Source {
-    fn from(detail: String) -> Self {
-        Source::Detail(Detail(detail))
+        Source::JsValue(Thrown(e))
     }
 }
 
 impl From<&str> for Source {
     fn from(detail: &str) -> Self {
-        Source::Detail(Detail(detail.to_owned()))
+        Source::Detail(detail.to_owned())
     }
 }
 
 impl From<std::rc::Rc<str>> for Source {
     fn from(detail: std::rc::Rc<str>) -> Self {
-        Source::Detail(Detail(detail.to_string()))
+        Source::Detail(detail.to_string())
     }
 }
 
 impl From<yew::AttrValue> for Source {
     fn from(detail: yew::AttrValue) -> Self {
-        Source::Detail(Detail(detail.to_string()))
-    }
-}
-
-impl core::error::Error for Error {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        match self.source.as_ref()?.as_ref() {
-            Source::Web(e) => Some(e),
-            Source::Detail(e) => Some(e),
-            Source::JsValue(..) => None,
-        }
+        Source::Detail(detail.to_string())
     }
 }
